@@ -135,6 +135,7 @@ def source(rows, result, modes):
     words = [w for row in rows.values() for w in row.words]
     ins = [list(row.words) for pc, row in rows.items() if 0xB8C <= pc < 0x11F4]
     return f"""import Hcu.Check.SmallM
+import Hcu.Check.Store
 open Hcu.Masked Hcu.Masked.SmallM
 set_option maxRecDepth 32768
 set_option maxHeartbeats 48000000
@@ -150,9 +151,9 @@ theorem launch : Epoch.Launch input jobs (phases.map normalize) :=
   Epoch.launch (by decide +kernel) (by decide +kernel) (by decide +kernel)
 theorem result : choices.all selected = true ∧ codeOK ws ins = true ∧
     Control ws input.depth ∧ Epoch.Launch input jobs (phases.map normalize) ∧
-    SmallDot.Exact input jobs :=
+    Store.Correct ws true ∧ SmallDot.Exact input jobs :=
   ⟨by decide +kernel, registers,control registers _ (by decide +kernel),
-    launch,SmallDot.exactDot launch.1.1.1 (by decide +kernel)⟩
+    launch,Store.certify (by decide +kernel),SmallDot.exactDot launch.1.1.1 (by decide +kernel)⟩
 #print axioms result
 """
 
@@ -170,6 +171,12 @@ def verify(target, root=None, replay=False):
         prefetch=sha256(body(image, ENTRY)[0]).hexdigest(),
         visited=len(result["pcs"]),
         instructions=info["instructions"],
+        requires=[
+            "trusted Python instruction projection, trace semantics, ABI and job compression",
+            "VM and LGKM zero retirement, LDS mapping, barrier publication and global store visibility",
+            "traced accumulator VGPRs, row predicate, s59/s60 constants and addresses at active store windows",
+            "exact integer products and intermediate sums up to magnitude 36864 for the small-integer result",
+        ],
         scope="four C++ dispatch calls; static function bodies and projected small_m trace on shape 4, not runtime memory attestation or full Python autotuning",
     )
     files = {

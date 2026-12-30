@@ -33,6 +33,7 @@ def joint_source(image, asm, entry, launches):
     words = [w for row in rows.values() for w in row.words]
     source = f"""import Hcu.Check.Epoch
 import Hcu.Check.SmallDot
+import Hcu.Check.Store
 open Hcu.Masked Hcu.Masked.Grid
 set_option maxRecDepth 32768
 set_option maxHeartbeats 48000000
@@ -45,9 +46,15 @@ theorem loop : Loop.Certified program instructions :=
     claims = [
         "Loop.Certified program instructions",
         "Epoch.fences program = true",
+        "Store.Correct program false",
         "program[0x1d98/4]? = some 0xbf810000",
     ]
-    proofs = ["loop", "by decide +kernel", "by decide +kernel"]
+    proofs = [
+        "loop",
+        "by decide +kernel",
+        "Store.certify (by decide +kernel)",
+        "by decide +kernel",
+    ]
     for i, launch in enumerate(launches):
         m, n, k, left, right = launch["shape"]
         source += f"""def s{i} : Shape := ⟨{m},{n // 256},{k // 128},{left},{right},{launch["grid"]}⟩
@@ -192,6 +199,7 @@ def run(image, asm, entry, logs, directory, replay=False, *, archived=False):
             "descriptor interpretation and direct-to-LDS mapping m0 + 16*lane",
             "publication of preceding DS stores at workgroup barrier even without lgkmcnt(0)",
             "host synchronization commits disjoint global stores",
+            "active lanes enter each store window with the traced accumulator VGPRs, row predicate, s59/s60 constants and addresses",
             "for the small-integer corollary every product and tree node preserves integers with magnitude <= 36864",
             "the trace verifies term provenance, not arbitrary floating-point roundoff or runtime dispatch",
         ],

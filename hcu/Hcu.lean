@@ -11,3 +11,4 @@ import Hcu.Check.Epoch
 import Hcu.Check.Butterfly
 import Hcu.Check.SmallDot
 import Hcu.Check.SmallM
+import Hcu.Check.Store
