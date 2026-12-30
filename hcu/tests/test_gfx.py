@@ -10,6 +10,29 @@ from hcu_verify.pipeline import check_lean
 
 
 class GfxTests(unittest.TestCase):
+    def test_interleaved_tasks(self):
+        check_lean("""import Hcu.Sem.Parallel
+open Hcu.Parallel
+def plus : Op Nat Nat := fun x =>
+  if x < 2 then .ok (.inl (x+1)) else .ok (.inr x)
+def p : Pool Nat Nat := [.live 3 0,.live 2 1]
+def q : Pool Nat Nat := [.live 3 0,.live 1 2]
+def t : Pool Nat Nat := [.live 2 1,.live 1 2]
+theorem result :
+    Step plus p q ∧ Step plus q t ∧
+    (∀ ys, Reaches plus t ys → ys.map (value plus) = [.ok 2,.ok 2]) ∧
+    (∀ f, Legal plus f → f p = [.ok 2,.ok 2]) ∧
+    run plus 2 0 = .error "parallel task fuel exhausted" := by
+  refine ⟨Step.pick [.live 3 0] [] 2 1,Step.pick [] [.live 1 2] 3 0,?_,?_,rfl⟩
+  · intro ys path
+    rw [← Hcu.Parallel.unique _ path]
+    rfl
+  · intro f sched
+    rw [deterministic _ sched]
+    rfl
+#print axioms result
+""")
+
     def test_wave_schedule(self):
         check_lean("""import Hcu.Gfx.Order
 open Hcu.Gfx.Order
@@ -65,6 +88,19 @@ theorem result :
             i = pc - 0x2200
             self.assertEqual(int.from_bytes(code[i : i + 4], "little"), before)
             src += f"#guard !check (program.set {i // 4} {after}) input0 jobs0\n"
+        # Run the same four real wave programs and all CTAs in reverse
+        # order. Results must return to their task slots before joining.
+        src += """open Hcu.Parallel
+def backwards {α β : Type} (op : Op α β) : Scheduler α β :=
+  fun tasks => (tasks.reverse.map (value op)).reverse
+def other : Result Memory := do
+  let code ← parse program.toArray
+  let w : Waves := fun _ _ => backwards (instruction input0 code)
+  grid input0 (backwards (generation input0 w))
+#guard match other with
+  | .ok m => conforms input0 jobs0 m
+  | .error _ => false
+"""
         src += "#guard accepted\n#guard !check program input0 []\n"
         src += "#guard !check program input0 [(0,0,0,0,0)]\n"
         proc = subprocess.run(

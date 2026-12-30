@@ -197,7 +197,7 @@ theorem decoded {ws a jobs} (exec : Gfx.Correct ws a jobs)
       (let out : ℝ := Gfx.denote a u g r c packet
        (out = nv90 a.shape u g r c ∧ out = nv100 a.shape u g r c) ↔
         (valid a.shape g ≤ r.val → r.val/64*64 < valid a.shape g → ideal a.shape u g r c = 0)) := by
-  obtain ⟨m,run,_,_,_,_,safe,_,point⟩ := exec
+  obtain ⟨m,run,_,_,_,_,_,safe,_,point⟩ := exec
   obtain ⟨pack,h⟩ := point g r c g.isLt r.isLt c.isLt
   refine ⟨m,run,_,pack,?_⟩
   have read := h u
@@ -218,7 +218,7 @@ theorem decodedActive {ws a jobs} (exec : Gfx.Correct ws a jobs)
        acc = (Gfx.denote a u g r c packet : ℝ) ∧ |acc| ≤ 36864 ∧
          FloatFormat.bf16.round acc = FloatFormat.bf16.round (nv90 a.shape u g r c) ∧
          FloatFormat.bf16.round acc = FloatFormat.bf16.round (nv100 a.shape u g r c)) := by
-  obtain ⟨m,run,_,_,_,_,safe,_,point⟩ := exec
+  obtain ⟨m,run,_,_,_,_,_,safe,_,point⟩ := exec
   obtain ⟨pack,h⟩ := point g r c g.isLt r.isLt c.isLt
   refine ⟨m,run,_,pack,?_⟩
   have read := h u

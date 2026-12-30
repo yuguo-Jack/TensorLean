@@ -16,11 +16,13 @@ structure Memory where
   published : Nat := 0
   writes : Nat := 0
   reads : Nat := 0
-  localReads : Nat := 0
-  localWrites : Nat := 0
+  -- A wave reads the snapshot published by the preceding rendezvous.
+  -- Neither LDS nor output writes are visible through this interface.
+  staged : Array (Nat × Vec) := #[]
+  outputLog : Array (Nat × Packet) := #[]
   localOutput : Nat := 0
   rounds : List Order.Round := []
-  machineStores : Array Packet
+  machineStores : Array Packet := #[]
   tile : Option (Nat × Nat × Nat) := none
   jobs : List Grid.Tile := []
   mmacs : Nat := 0
@@ -43,16 +45,16 @@ def publish (m : Memory) (addr : Nat) (v : Vec) : Result Memory := do
   let t := addr/16
   unless addr%16 == 0 && t < 2048 && v.size == 4 do throw "DS write bounds"
   if m.writes.testBit t || m.reads.testBit t then throw "DS write conflict"
-  return {m with localWrites := m.localWrites ||| (1 <<< t), writes := m.writes ||| (1 <<< t), lds := m.lds.set! t v}
+  return {m with writes := m.writes ||| (1 <<< t), staged := m.staged.push (t,v)}
 
 def consume (m : Memory) (addr : Nat) : Result (Memory × Vec) := do
   let t := addr/16
   unless addr%16 == 0 && t < 2048 && m.published.testBit t do throw "DS unpublished read"
-  if m.writes.testBit t || m.localReads.testBit t then throw "DS stale/duplicate read"
+  if m.writes.testBit t || m.reads.testBit t then throw "DS stale/duplicate read"
   let mask := 1 <<< t
   let v := m.lds[t]!
   unless v.size == 4 do throw "DS undefined"
-  return ({m with reads := m.reads ||| mask,localReads := m.localReads ||| mask},v)
+  return ({m with reads := m.reads ||| mask},v)
 
 def descriptor (a : Input) (w : Wave) (s : Nat) (direct : Bool) : Result (Nat × Nat) := do
   unless s+4 ≤ 128 && s%4 == 0 do throw "descriptor bank"
@@ -84,7 +86,7 @@ def commit (a : Input) (m : Memory) (addr : Nat) (v : Vec)
   unless addr%16 == 0 && ptr ≤ addr && addr+16 ≤ ptr+4*a.shape.m*a.n do
     throw s!"store bounds {addr}"
   let p := (addr-ptr)/2
-  unless m.machineStores[p/8]? == some .keep do throw "overlapping packet"
+  if m.localOutput.testBit (p/8) then throw "overlapping local packet"
   let e := p/a.n/a.shape.m
   let r := p/a.n%a.shape.m
   let c := p%a.n
@@ -95,7 +97,7 @@ def commit (a : Input) (m : Memory) (addr : Nat) (v : Vec)
   unless pc == atPC && reg == Store.start j &&
     (r%64,c%256) == dst wave (j/2) (j%2) lane 0 do throw "wrong output owner"
   let packet ← pack v
-  return {m with localOutput := m.localOutput ||| (1 <<< (p/8)), machineStores := m.machineStores.set! (p/8) packet,tile := some tile}
+  return {m with localOutput := m.localOutput ||| (1 <<< (p/8)), outputLog := m.outputLog.push (p/8,packet),tile := some tile}
 
 def operands (w : Wave) (reg : Nat) : Result (Array Vec) := do
   w.readV reg 4

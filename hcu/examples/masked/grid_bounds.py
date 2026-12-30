@@ -24,7 +24,7 @@ open Hcu Hcu.Masked Hcu.Masked.Packet
 def OutputBudget (ws : List Nat) (a : Gfx.Input) :=
   ∀ (u : RawValues) (g : Fin 2) (i : Fin a.shape.m) (j : Fin a.n),
   i.val < Grid.valid a.shape g →
-  ∃ mem, Gfx.launch ws a = .ok mem ∧ ∃ packet, Gfx.cell a mem g i j = some packet ∧
+  ∃ mem, Gfx.launch ws a = .ok mem ∧ Gfx.scheduled ws a mem ∧ ∃ packet, Gfx.cell a mem g i j = some packet ∧
     ∀ perm : Equiv.Perm (Fin a.k),
     (let y := result a (decode u) perm 8 g i j packet
      let B := uniform a (decode u) g i j (16*a.shape.depth)

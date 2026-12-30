@@ -99,19 +99,19 @@ theorem activePacket (positive : 0 < width) (full : width*n = a.k)
 
 theorem decodedError {ws jobs} (exec : Gfx.Correct ws a jobs)
     (positive : 0 < width) (full : width*n = a.k) (active : i.val < valid a.shape g) :
-    ∃ mem, Gfx.launch ws a = .ok mem ∧ ∃ packet, Gfx.cell a mem g i j = some packet ∧
+    ∃ mem, Gfx.launch ws a = .ok mem ∧ Gfx.scheduled ws a mem ∧ ∃ packet, Gfx.cell a mem g i j = some packet ∧
       (let y := result a x order width g i j packet
        let B := budget (products a x order g i j) width n
        |y - sm90 a x g i j| ≤ B ∧ |y - sm100 a x g i j| ≤ B) := by
-  obtain ⟨mem,done,_,_,_,_,_,_,out⟩ := exec
-  refine ⟨mem,done,_,(out g i j g.isLt i.isLt j.isLt).1,?_⟩
+  obtain ⟨mem,done,_,_,_,_,_,_,_,out⟩ := exec
+  refine ⟨mem,done,Gfx.allSchedules done,_,(out g i j g.isLt i.isLt j.isLt).1,?_⟩
   dsimp only
   obtain ⟨u,v⟩ := outputs a x order g i j width n full active
   rw [activePacket a x order g i j width n positive full active,u,v,and_self]
   exact groupedError _ _ _
 
 theorem eight {ws jobs} (exec : Gfx.Correct ws a jobs) (active : i.val < valid a.shape g) :
-    ∃ mem, Gfx.launch ws a = .ok mem ∧ ∃ packet, Gfx.cell a mem g i j = some packet ∧
+    ∃ mem, Gfx.launch ws a = .ok mem ∧ Gfx.scheduled ws a mem ∧ ∃ packet, Gfx.cell a mem g i j = some packet ∧
       (let y := result a x order 8 g i j packet
        let B := budget (products a x order g i j) 8 (16*a.shape.depth)
        |y - sm90 a x g i j| ≤ B ∧ |y - sm100 a x g i j| ≤ B) :=
@@ -123,15 +123,15 @@ theorem eight {ws jobs} (exec : Gfx.Correct ws a jobs) (active : i.val < valid a
 -- compute the dot. On an unscheduled row all three preserve old.
 theorem inactive {ws jobs} (exec : Gfx.Correct ws a jobs)
     (masked : valid a.shape g ≤ i.val) :
-    ∃ mem, Gfx.launch ws a = .ok mem ∧ ∃ packet, Gfx.cell a mem g i j = some packet ∧
+    ∃ mem, Gfx.launch ws a = .ok mem ∧ Gfx.scheduled ws a mem ∧ ∃ packet, Gfx.cell a mem g i j = some packet ∧
       (let y := result a x order width g i j packet
        let dot := ∑ k : Fin a.k, x.a g i k * x.b g j k
        let scheduled := i.val/64*64 < valid a.shape g
        y = (if scheduled then 0 else x.old g i j) ∧
        |y - sm90 a x g i j| = (if scheduled then |dot| else 0) ∧
        |y - sm100 a x g i j| = (if scheduled then |dot| else 0)) := by
-  obtain ⟨mem,done,_,_,_,_,_,_,out⟩ := exec
-  refine ⟨mem,done,_,(out g i j g.isLt i.isLt j.isLt).1,?_⟩
+  obtain ⟨mem,done,_,_,_,_,_,_,_,out⟩ := exec
+  refine ⟨mem,done,Gfx.allSchedules done,_,(out g i j g.isLt i.isLt j.isLt).1,?_⟩
   dsimp only
   let dot := ∑ k : Fin a.k, x.a g i k * x.b g j k
   let ref := if i.val/64*64 < valid a.shape g then dot else x.old g i j
@@ -219,17 +219,17 @@ def decode (u : RawValues) : Values where
 
 theorem finiteEight {ws jobs} (done : Gfx.check ws a jobs = true)
     (u : RawValues) (active : i.val < valid a.shape g) :
-    ∃ mem, Gfx.launch ws a = .ok mem ∧ ∃ packet, Gfx.cell a mem g i j = some packet ∧
+    ∃ mem, Gfx.launch ws a = .ok mem ∧ Gfx.scheduled ws a mem ∧ ∃ packet, Gfx.cell a mem g i j = some packet ∧
       ∀ perm : Equiv.Perm (Fin a.k),
       (let y := result a (decode u) perm 8 g i j packet
        let B := uniform a (decode u) g i j (16*a.shape.depth)
        |y - sm90 a (decode u) g i j| ≤ B ∧ |y - sm100 a (decode u) g i j| ≤ B) := by
   have exec := Gfx.certify done
-  obtain ⟨mem,run,_,_,_,_,_,_,out⟩ := exec
+  obtain ⟨mem,run,_,_,_,_,_,_,_,out⟩ := exec
   have cell := (out g i j g.isLt i.isLt j.isLt).1
-  refine ⟨mem,run,_,cell,?_⟩
+  refine ⟨mem,run,Gfx.allSchedules run,_,cell,?_⟩
   intro perm
-  obtain ⟨m,r,p,pk,e⟩ := eight a (decode u) perm g i j (Gfx.certify done) active
+  obtain ⟨m,r,_,p,pk,e⟩ := eight a (decode u) perm g i j (Gfx.certify done) active
   rw [run] at r
   cases r
   rw [cell] at pk

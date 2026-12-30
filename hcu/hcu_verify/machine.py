@@ -152,7 +152,7 @@ def certify(image, entry, launches, small):
         * sum(
             r["grid"] + len(r["tiles"]) * (1 + r["shape"][2] // 128) for r in launches
         ),
-        concurrency="observed wave footprints: unique global packet writers, independent LDS spans and common exit",
+        concurrency="all wave instruction interleavings between joins and concurrent CTA generations under snapshot semantics, unique output writers and common exit",
         soundness_axioms=sound,
         closed_instance_axioms=closed,
         evaluation="Lean native_decide; trusts the compiler and runtime",
@@ -160,7 +160,7 @@ def certify(image, entry, launches, small):
             "ELF selection, shape and launch ABI, representative aligned virtual addresses",
             "gfx938 instruction and descriptor model, wave64 MMAC lane layout and ideal dot semantics",
             "issue-order counter retirement within modeled queues, m0 + lane*16 direct LDS placement",
-            "workgroup publication at barriers, representative wave schedule, host visibility at completion",
+            "immutable inputs, wave-private pending writes, workgroup publication at barriers, host visibility at completion",
         ],
         scope="entry-to-halt four-wave abstract ISA, complete symbolic BF16 packets and ideal pre-rounding dots",
     )
