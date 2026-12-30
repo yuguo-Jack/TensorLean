@@ -330,18 +330,48 @@ theorem result :
 
     def test_terminal_component_slots(self):
         check_lean("""import Hcu.Check.Entry
-open Hcu.Attention.Entry
+open Hcu.Attention Hcu.Attention.Entry
 def o := expected .out 0 5
 def k := expected .dk 2 4
 def v := expected .dv 3 2
 def q := expected .dq 1 0
+set_option maxRecDepth 8192 in
+set_option maxHeartbeats 5000000 in
 theorem result :
-    o = .packed ⟨.normalize,662,1⟩ ⟨.normalize,663,1⟩ ∧
-    k = .packed ⟨.scale,1042,0⟩ ⟨.scale,1043,0⟩ ∧
-    v = .packed ⟨.plain,829,2⟩ ⟨.plain,830,2⟩ ∧
-    q = .packed ⟨.scale,788,0⟩ ⟨.scale,789,0⟩ ∧
-    adjust .scale (.component ⟨.scale,788,0⟩) = .lost ∧
+    o = .packed ⟨.normalize,History.schedule .out 662,1⟩ ⟨.normalize,History.schedule .out 663,1⟩ ∧
+    k = .packed ⟨.scale,History.schedule .dk 1042,0⟩ ⟨.scale,History.schedule .dk 1043,0⟩ ∧
+    v = .packed ⟨.plain,History.schedule .dv 829,2⟩ ⟨.plain,History.schedule .dv 830,2⟩ ∧
+    q = .packed ⟨.scale,History.schedule .dq 788,0⟩ ⟨.scale,History.schedule .dq 789,0⟩ ∧
+    adjust .scale (.component ⟨.scale,History.schedule .dq 788,0⟩) = .lost ∧
+    append 1 (.mac 22 1 3) (.component ⟨.plain,[],0⟩) = .lost ∧
+    append 0 (.mac 22 1 3) .lost = .lost ∧
+    History.schedule .out 659 =
+      [.mac 398 24 14,.mac 408 63 55,.mac 418 65 55,.mac 428 67 55,.rescale,
+       .mac 629 65 33,.mac 639 55 33,.mac 649 57 33,.mac 659 29 33] ∧
     adjust .normalize .lost = .lost := by
+  decide +kernel
+#print axioms result
+""")
+
+    def test_online_denominator(self):
+        check_lean("""import Hcu.Check.Entry
+open Hcu.Attention Hcu.Attention.Entry
+def a := RowMax.Support.mk 0xffffffff0000 0 0 0
+def b := RowMax.swap a true
+def c := RowMax.merge a b
+set_option maxRecDepth 4096 in
+set_option maxHeartbeats 5000000 in
+theorem result :
+    sumTag (.terms a) (.terms a) = .lost ∧
+    sumTag (.terms a) (.terms b) = .terms c ∧
+    scalarSum 757 (.terms c) (.terms (RowMax.swap c false)) = .denominator ∧
+    scalarSum 757 (.terms c) (.terms (RowMax.swap c true)) = .lost ∧
+    scalarSum 719 (.terms RowMax.total) .sinkExp = .denominator ∧
+    scalarSum 719 (.terms c) .sinkExp = .lost ∧
+    scalarSum 719 (.terms RowMax.total) .sinkPending = .lost ∧
+    shiftScore (.component ⟨.plain,RowMax.chain false 0,0⟩) .logScale (.offset true) = .lost ∧
+    shiftScore (.component ⟨.plain,RowMax.chain false 0,0⟩) .logScale (.offset false) =
+      .shifted ⟨1,0,0,0⟩ := by
   decide +kernel
 #print axioms result
 """)

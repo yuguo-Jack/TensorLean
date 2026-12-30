@@ -1,5 +1,6 @@
 import Hcu.Check.Address
 import Hcu.Check.Exec
+import Hcu.Check.RowMax
 
 /-!
 Replay the address slice from instruction zero. Scalar branching uses the
@@ -10,13 +11,12 @@ entire destination. Pending parameter words are unusable until LGKM(0).
 namespace Hcu.Attention.Entry
 open Output
 
--- A component names the most recent dynamic definition at its static
--- matrix PC. Its value is interpreted per lane. Backward scale and the
--- forward guarded reciprocal are distinct operations.
+-- Keep the whole accumulator history per lane, including the two
+-- dynamic visits to the same backward PC and any forward rescaling.
 inductive Factor | plain | scale | normalize deriving Inhabited, DecidableEq, Repr
 structure Component where
   factor : Factor
-  pc : Nat
+  history : History.Chain
   slot : Nat
   deriving Inhabited, DecidableEq, Repr
 
@@ -24,6 +24,13 @@ inductive Tag
   | lost | zero | kernLo | kernHi | group | head | tid | first
   | shr2 | shr3 | lo | hi | row | tile | rowStride | headStride
   | component (source : Component)
+  | lowCount | lane | waveSize | inWave | toggled (high : Bool) | bytes (high : Bool)
+  | maxima (s : RowMax.Support) | waiting (s : RowMax.Support)
+  | negInf | negativeZero | testMax (merged : Bool)
+  | negScaled (merged : Bool) | offset (merged : Bool)
+  | shifted (s : RowMax.Support) | terms (s : RowMax.Support) | sumPending (s : RowMax.Support)
+  | safeMax | scaledMax | log2e | sinkPending | sinkHalf | sinkWord | sinkShift | sinkExp
+  | difference | logScale | scaledDiff | weight
   | scale | denominator | reciprocal | testZero | guardRcp
   | lowWord (a : Component) | highWord (b : Component)
   | packed (a b : Component)
@@ -45,6 +52,7 @@ def initial (k : Nat) : File := Id.run do
 -- remain symbolic and are instantiated independently for every port.
 def param : Nat → Tag
   | 0x1d0 => .scale
+  | 0xdc => .logScale
   | 0x70 => .ptrLo .out
   | 0x74 => .ptrHi .out
   | 0x288 => .ptrLo .dq
@@ -60,6 +68,8 @@ def param : Nat → Tag
 
 def release : Tag → Tag
   | .pending off => param off
+  | .waiting s => .maxima s
+  | .sumPending s => .terms s
   | t => t
 
 def scalar (f : File) (w y : Nat) (mask : Nat) : File := Id.run do
@@ -78,6 +88,9 @@ def scalar (f : File) (w y : Nat) (mask : Nat) : File := Id.run do
       for i in [:(1 <<< (hi/4%8))] do
         a := a.set! (w/64%128+i) (.pending (y+4*i))
   else if op == 0xbe80 && b == 0 then
+    if w%256 == 255 && y == 0xff800000 then a := a.set! d .negInf
+    if w%256 == 255 && y == 0x3fb8aa3b then a := a.set! d .log2e
+    if x = .logScale then a := a.set! d .logScale
     if x = .head then a := a.set! d .head
     if x = .zero then a := a.set! d .zero
   else if op == 0x9000 && b == 159 then
@@ -93,8 +106,112 @@ def scalar (f : File) (w y : Nat) (mask : Nat) : File := Id.run do
   return a
 
 def adjust (op : Factor) : Tag → Tag
-  | .component ⟨.plain,pc,j⟩ => .component ⟨op,pc,j⟩
+  | .component ⟨.plain,h,j⟩ => .component ⟨op,h,j⟩
   | _ => .lost
+
+def append (slot : Nat) (action : History.Action) : Tag → Tag
+  | .zero => .component ⟨.plain,[action],slot⟩
+  | .component ⟨.plain,h,j⟩ =>
+      if j = slot then .component ⟨.plain,h ++ [action],slot⟩ else .lost
+  | _ => .lost
+
+def rescale : Tag → Tag
+  | .component ⟨.plain,h,j⟩ => .component ⟨.plain,h ++ [.rescale],j⟩
+  | _ => .lost
+
+def support : Tag → Option RowMax.Support
+  | .component ⟨.plain,h,j⟩ => RowMax.one h j
+  | .maxima s => some s
+  | _ => none
+
+def maximum (x y : Tag) : Tag :=
+  match support x, support y with
+  | some l, some r => .maxima (RowMax.merge l r)
+  | _,_ => .lost
+
+def sumTag (x y : Tag) : Tag :=
+  match x,y with
+  | .zero,.terms s | .terms s,.zero => .terms s
+  | .terms s,.terms t =>
+    if RowMax.disjoint s t then .terms (RowMax.merge s t) else .lost
+  | _,_ => .lost
+
+def shiftScore (x y z : Tag) : Tag := Id.run do
+  unless y = .logScale do return .lost
+  let .offset second := z | return .lost
+  let .component ⟨.plain,h,j⟩ := x | return .lost
+  let some s := RowMax.one h j | return .lost
+  unless (decide (s.a ≥ 65536)) = second do return .lost
+  return .shifted s
+
+def scalarSum (pc : Nat) (x z : Tag) : Tag := Id.run do
+  -- sink-enabled and ordinary paths share the same row sum.
+  if pc == 719 && decide (x = .terms RowMax.total ∧ z = .sinkExp) then
+    return .denominator
+  let result := sumTag x z
+  if pc == 757 && decide (result = .terms RowMax.total) then return .denominator
+  return result
+
+def nonlinear (f : File) (w op sub : Nat) (x z : Tag) : Option Tag := do
+  if op == 63 && sub == 44 && w%512 == 129 then return .negativeZero
+  if op == 0 then
+    if let .testMax b := reg f 106 then
+      if reg f 107 = .testMax b then
+        if x = .negativeZero ∧ z = .negScaled b then return .offset b
+        if b && decide (x = .zero ∧ z = .maxima RowMax.both) then return .safeMax
+  if op == 63 && sub == 1 then
+    if let .offset _ := x then return x
+  if op == 63 && sub == 32 then
+    if let .shifted s := x then return .terms s
+    if x = .sinkShift then return .sinkExp
+  if op == 5 && decide (x = .weight ∧ z = .terms ⟨65535,0,0,0⟩) then
+    return .terms ⟨65535 <<< 32,0,0,0⟩
+  if op == 5 && decide (x = .logScale ∧ z = .safeMax) then return .scaledMax
+  if op == 18 && w%512 == 144 && decide (z = .sinkHalf) then return .sinkWord
+  none
+
+def wideSum (f out : File) (w y d : Nat) : File := Id.run do
+  let mut a := out
+  if w/256 == 0xd10500 && y/2^18 == 0x1000 && decide (reg f (y/512%512) = .logScale) then
+    if let .maxima s := reg f (y%512) then
+      if s = RowMax.first ∨ s = RowMax.both then
+        a := a.set! (256+d) (.negScaled (decide (s = RowMax.both)))
+  if w/256 == 0xd39340 && y/2^27 == 3 then
+    for i in [:2] do
+      let tag := shiftScore (reg f (y%512+i)) (reg f (y/512%512+i)) (reg f (y/2^18%512+i))
+      a := a.set! (256+d+i) tag
+  if w/256 == 0xd39440 && y/2^18 == 0x600 then
+    for i in [:2] do
+      a := a.set! (256+d+i) (sumTag (reg f (y%512+i)) (reg f (y/512%512+i)))
+  if w == 0xdc488000 && y == 0x4000004 && decide (reg f 260 = .zero) then
+    a := a.set! 260 .sinkPending
+  if w == 0xd1cb0004 && y == 0x841c0104 &&
+      decide (reg f 260 = .sinkWord ∧ reg f 0 = .log2e ∧ reg f 263 = .scaledMax) then
+    a := a.set! 260 .sinkShift
+  return a
+
+def reduceRow (f : File) (w op : Nat) (x z : Tag) : Option Tag := do
+  if op == 19 && decide (z = .lane) then
+    if w%512 == 191 then return .lane
+    if w%512 == 192 then return .zero
+  if op == 52 && w%512 == 192 && decide (z = .zero) then
+    return .waveSize
+  if op == 21 && decide (z = .lane) && (w%512 == 160 || w%512 == 144) then
+    return (.toggled (w%512 == 160))
+  if op == 0 && decide (reg f 106 = .inWave ∧ reg f 107 = .inWave) then
+    if let .toggled high := z then return (.toggled high)
+  if op == 18 && w%512 == 130 then
+    if let .toggled high := z then return (.bytes high)
+  -- Maxima carry exact score support through both exchanges. Only
+  -- a complete first and merged row can feed the online correction.
+  if op == 11 then return (maximum x z)
+  if op == 2 && decide (x = .maxima RowMax.first ∧ z = .maxima RowMax.both) then
+    return .difference
+  if op == 5 && decide (x = .logScale ∧ z = .difference) then
+    return .scaledDiff
+  if op == 63 && w/512%256 == 32 && decide (x = .scaledDiff) then
+    return .weight
+  none
 
 def vector (pc : Nat) (f a : File) (w y : Nat) : File := Id.run do
   let op := w/2^25
@@ -102,18 +219,32 @@ def vector (pc : Nat) (f a : File) (w y : Nat) : File := Id.run do
   let hi := w/65536
   if op < 64 then
     let d := w/2^17%256
-    if op == 62 then return a
+    if op == 62 then
+      if w/2^17 == 0x3e4d && decide (reg f (w%512) = .negInf) then
+        if let .maxima s := reg f (256+sub) then
+          let b := decide (s = RowMax.both)
+          if b || decide (s = RowMax.first) then
+            return (a.set! 106 (.testMax b)).set! 107 (.testMax b)
+      if w/2^17 == 0x3ec1 && decide (reg f (256+sub) = .waveSize) then
+        if let .toggled _ := reg f (w%512) then
+          return (a.set! 106 .inWave).set! 107 .inWave
+      return a
     let x := reg f (w%512)
     let z := reg f (256+sub)
     if op == 63 && sub == 2 then
       return if x = .tid then a.set! d .first else a
     let mut out := a.set! (256+d) .lost
     if op == 63 && sub == 56 then out := out.set! (257+d) .lost
-    -- Forward row sum, zero/unordered predicate, reciprocal and
-    -- duplicate. Only this particular row-reduction exit is supported.
-    if op == 1 && d == 4 && ((pc == 757 && w%512 == 260 && sub == 5) ||
-        (pc == 719 && w%512 == 261 && sub == 4)) then
-      return out.set! (256+d) .denominator
+    if let some t := nonlinear f w op sub x z then return out.set! (256+d) t
+    if let some t := reduceRow f w op x z then return out.set! (256+d) t
+    if op == 63 && sub == 56 && w%512 < 127 then
+      if x = .logScale ∧ reg f (w%512+1) = .logScale then
+        return (out.set! (256+d) .logScale).set! (257+d) .logScale
+      if x = .zero ∧ reg f (w%512+1) = .zero then
+        return (out.set! (256+d) .zero).set! (257+d) .zero
+    if op == 63 && sub == 1 then
+      if x = .zero ∨ x = .weight ∨ x = .maxima RowMax.first then return out.set! (256+d) x
+    if op == 1 then return out.set! (256+d) (scalarSum pc x z)
     if op == 63 && sub == 34 && decide (x = .denominator) then
       return out.set! (256+d) .reciprocal
     if op == 63 && sub == 1 && decide (x = .guardRcp) then
@@ -148,8 +279,26 @@ def vector (pc : Nat) (f a : File) (w y : Nat) : File := Id.run do
            else if [0xd1e8,0xd28f,0xd393,0xd394,0xd395].contains hi then 2 else 1
   let mut out := a
   for i in [:n] do out := out.set! (256+d+i) .lost
+  out := wideSum f out w y d
+  if w/256 == 0xd28c00 && y == 0x100c1 then out := out.set! (256+d) .lowCount
+  if w/256 == 0xd28d00 && y%512 == 193 && decide (reg f (y/512) = .lowCount) then
+    out := out.set! (256+d) .lane
+  if w/256 == 0xd1d300 && y < 2^27 then
+    let pair := maximum (reg f (y%512)) (reg f (y/512%512))
+    out := out.set! (256+d) (maximum pair (reg f (y/2^18)))
+  if w == 0xd87e0000 && y/65536%256 == 0 then
+    if let .bytes high := reg f (256+y%256) then
+      if let .terms s := reg f (256+y/256%256) then
+        out := out.set! (256+d) (.sumPending (RowMax.swap s high))
+      if let some s := support (reg f (256+y/256%256)) then
+        out := out.set! (256+d) (.waiting (RowMax.swap s high))
   if w/256 == 0xffd400 then
-    for i in [:4] do out := out.set! (256+d+i) (.component ⟨.plain,pc,i⟩)
+    let l := y%512
+    let r := y/512%512
+    let acc := y/2^18
+    if l ≥ 256 && l < 511 && r ≥ 256 && r < 511 && acc ≥ 256 && acc ≤ 508 then
+      let action := History.Action.mac pc (l-256) (r-256)
+      for i in [:4] do out := out.set! (256+d+i) (append i action (reg f (acc+i)))
   if w/256 == 0xd10000 && y/512 == 242 && decide (reg f (y%512) = .reciprocal ∧
       reg f 0 = .testZero ∧ reg f 1 = .testZero) then
     out := out.set! (256+d) .guardRcp
@@ -157,6 +306,8 @@ def vector (pc : Nat) (f a : File) (w y : Nat) : File := Id.run do
     let x := y%512
     let z := y/512%512
     for i in [:2] do
+      if reg f (z+i) = .weight then
+        out := out.set! (256+d+i) (rescale (reg f (x+i)))
       if reg f (z+i) = .guardRcp then
         out := out.set! (256+d+i) (adjust .normalize (reg f (x+i)))
   return out
@@ -164,6 +315,7 @@ def vector (pc : Nat) (f a : File) (w y : Nat) : File := Id.run do
 def update (f : File) (w y : Nat) (pc : Nat := 0) : Option File := do
   if Raw.branch w || w == 0xbf8a0000 then return f
   if w == 0xbf8cc07f then return f.map release
+  if w == 0xbf8c0f70 then return f.map fun t => if t = .sinkPending then .sinkHalf else t
   let mask ← Dense.clobber w
   return vector pc f (scalar f w y mask) w y
 
@@ -246,7 +398,7 @@ def factor : Port → Factor
 
 def expected (o : Port) (v j : Nat) : Tag :=
   let pc := firstPC o v j
-  .packed ⟨factor o,pc,j%4⟩ ⟨factor o,pc+1,j%4⟩
+  .packed ⟨factor o,History.schedule o pc,j%4⟩ ⟨factor o,History.schedule o (pc+1),j%4⟩
 
 def seen (k : Nat) (c : Raw.Code) (s : State) (hit : Address.Hit) : Bool :=
   match Placement.version k hit.pc hit.addr with

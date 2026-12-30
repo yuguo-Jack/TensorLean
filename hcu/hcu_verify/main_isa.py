@@ -576,7 +576,19 @@ def with_words(root, fixture):
             bad = [f"!Address.accepts {mutated}"]
             # Select a different final accumulator slot for one half.
             wrong_value = [(880, 1), (1142, 512), (872, 512)][ix]
-            for pos, flip in ((ptr, 8 << 32), (shift, 1), wrong_value):
+            # Perturb one reduction source and a nonterminal MMAC's
+            # accumulator. Keep all final MMACs and store words intact.
+            interior = [(408, 418), (799, 1009), (758, 772)][ix]
+            edits = [(ptr, 8 << 32), (shift, 1), wrong_value,
+                     (interior[0], 1 << 50), (interior[1], 2 << 32)]
+            if ix == 0:
+                # Prior max, XOR peer selection, exchange wait, exp input.
+                edits += [(328, 1 << 41), (334, 48), (348, 256), (572, 1)]
+                # FMA source, repeated addend, missing correction, wrong
+                # sink exponent and wrong last XOR exchange.
+                edits += [(361, 2 << 32), (472, 2 << 32), (589, 1),
+                          (718, 1), (755, 2 << 32)]
+            for pos, flip in edits:
                 code = f"(code{i}.set! {pos} (code{i}[{pos}]! ^^^ {flip}))"
                 bad.append(f"!Entry.accepts {code} dense{ix} {ix}")
             rejected = f"negatives{i}"
@@ -637,10 +649,12 @@ def with_words(root, fixture):
         packed_stores=sum(map(len, pairs.values())),
         address_stores=sum(len(routes) for routes in pairs.values()),
         address_negative_checks=9,
-        accumulator_negative_checks=3,
+        accumulator_negative_checks=9,
+        row_max_negative_checks=4,
+        denominator_negative_checks=5,
         accumulator_halves=2 * sum(map(len, pairs.values())),
         dense_entry_cuts=[779, 1071, 822],
-        scope="private row boundaries, branch targets, all MMAC sites and projected LDS waits, FMA, EXP2, SUB, MUL and packing words, dense scalar registers, liveness masks, EXEC restoration, entry-to-epilogue symbolic scalar and vector addresses with carry, tile index operations and terminal MMAC slots through guarded normalization or scaling, BF16 conversion and store operands",
+        scope="private row boundaries, branch targets, all MMAC sites and projected LDS waits, FMA, EXP2, SUB, MUL and packing words, dense scalar registers, liveness masks, EXEC restoration, entry-to-epilogue symbolic scalar and vector addresses with carry, tile index operations and both 64-wide MMAC passes from zero with forward max support, exchange waits, exp2 rescaling, multiplicity-checked row sums, optional sink arithmetic and guarded normalization or backward scaling, BF16 conversion and store operands",
         requires="finite paths sharing selected branch decisions for barrier agreement, DTK row split, projected CFG dataflow, dense kernarg fields and initial work-item IDs, ISA transfer rules, preserved LSE interval; native evaluation trusts compiler and runtime",
     )
 
