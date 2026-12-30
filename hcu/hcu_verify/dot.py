@@ -205,9 +205,10 @@ def analyze(root, binding):
     return records
 
 
-def verify(root, target, replay):
-    binding = collect(root)
-    records = analyze(root, binding)
+def certificate(records, inputs):
+    # Live objects follow profiler insertion order. JSON export sorts digests.
+    # Use the same fragment order for both Lean files and for byte replay.
+    records = dict(sorted(records.items()))
     masks = [r["masks"] for rec in records.values() for r in rec["reductions"]]
     fragments = [
         (local["width"], i, [tuple(pair) for pair in pairs])
@@ -237,13 +238,19 @@ theorem result : (localRows.length = 12 ∧ ∀ f ∈ localRows, Valid f) ∧
 #print axioms result
 """
     report = dict(
-        inputs=binding["inputs"],
+        inputs=inputs,
         records=records,
         axioms=check_lean(proof),
         products_per_lane=sum(len(row[2]) for row in fragments),
         scope="participating lanes with all input loads executed; assumes correct load addresses, complete EXEC at shuffles, v0 lane mod 8, unit scale at 0x1c4, ideal arithmetic; no inactive-row or store address proof",
     )
-    files = {"Dot.lean": proof.encode(), "report.json": encode(report)}
+    return {"Dot.lean": proof.encode(), "report.json": encode(report)}
+
+
+def verify(root, target, replay):
+    binding = collect(root)
+    records = analyze(root, binding)
+    files = certificate(records, binding["inputs"])
     if replay:
         compare(target, files)
     else:

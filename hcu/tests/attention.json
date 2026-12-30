@@ -1,0 +1,1109 @@
+{
+  "calls": [
+    [
+      "77204921ff4abde9ce828015120c0bbd6a4ef74b64b57adfd9cea81379022543",
+      "e49455e3afcd87dc2280e10bfebe8b21cfea30be1217b6798efdc81c2b420be8",
+      "5f3f3a664d66952858fd83a1c142ec65f4ef7b4104b7f453db123561f8678585",
+      "012d46a4c738cafb863e1996e18ddb1e7f6d390bcf7112486d51e432c65b2ce8"
+    ],
+    [
+      "1d0ded6486acc8765c4346e66b81cba65b5235057702462da64e3aaaf24ce593",
+      "35a8f28c1065008eabd42d50c5b8923fd392c593144f8b33c2afce7cfa9d606b",
+      "b57e9a00e10a526ea1cdba08188b516136c81a38f66e615053cade51ae0900ef",
+      "33ec02f21a8a920d1c9861bc064dc723aadc2d31e6397479ecfd215609260c3c"
+    ],
+    [
+      "e63b77df82512b90e09d81c5b1d97d9626fc315881be0efd3afa5d48bc27f212",
+      "e49455e3afcd87dc2280e10bfebe8b21cfea30be1217b6798efdc81c2b420be8",
+      "53df5a5b1879ba49f68f7478cf6c63844ebf3e3d18777aac15525929a6e15415",
+      "513130859ccc4948b74a28e1db3c9e1d539314cfa7f0a1e14b0bee56e75ded5b"
+    ],
+    [
+      "e63b77df82512b90e09d81c5b1d97d9626fc315881be0efd3afa5d48bc27f212",
+      "e49455e3afcd87dc2280e10bfebe8b21cfea30be1217b6798efdc81c2b420be8",
+      "53df5a5b1879ba49f68f7478cf6c63844ebf3e3d18777aac15525929a6e15415",
+      "513130859ccc4948b74a28e1db3c9e1d539314cfa7f0a1e14b0bee56e75ded5b"
+    ],
+    [
+      "66ccafb2090ad6c08465b1ca1bf3ed7ebeca8f2e846e660a00c44a6d9c77c85c",
+      "5a3c5479dba4e56a3fddedd7cae0ec52ed0f92ded7fbe4707346c3194f269149",
+      "2ed12a8ba08eab5d998314735320cb17492144c3c6bb6c962d92b93d4b52246d",
+      "61241a9e04a5de1e333f9904c974d5ad1cd85b56961cbfeb21696fc93c14708a"
+    ],
+    [
+      "e63b77df82512b90e09d81c5b1d97d9626fc315881be0efd3afa5d48bc27f212",
+      "e49455e3afcd87dc2280e10bfebe8b21cfea30be1217b6798efdc81c2b420be8",
+      "53df5a5b1879ba49f68f7478cf6c63844ebf3e3d18777aac15525929a6e15415",
+      "513130859ccc4948b74a28e1db3c9e1d539314cfa7f0a1e14b0bee56e75ded5b"
+    ]
+  ],
+  "dots": {
+    "35a8f28c1065008eabd42d50c5b8923fd392c593144f8b33c2afce7cfa9d606b": {
+      "local": {
+        "dtype": "bf16",
+        "loads": [
+          197,
+          211,
+          253,
+          267,
+          309,
+          323,
+          365,
+          379,
+          415,
+          429,
+          469,
+          483,
+          523,
+          537,
+          577,
+          591
+        ],
+        "products": [
+          [
+            [
+              7,
+              71
+            ],
+            [
+              6,
+              70
+            ],
+            [
+              15,
+              79
+            ],
+            [
+              14,
+              78
+            ],
+            [
+              4,
+              68
+            ],
+            [
+              5,
+              69
+            ],
+            [
+              2,
+              66
+            ],
+            [
+              3,
+              67
+            ],
+            [
+              0,
+              64
+            ],
+            [
+              1,
+              65
+            ],
+            [
+              9,
+              73
+            ],
+            [
+              8,
+              72
+            ],
+            [
+              11,
+              75
+            ],
+            [
+              10,
+              74
+            ],
+            [
+              13,
+              77
+            ],
+            [
+              12,
+              76
+            ]
+          ],
+          [
+            [
+              23,
+              87
+            ],
+            [
+              22,
+              86
+            ],
+            [
+              31,
+              95
+            ],
+            [
+              30,
+              94
+            ],
+            [
+              20,
+              84
+            ],
+            [
+              21,
+              85
+            ],
+            [
+              18,
+              82
+            ],
+            [
+              19,
+              83
+            ],
+            [
+              16,
+              80
+            ],
+            [
+              17,
+              81
+            ],
+            [
+              25,
+              89
+            ],
+            [
+              24,
+              88
+            ],
+            [
+              27,
+              91
+            ],
+            [
+              26,
+              90
+            ],
+            [
+              29,
+              93
+            ],
+            [
+              28,
+              92
+            ]
+          ],
+          [
+            [
+              39,
+              103
+            ],
+            [
+              38,
+              102
+            ],
+            [
+              47,
+              111
+            ],
+            [
+              46,
+              110
+            ],
+            [
+              36,
+              100
+            ],
+            [
+              37,
+              101
+            ],
+            [
+              34,
+              98
+            ],
+            [
+              35,
+              99
+            ],
+            [
+              32,
+              96
+            ],
+            [
+              33,
+              97
+            ],
+            [
+              41,
+              105
+            ],
+            [
+              40,
+              104
+            ],
+            [
+              43,
+              107
+            ],
+            [
+              42,
+              106
+            ],
+            [
+              45,
+              109
+            ],
+            [
+              44,
+              108
+            ]
+          ],
+          [
+            [
+              55,
+              119
+            ],
+            [
+              54,
+              118
+            ],
+            [
+              63,
+              127
+            ],
+            [
+              62,
+              126
+            ],
+            [
+              52,
+              116
+            ],
+            [
+              53,
+              117
+            ],
+            [
+              50,
+              114
+            ],
+            [
+              51,
+              115
+            ],
+            [
+              48,
+              112
+            ],
+            [
+              49,
+              113
+            ],
+            [
+              57,
+              121
+            ],
+            [
+              56,
+              120
+            ],
+            [
+              59,
+              123
+            ],
+            [
+              58,
+              122
+            ],
+            [
+              61,
+              125
+            ],
+            [
+              60,
+              124
+            ]
+          ]
+        ],
+        "width": 16
+      },
+      "reductions": [
+        {
+          "first": 685,
+          "masks": [
+            4,
+            2,
+            1
+          ],
+          "offset": 0,
+          "store": 731
+        },
+        {
+          "first": 752,
+          "masks": [
+            4,
+            2,
+            1
+          ],
+          "offset": 128,
+          "store": 764
+        },
+        {
+          "first": 785,
+          "masks": [
+            4,
+            2,
+            1
+          ],
+          "offset": 256,
+          "store": 797
+        },
+        {
+          "first": 818,
+          "masks": [
+            4,
+            2,
+            1
+          ],
+          "offset": 384,
+          "store": 830
+        }
+      ]
+    },
+    "5a3c5479dba4e56a3fddedd7cae0ec52ed0f92ded7fbe4707346c3194f269149": {
+      "local": {
+        "dtype": "fp16",
+        "loads": [
+          183,
+          208,
+          234,
+          258,
+          277,
+          298,
+          321,
+          339
+        ],
+        "products": [
+          [
+            [
+              7,
+              39
+            ],
+            [
+              6,
+              38
+            ],
+            [
+              0,
+              32
+            ],
+            [
+              1,
+              33
+            ],
+            [
+              3,
+              35
+            ],
+            [
+              2,
+              34
+            ],
+            [
+              5,
+              37
+            ],
+            [
+              4,
+              36
+            ]
+          ],
+          [
+            [
+              15,
+              47
+            ],
+            [
+              14,
+              46
+            ],
+            [
+              8,
+              40
+            ],
+            [
+              9,
+              41
+            ],
+            [
+              11,
+              43
+            ],
+            [
+              10,
+              42
+            ],
+            [
+              13,
+              45
+            ],
+            [
+              12,
+              44
+            ]
+          ],
+          [
+            [
+              23,
+              55
+            ],
+            [
+              22,
+              54
+            ],
+            [
+              16,
+              48
+            ],
+            [
+              17,
+              49
+            ],
+            [
+              19,
+              51
+            ],
+            [
+              18,
+              50
+            ],
+            [
+              21,
+              53
+            ],
+            [
+              20,
+              52
+            ]
+          ],
+          [
+            [
+              29,
+              61
+            ],
+            [
+              28,
+              60
+            ],
+            [
+              27,
+              59
+            ],
+            [
+              26,
+              58
+            ],
+            [
+              25,
+              57
+            ],
+            [
+              31,
+              63
+            ],
+            [
+              24,
+              56
+            ],
+            [
+              30,
+              62
+            ]
+          ]
+        ],
+        "width": 8
+      },
+      "reductions": [
+        {
+          "first": 372,
+          "masks": [
+            4,
+            2,
+            1
+          ],
+          "offset": 0,
+          "store": 402
+        },
+        {
+          "first": 414,
+          "masks": [
+            4,
+            2,
+            1
+          ],
+          "offset": 128,
+          "store": 426
+        },
+        {
+          "first": 439,
+          "masks": [
+            4,
+            2,
+            1
+          ],
+          "offset": 256,
+          "store": 451
+        },
+        {
+          "first": 462,
+          "masks": [
+            4,
+            2,
+            1
+          ],
+          "offset": 384,
+          "store": 474
+        }
+      ]
+    },
+    "e49455e3afcd87dc2280e10bfebe8b21cfea30be1217b6798efdc81c2b420be8": {
+      "local": {
+        "dtype": "bf16",
+        "loads": [
+          183,
+          208,
+          234,
+          258,
+          277,
+          298,
+          321,
+          339
+        ],
+        "products": [
+          [
+            [
+              7,
+              39
+            ],
+            [
+              6,
+              38
+            ],
+            [
+              0,
+              32
+            ],
+            [
+              1,
+              33
+            ],
+            [
+              3,
+              35
+            ],
+            [
+              2,
+              34
+            ],
+            [
+              5,
+              37
+            ],
+            [
+              4,
+              36
+            ]
+          ],
+          [
+            [
+              15,
+              47
+            ],
+            [
+              14,
+              46
+            ],
+            [
+              8,
+              40
+            ],
+            [
+              9,
+              41
+            ],
+            [
+              11,
+              43
+            ],
+            [
+              10,
+              42
+            ],
+            [
+              13,
+              45
+            ],
+            [
+              12,
+              44
+            ]
+          ],
+          [
+            [
+              23,
+              55
+            ],
+            [
+              22,
+              54
+            ],
+            [
+              16,
+              48
+            ],
+            [
+              17,
+              49
+            ],
+            [
+              19,
+              51
+            ],
+            [
+              18,
+              50
+            ],
+            [
+              21,
+              53
+            ],
+            [
+              20,
+              52
+            ]
+          ],
+          [
+            [
+              29,
+              61
+            ],
+            [
+              28,
+              60
+            ],
+            [
+              27,
+              59
+            ],
+            [
+              26,
+              58
+            ],
+            [
+              25,
+              57
+            ],
+            [
+              24,
+              56
+            ],
+            [
+              31,
+              63
+            ],
+            [
+              30,
+              62
+            ]
+          ]
+        ],
+        "width": 8
+      },
+      "reductions": [
+        {
+          "first": 375,
+          "masks": [
+            4,
+            2,
+            1
+          ],
+          "offset": 0,
+          "store": 406
+        },
+        {
+          "first": 418,
+          "masks": [
+            4,
+            2,
+            1
+          ],
+          "offset": 128,
+          "store": 430
+        },
+        {
+          "first": 443,
+          "masks": [
+            4,
+            2,
+            1
+          ],
+          "offset": 256,
+          "store": 455
+        },
+        {
+          "first": 466,
+          "masks": [
+            4,
+            2,
+            1
+          ],
+          "offset": 384,
+          "store": 478
+        }
+      ]
+    }
+  },
+  "extension": "0125d5014a83d45d4ef79e6366fc94f4b72042cd8e66eeb1f16c540256447e65",
+  "functions": {
+    "012d46a4c738cafb863e1996e18ddb1e7f6d390bcf7112486d51e432c65b2ce8": {
+      "family": "flash_bwd_dq_loop_16x64_prefetch_seqq_parallel_kernel",
+      "instructions": 970
+    },
+    "1d0ded6486acc8765c4346e66b81cba65b5235057702462da64e3aaaf24ce593": {
+      "family": "flash_fwd_kernel_16x64_prefetch",
+      "instructions": 1872
+    },
+    "2ed12a8ba08eab5d998314735320cb17492144c3c6bb6c962d92b93d4b52246d": {
+      "family": "flash_bwd_dk_dv_trans_16x64_prefetch",
+      "instructions": 2075
+    },
+    "33ec02f21a8a920d1c9861bc064dc723aadc2d31e6397479ecfd215609260c3c": {
+      "family": "flash_bwd_dq_loop_16x64_prefetch_seqq_parallel_kernel",
+      "instructions": 3806
+    },
+    "35a8f28c1065008eabd42d50c5b8923fd392c593144f8b33c2afce7cfa9d606b": {
+      "family": "flash_bwd_dot_do_o_kernel",
+      "instructions": 832
+    },
+    "513130859ccc4948b74a28e1db3c9e1d539314cfa7f0a1e14b0bee56e75ded5b": {
+      "family": "flash_bwd_dq_loop_16x64_prefetch_seqq_parallel_kernel",
+      "instructions": 1377
+    },
+    "53df5a5b1879ba49f68f7478cf6c63844ebf3e3d18777aac15525929a6e15415": {
+      "family": "flash_bwd_dk_dv_trans_16x64_prefetch",
+      "instructions": 1984
+    },
+    "5a3c5479dba4e56a3fddedd7cae0ec52ed0f92ded7fbe4707346c3194f269149": {
+      "family": "flash_bwd_dot_do_o_kernel",
+      "instructions": 476
+    },
+    "5f3f3a664d66952858fd83a1c142ec65f4ef7b4104b7f453db123561f8678585": {
+      "family": "flash_bwd_dk_dv_trans_16x64_prefetch",
+      "instructions": 1346
+    },
+    "61241a9e04a5de1e333f9904c974d5ad1cd85b56961cbfeb21696fc93c14708a": {
+      "family": "flash_bwd_dq_loop_16x64_prefetch_seqq_parallel_kernel",
+      "instructions": 1434
+    },
+    "66ccafb2090ad6c08465b1ca1bf3ed7ebeca8f2e846e660a00c44a6d9c77c85c": {
+      "family": "flash_fwd_kernel_16x64_prefetch",
+      "instructions": 1747
+    },
+    "77204921ff4abde9ce828015120c0bbd6a4ef74b64b57adfd9cea81379022543": {
+      "family": "flash_fwd_kernel_16x64_prefetch",
+      "instructions": 920
+    },
+    "b57e9a00e10a526ea1cdba08188b516136c81a38f66e615053cade51ae0900ef": {
+      "family": "flash_bwd_dk_dv_trans_16x64_prefetch",
+      "instructions": 3935
+    },
+    "e49455e3afcd87dc2280e10bfebe8b21cfea30be1217b6798efdc81c2b420be8": {
+      "family": "flash_bwd_dot_do_o_kernel",
+      "instructions": 480
+    },
+    "e63b77df82512b90e09d81c5b1d97d9626fc315881be0efd3afa5d48bc27f212": {
+      "family": "flash_fwd_kernel_16x64_prefetch",
+      "instructions": 1550
+    }
+  },
+  "inputs": [
+    "42f09d11fd73c13cda48f657827f787f31420fd04c673312ebb73c0cf79c3fa3",
+    "ca0d79fd8d0b3ce1a6668e43083019a46ea449355d2c1f16f57b249ead6f5b51",
+    "64101b8326bcf81a0861b8d3f5a42b21977397707126b0d9bf2d1d7953ca51fc"
+  ],
+  "observations": {
+    "cases": [
+      {
+        "causal": false,
+        "checks": {
+          "dk": {
+            "count": 16384,
+            "maximum": 0.00013787858993173988,
+            "rms": 1.9747740342145647e-05,
+            "violations": 0
+          },
+          "dq": {
+            "count": 16384,
+            "maximum": 9.903633554759692e-05,
+            "rms": 2.011859427717546e-05,
+            "violations": 0
+          },
+          "dv": {
+            "count": 16384,
+            "maximum": 0.00033750731663906297,
+            "rms": 5.606875703303682e-05,
+            "violations": 0
+          },
+          "out": {
+            "count": 16384,
+            "maximum": 0.0007275907303284646,
+            "rms": 0.00013336648523720466,
+            "violations": 0
+          }
+        },
+        "d": 64,
+        "dtype": "torch.bfloat16",
+        "h": 2,
+        "hk": 2,
+        "ks": [
+          128
+        ],
+        "name": "dense",
+        "qs": [
+          128
+        ],
+        "window": [
+          -1,
+          -1
+        ]
+      },
+      {
+        "causal": true,
+        "checks": {
+          "dk": {
+            "count": 33024,
+            "maximum": 0.0006733352298180922,
+            "rms": 4.066347835560799e-05,
+            "violations": 0
+          },
+          "dq": {
+            "count": 33024,
+            "maximum": 0.0005530796459597143,
+            "rms": 4.03192552483111e-05,
+            "violations": 0
+          },
+          "dv": {
+            "count": 33024,
+            "maximum": 0.0031439303890512527,
+            "rms": 0.00012262058287774015,
+            "violations": 0
+          },
+          "out": {
+            "count": 33024,
+            "maximum": 0.003823623941053178,
+            "rms": 0.0002554169117529722,
+            "violations": 0
+          }
+        },
+        "d": 128,
+        "dtype": "torch.bfloat16",
+        "h": 2,
+        "hk": 2,
+        "ks": [
+          129
+        ],
+        "name": "causal",
+        "qs": [
+          129
+        ],
+        "window": [
+          -1,
+          -1
+        ]
+      },
+      {
+        "causal": true,
+        "checks": {
+          "dk": {
+            "count": 16768,
+            "maximum": 0.00012761938561647868,
+            "rms": 1.8857818541893004e-05,
+            "violations": 0
+          },
+          "dq": {
+            "count": 8448,
+            "maximum": 0.00011923032119383337,
+            "rms": 2.1007101325973488e-05,
+            "violations": 0
+          },
+          "dv": {
+            "count": 16768,
+            "maximum": 0.00041010393846549476,
+            "rms": 5.34207131130585e-05,
+            "violations": 0
+          },
+          "out": {
+            "count": 8448,
+            "maximum": 0.000714139965864169,
+            "rms": 0.00014214327442644827,
+            "violations": 0
+          }
+        },
+        "d": 64,
+        "dtype": "torch.bfloat16",
+        "h": 4,
+        "hk": 2,
+        "ks": [
+          131
+        ],
+        "name": "gqa",
+        "qs": [
+          33
+        ],
+        "window": [
+          -1,
+          -1
+        ]
+      },
+      {
+        "causal": true,
+        "checks": {
+          "dk": {
+            "count": 6272,
+            "maximum": 0.0005955902239805355,
+            "rms": 6.239092023643338e-05,
+            "violations": 0
+          },
+          "dq": {
+            "count": 8576,
+            "maximum": 0.0006064151147465169,
+            "rms": 5.0076053719286004e-05,
+            "violations": 0
+          },
+          "dv": {
+            "count": 6272,
+            "maximum": 0.0022094644673983366,
+            "rms": 0.00017861742560261533,
+            "violations": 0
+          },
+          "out": {
+            "count": 8576,
+            "maximum": 0.003913195497691202,
+            "rms": 0.00030380390860083206,
+            "violations": 0
+          }
+        },
+        "d": 64,
+        "dtype": "torch.bfloat16",
+        "h": 2,
+        "hk": 2,
+        "ks": [
+          49
+        ],
+        "name": "empty_prefix",
+        "qs": [
+          67
+        ],
+        "window": [
+          -1,
+          -1
+        ]
+      },
+      {
+        "causal": false,
+        "checks": {
+          "dk": {
+            "count": 12288,
+            "maximum": 8.285781216804677e-05,
+            "rms": 8.947683023068194e-06,
+            "violations": 0
+          },
+          "dq": {
+            "count": 8192,
+            "maximum": 7.512934888723177e-05,
+            "rms": 1.1308093745494333e-05,
+            "violations": 0
+          },
+          "dv": {
+            "count": 12288,
+            "maximum": 0.00024818479621391276,
+            "rms": 2.6553529583159794e-05,
+            "violations": 0
+          },
+          "out": {
+            "count": 8192,
+            "maximum": 0.0004043234130662876,
+            "rms": 6.767220353959987e-05,
+            "violations": 0
+          }
+        },
+        "d": 64,
+        "dtype": "torch.float16",
+        "h": 2,
+        "hk": 2,
+        "ks": [
+          96
+        ],
+        "name": "local",
+        "qs": [
+          64
+        ],
+        "window": [
+          11,
+          3
+        ]
+      },
+      {
+        "causal": true,
+        "checks": {
+          "dk": {
+            "count": 24832,
+            "maximum": 0.0017141037718954033,
+            "rms": 6.059507557957212e-05,
+            "violations": 0
+          },
+          "dq": {
+            "count": 29696,
+            "maximum": 0.0006685918487241982,
+            "rms": 4.4349349716776546e-05,
+            "violations": 0
+          },
+          "dv": {
+            "count": 24832,
+            "maximum": 0.005747858922521054,
+            "rms": 0.00017955862978463925,
+            "violations": 0
+          },
+          "out": {
+            "count": 29696,
+            "maximum": 0.003177221754270043,
+            "rms": 0.00027692358130810576,
+            "violations": 0
+          }
+        },
+        "d": 64,
+        "dtype": "torch.bfloat16",
+        "h": 4,
+        "hk": 2,
+        "ks": [
+          33,
+          64,
+          97
+        ],
+        "name": "varlen",
+        "qs": [
+          15,
+          64,
+          37
+        ],
+        "window": [
+          -1,
+          -1
+        ]
+      }
+    ],
+    "source": "15486225995eceeed366c61ab47163b3c47ab9fbde6a48847a483dc944fdac27",
+    "torch": "2.13.0",
+    "version": "2.8.4+dtk2610.torch2130.2612151946.gc4d69b"
+  }
+}

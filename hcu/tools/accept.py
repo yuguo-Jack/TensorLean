@@ -20,6 +20,11 @@ def main():
         help="also interpret and replay the public gfx938 fixture",
     )
     parser.add_argument(
+        "--attention",
+        action="store_true",
+        help="also replay the archived FlashAttention summary and dot proof",
+    )
+    parser.add_argument(
         "--upstream",
         action="store_true",
         help="also check the pinned NV inventory and KernelSpec adapters",
@@ -74,6 +79,12 @@ def main():
             raise SystemExit("dispatch replay mismatch")
         numeric = archived()
         print("grouped rounding", numeric["mismatches"])
+    if args.attention:
+        from hcu_verify.attention_archive import verify as attention
+
+        results["attention"] = attention(target / "attention")
+        if results["attention"] != attention(target / "attention", replay=True):
+            raise SystemExit("attention replay mismatch")
     if args.upstream:
         call(sys.executable, "-X", "utf8", "tools/inventory.py")
         call(sys.executable, "-X", "utf8", "tools/integrate.py")

@@ -27,31 +27,11 @@ FAMILIES = (
 )
 
 
-def check(obs, events, source):
+def measurements(obs, source):
     require(obs["source"] == sha256(source).hexdigest(), "wrong attention driver")
     require(len(obs["cases"]) == len(CASES), "incomplete case set")
-    ops = sorted(
-        (
-            x
-            for x in events
-            if x.get("cat") == "HIPOPS" and x.get("name", "").startswith("void flash_")
-        ),
-        key=lambda x: int(x["args"]["BeginNs"]),
-    )
-    require(len(ops) == 4 * len(CASES), "wrong dispatch count")
-    require(
-        len(
-            {
-                (x["pid"], x["tid"], x["args"]["devId"], x["args"]["queueId"])
-                for x in ops
-            }
-        )
-        == 1,
-        "multiple streams",
-    )
     totals = {k: 0 for k in ("out", "dq", "dk", "dv")}
     worst = {k: 0.0 for k in totals}
-    launches = []
     for i, (name, qs, ks, h, hk, d, causal) in enumerate(CASES):
         c = obs["cases"][i]
         half = name == "local"
@@ -77,6 +57,39 @@ def check(obs, events, source):
             )
             totals[key] += count
             worst[key] = max(worst[key], stat["maximum"])
+    return {
+        "driver": obs["source"],
+        "package": obs["version"],
+        "torch": obs["torch"],
+        "counts": totals,
+        "max_abs": worst,
+    }
+
+
+def check(obs, events, source):
+    stats = measurements(obs, source)
+    ops = sorted(
+        (
+            x
+            for x in events
+            if x.get("cat") == "HIPOPS" and x.get("name", "").startswith("void flash_")
+        ),
+        key=lambda x: int(x["args"]["BeginNs"]),
+    )
+    require(len(ops) == 4 * len(CASES), "wrong dispatch count")
+    require(
+        len(
+            {
+                (x["pid"], x["tid"], x["args"]["devId"], x["args"]["queueId"])
+                for x in ops
+            }
+        )
+        == 1,
+        "multiple streams",
+    )
+    launches = []
+    for i, (name, _, _, _, _, d, _) in enumerate(CASES):
+        half = name == "local"
         names = []
         for op, family in zip(ops[4 * i : 4 * i + 4], FAMILIES, strict=True):
             symbol = op["name"]
@@ -95,11 +108,7 @@ def check(obs, events, source):
         launches.append({"case": name, "symbols": names})
     return {
         "scope": "aggregate FP64 differential checks and observed launch names only, no ISA proof",
-        "driver": obs["source"],
-        "package": obs["version"],
-        "torch": obs["torch"],
-        "counts": totals,
-        "max_abs": worst,
+        **stats,
         "dispatch": launches,
     }
 
