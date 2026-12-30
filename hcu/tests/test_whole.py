@@ -60,16 +60,28 @@ theorem result :
             for i in range(0, 8, 2)
         ]
         with self.assertRaises(Unsupported):
-            self.g.store(OUT, vec[::-1], 0, 0)
+            self.g.store(OUT, vec[::-1], 0, 0, 0x13C0, 57)
         with self.assertRaises(Unsupported):
-            self.g.store(OUT, vec, 0, 1)
+            self.g.store(OUT, vec, 0, 1, 0x13C0, 57)
         with self.assertRaises(Unsupported):
-            self.g.store(OUT + 512, vec, 0, 1)
+            self.g.store(OUT + 512, vec, 0, 1, 0x13C0, 57)
         with self.assertRaises(Unsupported):
-            self.g.store(OUT + 64 * 512, [(0, 0)] * 4, 0, 0)
-        self.g.store(OUT, vec, 0, 0)
+            self.g.store(OUT + 64 * 512, [(0, 0)] * 4, 0, 0, 0x13C0, 57)
+        self.g.store(OUT, vec, 0, 0, 0x13C0, 57)
         with self.assertRaises(Unsupported):
-            self.g.store(OUT, vec, 0, 0)
+            self.g.store(OUT, vec, 0, 0, 0x13C0, 57)
+
+    def test_masked_store_owner(self):
+        # Identical all-zero data and lane. A packet for column 128 must
+        # still be rejected if it was emitted by the column-0 instruction.
+        zeros = [(0, 0)] * 4
+        for final_pc, delta in ((0x1A4, 0), (0x1B0, 0x30)):
+            g = Group(CASE, 0, 1, set(), final_pc)
+            addr = OUT + 512 + 256
+            for pc, base in ((0x13C0, 57), (0x1508, 57), (0x13C0, 49)):
+                with self.assertRaisesRegex(Unsupported, "packet source"):
+                    g.store(addr, zeros, 0, 1, pc - delta, base)
+            g.store(addr, zeros, 0, 1, 0x1508 - delta, 49)
 
     def test_lds_and_register_readiness(self):
         self.g.write_lds(0, self.g.fetch(A, A))

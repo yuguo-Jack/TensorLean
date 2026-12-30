@@ -242,7 +242,7 @@ class Group:
         self.stats["lds_read"] += 1
         return self.lds[addr]
 
-    def store(self, addr, values, wave, lane):
+    def store(self, addr, values, wave, lane, pc, base):
         require(
             len(values) == 4
             and all(type(pair) is tuple and len(pair) == 2 for pair in values),
@@ -264,6 +264,15 @@ class Group:
         require(
             i % 16 == lane % 16 and j % 128 == 32 * wave + 8 * (lane // 16),
             "wrong store owner",
+        )
+        # The same lane writes eight packets in a full tile. Check the
+        # instruction and source VGPR even when every element is masked.
+        window = 2 * ((i % 64) // 16) + (j % 256) // 128
+        store_pc = (0x13C0, 0x1508, 0x16B0, 0x17E4, 0x198C, 0x1AC0, 0x1C60, 0x1D8C)
+        shift = 0x30 if self.final_pc == 0x1B0 else 0
+        require(
+            pc == store_pc[window] - shift and base == 57 - 8 * window,
+            "store instruction or packet source does not own output",
         )
         active = i < self.valid[e]
         for d, val in enumerate(v for pair in values for v in pair):
@@ -389,7 +398,7 @@ class Wave:
                         self.g.edges.add((pc, self.pc))
                 elif self.s["exec"]:
                     if op.startswith(("global_", "buffer_", "ds_")):
-                        self.memory(op, args)
+                        self.memory(op, args, pc)
                     elif op == "v_mmac_f32_16x16x16_bf16":
                         self.mmac(args)
                     else:
@@ -556,7 +565,7 @@ class Wave:
         )
         return lo + ((hi & 65535) << 32), extent
 
-    def memory(self, op, a):
+    def memory(self, op, a, pc):
         offset = int(a[-1].split(":")[1]) if a[-1].startswith("offset:") else 0
         lanes = self.lanes()
         if op in ("ds_write_b128", "global_store_dwordx4"):
@@ -569,7 +578,7 @@ class Wave:
                 if op == "ds_write_b128":
                     self.g.write_lds(addr[i] + offset, data)
                 else:
-                    self.g.store(addr[i] + offset, data, self.w, i)
+                    self.g.store(addr[i] + offset, data, self.w, i, pc, reg(a[1])[0])
             return
         lds = a[-1] == "lds"
         addr = self.vec(a[0] if lds else a[1])

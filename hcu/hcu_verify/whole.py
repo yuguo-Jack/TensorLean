@@ -33,7 +33,7 @@ def joint_source(image, asm, entry, launches):
     words = [w for row in rows.values() for w in row.words]
     source = f"""import Hcu.Check.Epoch
 import Hcu.Check.SmallDot
-import Hcu.Check.Store
+import Hcu.Check.Writeback
 open Hcu.Masked Hcu.Masked.Grid
 set_option maxRecDepth 32768
 set_option maxHeartbeats 48000000
@@ -46,13 +46,13 @@ theorem loop : Loop.Certified program instructions :=
     claims = [
         "Loop.Certified program instructions",
         "Epoch.fences program = true",
-        "Store.Correct program false",
+        "(Store.Correct program false ∧ Writeback.Linked program false ∧ Writeback.Covers program false)",
         "program[0x1d98/4]? = some 0xbf810000",
     ]
     proofs = [
         "loop",
         "by decide +kernel",
-        "Store.certify (by decide +kernel)",
+        "Writeback.certify (by decide +kernel)",
         "by decide +kernel",
     ]
     for i, launch in enumerate(launches):
