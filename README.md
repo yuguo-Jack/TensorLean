@@ -10,6 +10,8 @@
   <a href="https://huggingface.co/datasets/gxyang/TensorLean"><b>Hugging Face</b></a>
 </p>
 
+**HCU / gfx938** · [构建与重放](hcu/README.md) · [验收记录和证明范围](hcu/STATUS.md) · [Lean 后端](hcu/Hcu)
+
 ---
 
 **HCU backend (gfx938)** · [Build, verify and replay a Copy kernel](hcu/README.md) · [Evidence and remaining coverage](hcu/STATUS.md). The original PTX backend and its pinned proofs remain available below.

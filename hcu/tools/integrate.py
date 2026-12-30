@@ -1,6 +1,7 @@
 """Build the real upstream Spec dependencies and elaborate the HCU adapter."""
 
 import os
+import re
 import sys
 from pathlib import Path
 import subprocess
@@ -29,18 +30,33 @@ def main():
     )
     env = os.environ.copy()
     env["LEAN_PATH"] = str(HCU / ".lake/build/lib/lean")
+    sys.path.insert(0, str(HCU))
+    from hcu_verify.pipeline import ALLOWED
+
+    def elaborate(source, required):
+        proc = subprocess.run(
+            ["lake", "env", "lean", "--stdin"],
+            input=source,
+            encoding="utf8",
+            cwd=UPSTREAM,
+            env=env,
+            capture_output=True,
+        )
+        print(proc.stdout, end="")
+        if proc.stderr:
+            print(proc.stderr, file=sys.stderr, end="")
+        proc.check_returncode()
+        groups = re.findall(r"^'([^']+)' depends on axioms: \[([^\]]*)\]$", proc.stdout, re.M)
+        if {name for name, _ in groups} != set(required):
+            raise RuntimeError("missing or unexpected #print axioms response")
+        for name, deps in groups:
+            if not set(filter(None, deps.split(", "))) <= ALLOWED:
+                raise RuntimeError(f"unapproved axioms for {name}: {deps}")
+
     numeric = (HCU / "integration/Accumulation.lean").read_text(encoding="utf8")
-    subprocess.run(
-        ["lake", "env", "lean", "--stdin"],
-        input=numeric,
-        encoding="utf8",
-        cwd=UPSTREAM,
-        env=env,
-        check=True,
-    )
+    elaborate(numeric, ["Hcu.Accumulation.rounded"])
     # Check both the general refinement and its application to the shipped
     # machine words. Source is regenerated from the known fixture, not a run.
-    sys.path.insert(0, str(HCU))
     from hcu_verify.analyze import analyze
     from hcu_verify.capture import capture
     from hcu_verify.emit import emit
@@ -60,14 +76,7 @@ theorem copy33_tensorlean {x y : Nat} (layout : Hcu.Copy.Layout 64 x y)
   Hcu.Copy.Upstream.refines result layout m order perm
 #print axioms copy33_tensorlean
 """
-    subprocess.run(
-        ["lake", "env", "lean", "--stdin"],
-        input=source,
-        encoding="utf8",
-        cwd=UPSTREAM,
-        env=env,
-        check=True,
-    )
+    elaborate(source, ["Hcu.Copy.Upstream.refines", "result", "copy33_tensorlean"])
     from hcu_verify.kernels import proof
 
     adapters = (HCU / "integration/KernelSpecs.lean").read_text(encoding="utf8")
@@ -79,14 +88,7 @@ theorem copy33_tensorlean {x y : Nat} (layout : Hcu.Copy.Layout 64 x y)
 #check @Hcu.{ns}.Upstream.refines image result
 #print axioms Hcu.{ns}.Upstream.refines
 """
-        subprocess.run(
-            ["lake", "env", "lean", "--stdin"],
-            input=source,
-            encoding="utf8",
-            cwd=UPSTREAM,
-            env=env,
-            check=True,
-        )
+        elaborate(source, ["result", f"Hcu.{ns}.Upstream.refines"])
 
 
 if __name__ == "__main__":

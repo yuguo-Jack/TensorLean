@@ -1,6 +1,36 @@
 # HCU-TensorLean · gfx938
 
-This backend checks a restricted family of masked copies using a device ELF and Lean 4. It also includes an optional TensorLean spec adapter, a BF16 MMAC basis experiment and a two-wave LDS experiment. See [current scope](STATUS.md).
+从 DTK 导出的设备 ELF 出发，检查 Copy、双 wave LDS 和 BF16 MMAC 三种受限程序。另有一个真实 masked GEMM 计算段的条件证明。先看[验收记录](STATUS.md)，了解哪些结论由 Lean 检查，哪些只是特定硬件的观测。
+
+## 一条命令复查本版
+
+在本目录执行，需要 Python 3.10+、requirements.txt 中的两个库和仓库指定的 Lean 工具链。检查器不会运行输入对象。
+
+```sh
+python -m pip install -r requirements.txt
+python tools/accept.py
+```
+
+命令在全新目录写出 `acceptance.json`。只有构建、测试、三份证明及独立重放都成功才写收据。给定 `--out` 时路径必须尚不存在。已准备好原仓依赖和 proofs 子模块时，加 `--upstream` 检查原仓版本、三个 KernelSpec 实例和有条件的累加误差界。离线通过不代表完成设备实测。
+
+| 入口 | 结论 | 检查位置 |
+|---|---|---|
+| copy_words | 给定长度的搬运与越界反例，任意提交顺序 | [Copy](Hcu/Check/Copy.lean) |
+| pingpong | 按机器字解出全 wave 路径，检查循环、屏障顺序和槽来源 | [PingPong](Hcu/Check/PingPong.lean) |
+| tile | 32×32 输出的唯一写者、读写范围、理想整数点积及写回反证 | [Tile](Hcu/Check/Tile.lean) |
+| masked prefetch | 计算段的寄存器、等待阈值和 K 排列。私有输入需另供 | [Reduction](Hcu/Check/Reduction.lean) 和 [Masked](Hcu/Reconstruct/Masked.lean) |
+
+自带夹具可这样拆开检查。生成的十六进制夹具只供离线读取，禁止将变异程序提交设备。
+
+```sh
+python tests/fixture.py
+python -m hcu_verify.kernels check pingpong hygon_tmp/fixture-pingpong.co hygon_tmp/check-lds
+python -m hcu_verify.kernels replay pingpong hygon_tmp/fixture-pingpong.co hygon_tmp/check-lds
+python -m hcu_verify.kernels check tile hygon_tmp/fixture-tile.co hygon_tmp/check-tile
+python -m hcu_verify.kernels replay tile hygon_tmp/fixture-tile.co hygon_tmp/check-tile
+```
+
+`check` 生成证明。重放从独立给出的设备文件和规格重新构造 Lean 源码，逐字节核对保存的证据，只执行自己生成的源代码。进程退出码 0、1、2、3 分别对应模型内证明、模型内反证、支持范围外、记录不一致或工具失败。LDS 和 Tile 的编译器调度及操作数形式很受限，未匹配时不发放证明。
 
 ## 先用一份真实程序复查结论
 
@@ -48,7 +78,7 @@ python -m hcu_verify report hygon_tmp/example
 git -C .. submodule update --init proofs
 python tools/inventory.py
 python ../proofs/tools/verify.py
-lake -d ../lean exe cache get Mathlib.Algebra.Field.Defs Mathlib.Order.WithBot Mathlib.Data.Fin.Basic Mathlib.Data.Int.Log
+lake -d ../lean exe cache get Mathlib.Tactic Mathlib.Data.Int.Log
 python tools/integrate.py
 ```
 
@@ -63,6 +93,8 @@ source /opt/dtk/env.sh
 bash examples/copy/build.sh
 bash examples/mmac/build.sh
 bash examples/lds/build.sh
+bash examples/tile/build.sh
+bash examples/memory/build.sh
 ```
 
 每批运行前用 `hy-smi`、`hy-smi --showmeminfo vram`、`hy-smi --healthcheck` 和宿主机的 `hy-smi --showpids` 复核。只有确认设备健康、无对应进程和工作负载且显存处于空闲基线，才将 `IDLE_DEVICE` 设为该卡号。共享节点若状态变化先停止。下列片段一次运行一个例子。注意检查已选设备的 PCI 地址。
@@ -72,14 +104,59 @@ HIP_VISIBLE_DEVICES=${IDLE_DEVICE:?} hygon_tmp/copy/probe hygon_tmp/copy/copy33.
 HIP_VISIBLE_DEVICES=${IDLE_DEVICE:?} hygon_tmp/copy/probe hygon_tmp/copy/copy65.co 65 128
 HIP_VISIBLE_DEVICES=${IDLE_DEVICE:?} hygon_tmp/mmac/probe hygon_tmp/mmac/basis.co > hygon_tmp/mmac/pairs.csv
 HIP_VISIBLE_DEVICES=${IDLE_DEVICE:?} hygon_tmp/lds/probe hygon_tmp/lds/pingpong.co
+HIP_VISIBLE_DEVICES=${IDLE_DEVICE:?} hygon_tmp/tile/probe hygon_tmp/tile/tile.co
+HIP_VISIBLE_DEVICES=${IDLE_DEVICE:?} hygon_tmp/tile/probe hygon_tmp/tile/tile.co scan > hygon_tmp/tile/scan.csv
+HIP_VISIBLE_DEVICES=${IDLE_DEVICE:?} hygon_tmp/memory/probe hygon_tmp/memory/memory.co
 ```
 
-把三份产物目录按相对路径同步到本地，核对 SHA256 后运行以下命令。MMAC 与 LDS 当前只生成实验或结构诊断，不能用作 Copy 证明的输入。
+把对应产物按相对路径同步到本地，核对 SHA256 后运行以下命令。flow 命令给出诊断，正式证明用 kernels 命令。
 
 ```sh
 python -m tests.live hygon_tmp/copy hygon_tmp/checked
 python -m hcu_verify.mmac hygon_tmp/mmac/pairs.csv
 python -m hcu_verify.flow hygon_tmp/lds/pingpong.co hygon_tmp/lds/pingpong.asm --entry pingpong
+python -m hcu_verify.kernels check pingpong hygon_tmp/lds/pingpong.co hygon_tmp/real-lds
+python -m hcu_verify.kernels replay pingpong hygon_tmp/lds/pingpong.co hygon_tmp/real-lds
+python -m hcu_verify.kernels check tile hygon_tmp/tile/tile.co hygon_tmp/real-tile
+python -m hcu_verify.kernels replay tile hygon_tmp/tile/tile.co hygon_tmp/real-tile
+python -m hcu_verify.numerics hygon_tmp/tile/scan.csv
 ```
 
-[示例夹具](tests/fixture.py) 由自己的 Copy33 设备对象生成，只将不在任何加载段内的编译器注释区置零，便于脱离节点复查。它与原始文件摘要不同，不能互换证书。可用 `python tests/fixture.py hygon_tmp/copy/copy33.co` 核对首次构建。工具链不同导致对象变化时重新 capture。不要把内部镜像、原始日志或运行数据提交到公开仓库。
+[示例夹具](tests/fixture.py) 由本项目的 Copy33、Tile 和 PingPong 设备对象生成，只将不在任何加载段内的编译器注释区置零，便于脱离节点复查。它与原始文件摘要不同，不能互换证书。可用 `python tests/fixture.py hygon_tmp/copy/copy33.co` 核对首次构建。工具链不同导致对象变化时重新 capture。不要把内部镜像、原始日志或运行数据提交到公开仓库。
+
+
+## 真实 masked BF16 计算段
+
+需要同一份受信任的 gfx938 预取设备对象、DTK 反汇编文本和设备入口名。位置从函数入口开始计字节。分析器用 ELF 动态符号、描述符以及函数原始字节核对反汇编，构造基本块并检查候选区间没有内部跳转入口。随后将指令分组与原始机器字送入 Lean。只在能找到规定的 16 次缓冲加载、128 次 MMAC 及对应等待时使用。
+
+```sh
+python -m hcu_verify.survey "$CO" "$ASM" --entry "$ENTRY"
+python -m hcu_verify.reduction check "$CO" "$ASM" hygon_tmp/k-slice --entry "$ENTRY"
+python -m hcu_verify.reduction replay "$CO" "$ASM" hygon_tmp/k-slice --entry "$ENTRY"
+```
+
+`conditional_register_slice` 只覆盖记录中的半开区间。反汇编器、区间选择、ABI 和装载过程在 Lean 之外。真实业务侧需另行提供分派记录。请勿将 `survey.json` 的结构统计当作执行证明。
+
+[差分测试驱动](examples/masked/run.cpp) 使用 4 个指针、7 个 int 的特定 ABI。只应加载已审查且匹配该约定的已知程序。先构建主机端。每次实际运行前按上文单独检查空闲状态。先运行 base，在固定测试程序和设备对象后再运行 holdout。
+
+```sh
+mkdir -p hygon_tmp/masked
+HIP_VISIBLE_DEVICES=-1 hipcc --offload-arch=gfx938 -std=c++17 -O3 examples/masked/run.cpp -o hygon_tmp/masked/probe
+# 把经审查的设备对象和对应反汇编放在 hygon_tmp/masked/kernel.co 和 kernel.asm。
+# ENTRY 为该对象中精确的设备入口名。在此目录分别执行以下两次，并在每次前检查空闲。
+cd hygon_tmp/masked
+sha256sum kernel.co probe > base.txt
+HIP_VISIBLE_DEVICES=${IDLE_DEVICE:?} ./probe kernel.co "$ENTRY" base >> base.txt
+sha256sum kernel.co probe > holdout.txt
+HIP_VISIBLE_DEVICES=${IDLE_DEVICE:?} ./probe kernel.co "$ENTRY" holdout >> holdout.txt
+```
+
+`bad` 对照有效点积、已调度块内清零和块外保留。`inactive_changed` 对照全部无效行保持原值这一更强要求。后者非零时，要求保留旧值的调用方不能直接接受该实现。线上 ABI、生产源码、对象和原始运行日志均不随仓库分发。
+
+同步目录后，在本地 hcu 目录复核两组日志、描述符、网格、调度范围和程序切片。若文件名、入口、驱动摘要、形状、掩码或检查结果对不上，命令失败。日志内容由主机提供，这些检查不会验证日志的真实性，也不检查业务进程是否实际选择该对象。
+
+```sh
+D=hygon_tmp/masked
+python -m hcu_verify.masked check "$D/kernel.co" "$D/kernel.asm" "$D/base.txt" "$D/holdout.txt" "$D/checked" --entry "$ENTRY"
+python -m hcu_verify.masked replay "$D/kernel.co" "$D/kernel.asm" "$D/base.txt" "$D/holdout.txt" "$D/checked" --entry "$ENTRY"
+```
