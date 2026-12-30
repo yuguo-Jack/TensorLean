@@ -2,7 +2,7 @@
 
 The trace is untrusted diagnostic evidence. Memory transports symbols rather
 than random values. Only the two power-of-two denominators observed in the
-six direct launches are supported. Scalar and vector operands are read
+eight direct launches are supported. Scalar and vector operands are read
 before any result is committed. All addresses are byte addresses.
 """
 
@@ -171,6 +171,8 @@ class Group:
         self.pcs = set()
         self.edges = set()
         self.fences = []
+        self.epochs = []
+        self.by_wave = [set() for _ in range(4)]
         self.tiles = []
         self.tile = None
 
@@ -203,10 +205,24 @@ class Group:
         self.writing[addr] = data
         self.stats["lds_write"] += 1
 
-    def read_lds(self, addr):
+    @staticmethod
+    def footprint(access):
+        if not access:
+            return 0
+        tag = min(access) // 16384
+        require(
+            tag in (0, 1)
+            and set(access) == set(range(16384 * tag, 16384 * (tag + 1), 16)),
+            "partial or split LDS slot",
+        )
+        return tag + 1
+
+    def read_lds(self, addr, wave=0):
         require(
             addr in self.lds and addr not in self.writing, "LDS read before publish"
         )
+        require(addr not in self.by_wave[wave], "repeated LDS vector in a wave")
+        self.by_wave[wave].add(addr)
         self.reading.add(addr)
         self.stats["lds_read"] += 1
         return self.lds[addr]
@@ -259,6 +275,15 @@ class Group:
                 self.tiles.append((*self.tile, self.bid, len(self.tiles)))
                 self.tile = None
                 self.lds.clear()
+            require(
+                all(seen == self.reading for seen in self.by_wave),
+                "nonuniform LDS reads",
+            )
+            self.epochs.append(
+                (stop[0], self.footprint(self.reading), self.footprint(self.writing))
+            )
+            for seen in self.by_wave:
+                seen.clear()
             self.fences.append(stop[0])
             self.lds.update(self.writing)
             self.writing.clear()
@@ -528,7 +553,7 @@ class Wave:
             self.vm.append(set())
         for i in lanes:
             if op == "ds_read_b128":
-                data = self.g.read_lds(addr[i] + offset)
+                data = self.g.read_lds(addr[i] + offset, self.w)
             elif op == "global_load_dwordx4":
                 data = self.g.fetch(addr[i], A)
             elif op == "buffer_load_dwordx4":

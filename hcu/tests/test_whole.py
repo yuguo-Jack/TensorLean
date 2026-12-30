@@ -15,7 +15,7 @@ class WholeTests(unittest.TestCase):
         self.w = Wave(self.g, 0)
 
     def test_valid_and_mutated_grid(self):
-        proof = grid_source(CASE, 1, TILES)
+        proof = grid_source(CASE, 1, TILES, [(0x598, 0, 1), (0x1A4, 1, 0)])
         check_lean(proof)
         preamble = proof.split("theorem result")[0]
         invalid = [
@@ -30,6 +30,24 @@ class WholeTests(unittest.TestCase):
             preamble
             + f"theorem result : {claims} := by decide +kernel\n#print axioms result\n"
         )
+
+    def test_slot_mutations(self):
+        self.assertEqual(Group.footprint(range(16384, 32768, 16)), 2)
+        with self.assertRaises(Unsupported):
+            Group.footprint(range(16, 16400, 16))
+        self.g.lds[0] = [0] * 4
+        self.g.read_lds(0, 1)
+        with self.assertRaises(Unsupported):
+            self.g.read_lds(0, 1)
+        check_lean("""import Hcu.Check.Epoch
+open Hcu.Masked.Epoch
+theorem result :
+    accepts 2 [(0x598,0,1),(0x944,1,2),(0x1a4,2,0)] = true ∧
+    accepts 2 [(0x598,0,1),(0x944,1,1),(0x1a4,1,0)] = false ∧
+    accepts 2 [(0x598,0,1),(0x944,1,2),(0x1a4,1,0)] = false ∧
+    accepts 2 [(0x598,0,1),(0x1a4,1,2),(0x1a4,2,0)] = false := by decide +kernel
+#print axioms result
+""")
 
     def test_store_value_flow(self):
         def output(j):
@@ -79,7 +97,7 @@ class WholeTests(unittest.TestCase):
             self.w.v[i] = [0] * 64
         args = ["v[0:3]", "v[4:5]", "v[6:7]", "v[0:3]"]
         self.w.mmac(args)
-        self.assertEqual(self.w.v[2][17], Dot(0, 1, 9, 0x0f0f0f0f))
+        self.assertEqual(self.w.v[2][17], Dot(0, 1, 9, 0x0F0F0F0F))
         with self.assertRaises(Unsupported):
             self.w.mmac(args)
         self.w.s["exec"] = FULL - 1
