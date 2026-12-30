@@ -1,6 +1,6 @@
 # HCU-TensorLean · gfx938
 
-从 DTK 导出的设备 ELF 出发，检查 Copy、双 wave LDS 和 BF16 MMAC 三种受限程序。另有一个真实 masked GEMM 计算段的条件证明。先看[验收记录](STATUS.md)，了解哪些结论由 Lean 检查，哪些只是特定硬件的观测。
+从 DTK 导出的设备 ELF 出发，检查 Copy、双 wave LDS 和 BF16 MMAC 三种受限程序。另有真实 masked GEMM 计算段及 K 循环的条件证明。先看[验收记录](STATUS.md)，了解哪些结论由 Lean 检查，哪些只是特定硬件的观测。
 
 ## 一条命令复查本版
 
@@ -18,7 +18,7 @@ python tools/accept.py
 | copy_words | 给定长度的搬运与越界反例，任意提交顺序 | [Copy](Hcu/Check/Copy.lean) |
 | pingpong | 按机器字解出全 wave 路径，检查循环、屏障顺序和槽来源 | [PingPong](Hcu/Check/PingPong.lean) |
 | tile | 32×32 输出的唯一写者、读写范围、理想整数点积及写回反证 | [Tile](Hcu/Check/Tile.lean) |
-| masked prefetch | 计算段的寄存器、等待阈值和 K 排列。私有输入需另供 | [Reduction](Hcu/Check/Reduction.lean) 和 [Masked](Hcu/Reconstruct/Masked.lean) |
+| masked prefetch | 寄存器、部分等待、双槽循环和精确前缀和。真实对象需另供 | [Reduction](Hcu/Check/Reduction.lean) 和 [MaskedLoop](Hcu/Check/MaskedLoop.lean) |
 
 自带夹具可这样拆开检查。生成的十六进制夹具只供离线读取，禁止将变异程序提交设备。
 
@@ -135,7 +135,9 @@ python -m hcu_verify.reduction check "$CO" "$ASM" hygon_tmp/k-slice --entry "$EN
 python -m hcu_verify.reduction replay "$CO" "$ASM" hygon_tmp/k-slice --entry "$ENTRY"
 ```
 
-`conditional_register_slice` 只覆盖记录中的半开区间。反汇编器、区间选择、ABI 和装载过程在 Lean 之外。真实业务侧需另行提供分派记录。请勿将 `survey.json` 的结构统计当作执行证明。
+`conditional_register_slice` 只覆盖记录中的半开区间。反汇编器、区间选择、ABI 和装载过程在 Lean 之外。在 check 和 replay 两条命令末尾都加 `--loop`，可对匹配的特化继续证明 K 循环，生成 `conditional_k_loop`。两种报告须使用不同目录。控制流、条件和反例详见[验收记录](STATUS.md#k-循环如何复核)。
+
+真实业务侧需另行提供分派记录。请勿将 `survey.json` 的结构统计当作执行证明。
 
 [差分测试驱动](examples/masked/run.cpp) 使用 4 个指针、7 个 int 的特定 ABI。只应加载已审查且匹配该约定的已知程序。先构建主机端。每次实际运行前按上文单独检查空闲状态。先运行 base，在固定测试程序和设备对象后再运行 holdout。
 
@@ -153,7 +155,7 @@ HIP_VISIBLE_DEVICES=${IDLE_DEVICE:?} ./probe kernel.co "$ENTRY" holdout >> holdo
 
 `bad` 对照有效点积、已调度块内清零和块外保留。`inactive_changed` 对照全部无效行保持原值这一更强要求。后者非零时，要求保留旧值的调用方不能直接接受该实现。线上 ABI、生产源码、对象和原始运行日志均不随仓库分发。
 
-同步目录后，在本地 hcu 目录复核两组日志、描述符、网格、调度范围和程序切片。若文件名、入口、驱动摘要、形状、掩码或检查结果对不上，命令失败。日志内容由主机提供，这些检查不会验证日志的真实性，也不检查业务进程是否实际选择该对象。
+同步目录后，在本地 hcu 目录复核两组日志、描述符、网格、调度范围和 K 循环。以下命令已启用循环检查。默认网格为 128，其他设备应根据独立获取的 CU 数量，在两条命令中用 `--expected-grid` 指定其两倍。若文件名、入口、驱动摘要、形状、掩码或检查结果对不上，命令失败。日志内容由主机提供，这些检查不会验证日志的真实性，也不检查业务进程是否实际选择该对象。
 
 ```sh
 D=hygon_tmp/masked

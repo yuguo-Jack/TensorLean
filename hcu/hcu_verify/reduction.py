@@ -5,6 +5,7 @@ from hashlib import sha256
 import json
 from pathlib import Path
 
+from . import kloop
 from .capture import require
 from .flow import parse
 from .pipeline import check_lean, save, compare, encode, Invalid
@@ -22,10 +23,11 @@ def extract(image, asm, entry):
     )
     first, last = min(starts), max(ends)
     require(
-        not any(first < int(pc) <= last for pc in info["blocks"]), "interior control-flow entry"
+        not any(first < int(pc) <= last for pc in info["blocks"]),
+        "interior control-flow entry",
     )
     selected = [list(r.words) for pc, r in rows.items() if first <= pc <= last]
-    return info, first, last + 8, selected
+    return info, first, last + 8, selected, rows
 
 
 def source(ins):
@@ -43,9 +45,13 @@ theorem result : Hcu.Masked.Slice bytesAsWords instructions :=
 """
 
 
-def verify(directory, image, asm, entry, *, replay=False):
-    info, first, end, ins = extract(image, asm, entry)
-    proof = source(ins)
+def verify(directory, image, asm, entry, *, replay=False, loop=False):
+    info, first, end, ins, rows = extract(image, asm, entry)
+    if loop:
+        prefix, projected = kloop.project(info, rows, first, end)
+        proof = kloop.source(prefix, ins)
+    else:
+        proof = source(ins)
     files = {"survey.json": encode(info), "Slice.lean": proof.encode()}
     if replay:
         compare(directory, files)
@@ -67,6 +73,18 @@ def verify(directory, image, asm, entry, *, replay=False):
         ],
         "open": info["open"],
     }
+    if loop:
+        report["status"] = "conditional_k_loop"
+        report["loop"] = projected
+        report["requires"].extend(
+            [
+                "0 < K = 128*n < 2^31, s27 = K",
+                "unprojected instructions preserve the tracked registers and saved branch mask",
+                "prefetch paths reconverge with full EXEC",
+                "valid LDS schedule per word and latest visible write, no other writers",
+                "correct input fragments for every tile, ideal arithmetic only",
+            ]
+        )
     files["report.json"] = encode(report)
     if replay:
         compare(directory, files)
@@ -83,6 +101,9 @@ if __name__ == "__main__":
     cli.add_argument("assembly", type=Path)
     cli.add_argument("directory", type=Path)
     cli.add_argument("--entry", required=True)
+    cli.add_argument(
+        "--loop", action="store_true", help="also check the projected K loop"
+    )
     args = cli.parse_args()
     print(
         json.dumps(
@@ -92,6 +113,7 @@ if __name__ == "__main__":
                 args.assembly.read_text(),
                 args.entry,
                 replay=args.action == "replay",
+                loop=args.loop,
             ),
             indent=2,
         )

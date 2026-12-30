@@ -20,6 +20,7 @@ class LaunchRecords(unittest.TestCase):
             text.replace("entry=masked", "entry=other"),
             text.replace(image, probe),
             text.replace("block=256", "block=128"),
+            text.replace("grid=128", "grid=126"),
             text + text,
         ]:
             with self.assertRaises(Invalid):
