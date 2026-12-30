@@ -1,4 +1,4 @@
-// One wave. Both buffers contain at least 64 words, even for the negative tests.
+// Use full waves. Allocate both buffers for the entire block, including masked lanes.
 #include <hip/hip_runtime.h>
 
 #ifndef LIMIT

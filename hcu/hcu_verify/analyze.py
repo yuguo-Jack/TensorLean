@@ -5,14 +5,15 @@ from . import Unsupported
 from .decode import decode
 
 
-def analyze(words):
-    code = decode(words)
-    active = set(range(64))
-    v0 = list(range(64))
+def wave(code, start):
+    indices = range(start, start + 64)
+    active = set(indices)
+    v0 = {i: i for i in indices}
     shifted = masked = False
-    vcc = args_at = load_at = store_at = None
+    s0 = vcc = args_at = load_at = store_at = None
     args_ready = data_ready = False
-    lanes = [{"lane": i, "src": None, "dst": None} for i in range(64)]
+    lanes = {i: {"index": i, "wave": start//64, "lane": i-start, "src": None, "dst": None}
+             for i in indices}
     path, dependencies = [], []
     pc = 0
 
@@ -24,9 +25,15 @@ def analyze(words):
         inst = code[pc]
         nxt = inst.next_pc
         match inst.op:
-            case "v_cmp_gt_u32":
-                need(not shifted and not masked, "expected original lane ids")
-                vcc = {i for i in active if inst.imm > v0[i]}
+            case "s_movk_i32":
+                need(not masked and args_at is None, "s0 clobber")
+                s0 = inst.imm
+            case "v_cmp_gt_u32" | "v_cmp_gt_u32_s0":
+                need(not shifted and not masked, "expected original work-item ids")
+                if inst.op == "v_cmp_gt_u32_s0":
+                    need(s0 is not None and args_at is None, "unknown s0")
+                bound = s0 if inst.op == "v_cmp_gt_u32_s0" else inst.imm
+                vcc = {i for i in active if bound > v0[i]}
             case "s_and_saveexec_b64":
                 need(vcc is not None and not masked and args_at is None, "unknown VCC or clobber")
                 active &= vcc
@@ -71,14 +78,28 @@ def analyze(words):
                 pass
             case _:
                 raise Unsupported(f"no transfer rule for {inst.op}")
-        path.append({"pc": pc, "exec_after": f"0x{sum(1 << i for i in active):016x}", "next": nxt})
+        path.append({"pc": pc, "exec_after": f"0x{sum(1 << (i-start) for i in active):016x}", "next": nxt})
         if nxt is None:
             break
         pc = nxt
 
+    return ({"wave": start//64, "path": path, "dependencies": dependencies,
+             "load_pc": load_at, "store_pc": store_at}, list(lanes.values()))
+
+
+def analyze(words, capacity=64):
+    if capacity not in (64, 128):
+        raise Unsupported("expected one or two full waves")
+    code = decode(words)
+    waves, lanes = [], []
+    for start in range(0, capacity, 64):
+        state, rows = wave(code, start)
+        waves.append(state)
+        lanes.extend(rows)
+
     # Recover an affine address only when it explains every participating lane.
     def formula(field):
-        pairs = [(row["lane"], row[field]) for row in lanes if row[field] is not None]
+        pairs = [(row["index"], row[field]) for row in lanes if row[field] is not None]
         if len(pairs) < 2:
             return None
         (i, a), (j, b) = pairs[:2]
@@ -89,15 +110,15 @@ def analyze(words):
         return None
 
     return {"instructions": [dict(asdict(i), successors=i.successors) for i in code.values()],
-            "path": path, "dependencies": dependencies, "load_pc": load_at, "store_pc": store_at,
+            "waves": waves,
             "x_offset": formula("src"), "y_offset": formula("dst"), "lanes": lanes}
 
 
 def difference(lanes, length):
     for row in lanes:
-        i = row["lane"]
+        i = row["index"]
         expected = 4*i if i < length else None
-        for field in ("src", "dst"):
+        for field in ("dst", "src"):
             if row[field] != expected:
                 return dict(row, field=field, expected_offset=expected)
     return None

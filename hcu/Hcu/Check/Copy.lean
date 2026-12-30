@@ -5,20 +5,20 @@ open Gfx938
 
 -- Certificates have exactly one slot per lane. None (execution stuck) is
 -- different from some {} (a lane with no accesses).
-def observations (p : List Nat) := (List.range 64).map (execute p)
-def target (n : Nat) := (List.range 64).map (fun i => some (expected n i))
+def observations (p : List Nat) (cap : Nat) := (List.range cap).map (execute p)
+def target (cap n : Nat) := (List.range cap).map (fun i => some (expected n i))
 
-theorem sound (p : List Nat) (n : Nat) (size : n ≤ 64)
-    (cert : List (Option Trace)) (replay : observations p = cert)
-    (coverage : cert = target n) : Root p n := by
-  have lanes : ∀ i, i < 64 → execute p i = some (expected n i) := by
+theorem sound (p : List Nat) (cap n : Nat) (launch : cap = 64 ∨ cap = 128) (size : n ≤ cap)
+    (cert : List (Option Trace)) (replay : observations p cap = cert)
+    (coverage : cert = target cap n) : Root p cap n := by
+  have lanes : ∀ i, i < cap → execute p i = some (expected n i) := by
     intro i hi
     have h := congrArg (fun l => l[i]?) (replay.trans coverage)
     simpa [observations, target, List.getElem?_map, List.getElem?_range, hi] using h
-  have footprint : ∀ x y, Layout x y → ∀ i r w,
-      Transfer p x y i r w ↔ i < n ∧ r = x+4*i ∧ w = y+4*i := by
+  have footprint : ∀ x y, Layout cap x y → ∀ i r w,
+      Transfer p cap x y i r w ↔ i < n ∧ r = x+4*i ∧ w = y+4*i := by
     intro x y layout i r w
-    by_cases hi : i < 64
+    by_cases hi : i < cap
     · have hx := Nat.mod_eq_of_lt (show x+4*i < 2^64 by have := layout.fitsX; omega)
       have hy := Nat.mod_eq_of_lt (show y+4*i < 2^64 by have := layout.fitsY; omega)
       by_cases h : i < n <;> simp [Transfer, hi, lanes i hi, expected, h]
@@ -29,7 +29,7 @@ theorem sound (p : List Nat) (n : Nat) (size : n ≤ 64)
         exact ⟨_, _, ⟨rfl, rfl⟩, hx.symm, hy.symm⟩
     · have h : ¬ i < n := by omega
       simp [Transfer, hi, h]
-  refine ⟨size, lanes, footprint, ?_, ?_, ?_, ?_⟩
+  refine ⟨launch, size, lanes, footprint, ?_, ?_, ?_, ?_⟩
   · intro x y l i r w tr
     obtain ⟨_, rfl, rfl⟩ := (footprint x y l i r w).mp tr
     have := l.alignedX
@@ -71,8 +71,8 @@ theorem sound (p : List Nat) (n : Nat) (size : n ≤ 64)
       have := l.separate
       omega
 
-theorem refute (p : List Nat) (n lane : Nat) (t : Trace) (hi : lane < 64)
-    (ran : execute p lane = some t) (bad : t ≠ expected n lane) : ¬ Root p n := by
+theorem refute (p : List Nat) (cap n lane : Nat) (t : Trace) (hi : lane < cap)
+    (ran : execute p lane = some t) (bad : t ≠ expected n lane) : ¬ Root p cap n := by
   intro h
   exact bad (Option.some.inj (ran.symm.trans (h.lanes lane hi)))
 

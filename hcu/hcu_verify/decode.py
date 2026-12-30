@@ -24,6 +24,7 @@ class Instruction:
 
 
 _SIMPLE = {
+    0x7d980000: "v_cmp_gt_u32_s0",
     0xbe80206a: "s_and_saveexec_b64",
     0xbf8cc07f: "s_waitcnt_lgkm0",
     0xbf8c0f70: "s_waitcnt_vm0",
@@ -52,6 +53,8 @@ def decode(words):
             op = _SIMPLE[w]
         elif w >> 8 == 0x7d9800 and 128 <= w % 256 <= 192:
             op, imm = "v_cmp_gt_u32", w % 256 - 128
+        elif w >> 15 == 0xb0000000 >> 15:
+            op, imm = "s_movk_i32", w & 0x7fff
         elif w >> 15 == 0xbf880000 >> 15:
             op, imm = "s_cbranch_execz", w & 0x7fff
         elif w >> 5 == 0x24000080 >> 5:

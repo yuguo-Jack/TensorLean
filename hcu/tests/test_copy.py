@@ -55,19 +55,19 @@ class ImportTests(unittest.TestCase):
 
     def test_infer_without_spec(self):
         actual = analyze(WORDS)
-        self.assertEqual(actual["path"][1]["exec_after"], "0x00000001ffffffff")
+        self.assertEqual(actual["waves"][0]["path"][1]["exec_after"], "0x00000001ffffffff")
         self.assertEqual(actual["instructions"][2]["successors"], [12, 48])
-        self.assertEqual(actual["dependencies"], [
+        self.assertEqual(actual["waves"][0]["dependencies"], [
             {"issue": 12, "wait": 24, "counter": "lgkm"},
             {"issue": 28, "wait": 36, "counter": "vm"}])
         for field in ("x_offset", "y_offset"):
             self.assertEqual(actual[field], {"byte_stride": 4, "intercept": 0})
-        self.assertEqual(actual["lanes"][32], {"lane": 32, "src": 128, "dst": 128})
-        self.assertEqual(actual["lanes"][33], {"lane": 33, "src": None, "dst": None})
+        self.assertEqual(actual["lanes"][32], {"index": 32, "wave": 0, "lane": 32, "src": 128, "dst": 128})
+        self.assertEqual(actual["lanes"][33], {"index": 33, "wave": 0, "lane": 33, "src": None, "dst": None})
         for n in range(65):
             lanes = analyze(edit(0, 0x7d980080+n))["lanes"]
             self.assertIsNone(difference(lanes, n))
-        self.assertEqual(analyze(edit(0, 0x7d980080))["path"][2]["next"], 48)
+        self.assertEqual(analyze(edit(0, 0x7d980080))["waves"][0]["path"][2]["next"], 48)
 
     def test_waits_fail_closed(self):
         for idx, msg in ((6, "lgkmcnt"), (9, "vmcnt")):
@@ -130,6 +130,23 @@ class ProofTests(unittest.TestCase):
                               ("some 128, some 128", "none, none")):
             with self.subTest(mutation=before), self.assertRaises(Invalid):
                 check_lean(src.replace(before, after))
+
+    def test_second_wave(self):
+        # Same suffix, but the 65 bound needs s_movk then a register comparison.
+        words = [0xb0000041, 0x7d980000, *WORDS[1:]]
+        a = analyze(words, 128)
+        self.assertEqual(a["waves"][1]["path"][-1]["exec_after"], "0x0000000000000001")
+        self.assertEqual(a["lanes"][64], dict(index=64, wave=1, lane=0, src=256, dst=256))
+        self.assertIsNone(a["lanes"][65]["dst"])
+        check_lean(emit(words, 65, a["lanes"]))
+        limit64 = edit(0, 0x7d9800c0)
+        a = analyze(limit64, 128)
+        self.assertEqual([s["pc"] for s in a["waves"][1]["path"]], [0, 4, 8, 48])
+        check_lean(emit(limit64, 64, a["lanes"]))
+        with self.assertRaisesRegex(Unsupported, "unknown s0"):
+            analyze(words[1:], 128)
+        with self.assertRaises(Unsupported):
+            analyze(words, 65)
 
     def test_untaken_body_and_full_wave(self):
         for n in (0, 64):

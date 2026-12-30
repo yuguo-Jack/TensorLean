@@ -14,7 +14,7 @@ from .emit import emit
 
 ROOT = Path(__file__).resolve().parents[1]
 ALLOWED = {"propext", "Classical.choice", "Quot.sound"}
-PROFILE = "gfx938-wave64-copy-v1"
+PROFILE = "gfx938-copy-v2"
 
 
 class Invalid(Exception):
@@ -25,15 +25,17 @@ def encode(data):
     return (json.dumps(data, sort_keys=True, indent=2) + "\n").encode()
 
 
-def inputs(image, entry, length):
-    if type(length) is not int or not 0 <= length <= 64:
-        raise Unsupported("requested length must be in [0, 64]")
+def inputs(image, entry, length, capacity=64):
+    if type(capacity) is not int or capacity not in (64, 128):
+        raise Unsupported("block size must be 64 or 128")
+    if type(length) is not int or not 0 <= length <= capacity:
+        raise Unsupported("requested length must be in [0, block size]")
     if not isinstance(entry, str) or not entry:
         raise Unsupported("explicit entry required")
     program = capture(image, entry)
     spec = {"profile": PROFILE, "entry": entry, "length": length,
-            "grid": [1, 1, 1], "block": [64, 1, 1], "capacity": 64,
-            "assumptions": ["v0 = lane", "s[4:5] = kernarg", "full initial EXEC",
+            "grid": [1, 1, 1], "block": [capacity, 1, 1], "capacity": capacity,
+            "assumptions": ["v0 = threadIdx.x", "s[4:5] = kernarg", "full initial EXEC",
                             "X, Y aligned and disjoint, no wrap, no external writers",
                             "zero waits complete matching reads; stores commit by host synchronization"]}
     return {"image.co": image, "spec.json": encode(spec), "manifest.json": encode(program)}
@@ -51,8 +53,8 @@ def compare(directory, files):
             raise Invalid(f"{name}: missing or inconsistent evidence")
 
 
-def start(directory, image, entry, length):
-    files = inputs(image, entry, length)
+def start(directory, image, entry, length, capacity=64):
+    files = inputs(image, entry, length, capacity)
     directory.mkdir(parents=True, exist_ok=False)
     save(directory, files)
 
@@ -71,8 +73,8 @@ def check_lean(source):
     return sorted(axioms)
 
 
-def artifacts(program, length):
-    analysis = analyze(program["words"])
+def artifacts(program, length, capacity):
+    analysis = analyze(program["words"], capacity)
     code = analysis.pop("instructions")
     lanes = analysis.pop("lanes")
     failure = difference(lanes, length)
@@ -82,7 +84,8 @@ def artifacts(program, length):
               "entry": program["entry"], "witness": failure,
               "reads": sum(row["src"] is not None for row in lanes),
               "writes": sum(row["dst"] is not None for row in lanes),
-              "load_pc": analysis["load_pc"], "store_pc": analysis["store_pc"],
+              "capacity": capacity, "wave_accesses": [
+                  {k: wave[k] for k in ("wave", "load_pc", "store_pc")} for wave in analysis["waves"]],
               "scope": "decoded words under spec.json assumptions, not hardware conformance"}
     return {"program.json": encode(code), "analysis.json": encode(analysis),
             "events.jsonl": b"".join((json.dumps(r, sort_keys=True) + "\n").encode() for r in lanes),
@@ -90,15 +93,15 @@ def artifacts(program, length):
 
 
 def verify(directory, *, against=None):
-    """Check once, or replay against an independent (image, entry, length)."""
+    """Check once, or replay against an independent (image, entry, length[, capacity])."""
     replay = against is not None
     if not replay:
         spec = json.loads((directory / "spec.json").read_bytes())
-        against = ((directory / "image.co").read_bytes(), spec["entry"], spec["length"])
+        against = ((directory / "image.co").read_bytes(), spec["entry"], spec["length"], spec["capacity"])
     base = inputs(*against)
     compare(directory, base)
     program = json.loads(base["manifest.json"])
-    files, report = artifacts(program, against[2])
+    files, report = artifacts(program, against[2], json.loads(base["spec.json"])["capacity"])
     if replay:
         compare(directory, files)
     else:

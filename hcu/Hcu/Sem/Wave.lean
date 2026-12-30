@@ -1,8 +1,8 @@
 import Hcu.ISA.Decode
 
 /-!
-One full wave, implicit v0 = lane. EXEC is represented by the length of an
-active prefix. We allow a single predicate on the original lane id, before
+Full waves, implicit v0 = work-item index i. EXEC is represented by an
+exclusive upper bound on the active prefix in wave i/64. We allow a single predicate on the original lane id, before
 any shift. No register can change EXEC again. An empty wave branches as a unit.
 A read returns a symbolic reference to the input word. Only that unmodified
 value may reach a store. This projection supports at most one load and store
@@ -21,6 +21,7 @@ inductive Phase where
 
 structure State where
   v0 : Nat
+  s0 : Option Nat := none
   vcc : Option Nat := none
   active : Nat := 64
   masked : Bool := false
@@ -31,13 +32,20 @@ structure State where
   deriving Repr
 
 def step (i : Nat) (s : State) : Instr → Option State
+  | .movK k => do
+    guard (!s.masked && s.args == .absent)
+    return { s with s0 := some k }
+  | .cmpS0 => do
+    guard (!s.shifted && !s.masked && s.args == .absent)
+    let k ← s.s0
+    return { s with vcc := some k }
   | .cmpGT k => do
     guard (!s.shifted && !s.masked)
     return { s with vcc := some k }
   | .saveExec => do
     guard (!s.masked && s.args == .absent)
     let k ← s.vcc
-    return { s with active := min 64 k, masked := true }
+    return { s with active := min s.active k, masked := true }
   | .args => do
     guard (s.args == .absent)
     return { s with args := .pending }
@@ -74,13 +82,13 @@ def run (i : Nat) (s : State) (skip : Nat) : List Instr → Option Trace
       match op with
       | .branchEmpty d =>
         guard (boundary d tail)
-        run i s (if s.active == 0 then d else 0) tail
+        run i s (if s.active ≤ (i/64)*64 then d else 0) tail
       | .halt =>
         guard (tail.isEmpty && s.v1 != .pending && s.args != .pending)
         return s.trace
       | other => run i (← step i s other) 0 tail
 
 def execute (words : List Nat) (i : Nat) : Option Trace :=
-  (decode words).bind (run i { v0 := i } 0)
+  (decode words).bind (run i { v0 := i, active := (i/64+1)*64 } 0)
 
 end Hcu.Gfx938

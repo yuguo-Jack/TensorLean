@@ -8,6 +8,8 @@ assembly. Unknown modifiers, truncated instructions and spare words fail closed.
 namespace Hcu.Gfx938
 
 inductive Instr where
+  | movK (value : Nat)  -- nonnegative signed 16-bit immediate into s0
+  | cmpS0
   | cmpGT (imm : Nat)  -- VCC := unsigned imm > v0
   | saveExec           -- s[0:1] := EXEC, EXEC &= VCC
   | branchEmpty (skip : Nat)  -- forward displacement in dwords
@@ -37,6 +39,8 @@ def decode : List Nat → Option (List Instr)
       return op :: (← decode tail)
     let op ←
       if 0x7d980080 ≤ w ∧ w ≤ 0x7d9800c0 then some (Instr.cmpGT (w - 0x7d980080))
+      else if 0xb0000000 ≤ w ∧ w < 0xb0008000 then some (.movK (w - 0xb0000000))
+      else if w == 0x7d980000 then some .cmpS0
       else if w == 0xbe80206a then some Instr.saveExec
       else if 0xbf880000 ≤ w ∧ w < 0xbf888000 then some (.branchEmpty (w - 0xbf880000))
       else if 0x24000080 ≤ w ∧ w < 0x240000a0 then some (.shl (w - 0x24000080))
