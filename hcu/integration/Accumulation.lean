@@ -95,6 +95,54 @@ theorem groupedError (f : ℕ → K) (width n : ℕ) :
   exact (abs_sub_le _ (grouped f width n) _).trans (add_le_add
     (cast.trans (add_le_add (mul_le_mul_of_nonneg_left sz r) le_rfl)) err)
 
+-- One abstract step is now an entire instruction. The bound includes
+-- |C| and every |A*B| individually, even if their sum cancels. No choice
+-- of internal reduction tree, sticky bits or guard width is baked in.
+def Trace (f c : ℕ → K) (n : ℕ) (rel tiny : K) : Prop :=
+  c 0 = 0 ∧ ∀ k < n,
+    |c (k+1) - (c k + group f 16 k)| ≤
+      rel * (|c k| + group (fun i => |f i|) 16 k) + tiny
+
+theorem traceError (f c : ℕ → K) (n : ℕ) (rel tiny : K)
+    (r : 0 ≤ rel) (t : 0 ≤ tiny) (run : Trace f c n rel tiny) :
+    let S := partialSum (fun i => |f i|) 16 n
+    let E := growth n rel tiny S
+    let exact := partialSum f 16 n
+    |FloatFormat.bf16.round (c n) - exact| ≤
+      E + (rel16 * (|exact| + E) + floor16) := by
+  intro S E exact
+  let m := fun i => |f i|
+  have mags (k : ℕ) (_ : k < n) :
+      |partialSum f 16 (k+1) - partialSum f 16 k| ≤ group m 16 k := by
+    rw [partialSum_step]
+    exact Finset.abs_sum_le_sum_abs _ _
+  have steps (k : ℕ) (hk : k < n) :
+      |c (k+1) - (c k + (partialSum f 16 (k+1) - partialSum f 16 k))| ≤
+      rel * (|c k| + group m 16 k) + tiny := by
+    rw [partialSum_step]
+    exact run.2 k hk
+  have sum (a : ℕ) : ∑ k ∈ range a, group m 16 k = partialSum m 16 a := by
+    induction a with
+    | zero => simp [partialSum]
+    | succ k ih =>
+      rw [sum_range_succ,ih,← partialSum_step,add_comm,sub_add_cancel]
+  have fold := ErrorBound.sumFold_error n (partialSum f 16) c (group m 16)
+    0 0 rel tiny r t (by simp [partialSum,run.1]) (by simp [partialSum]) mags steps
+  rw [sum] at fold
+  have err : |c n - exact| ≤ E := by
+    simpa only [E,S,exact,m,growth,mul_zero,zero_add] using fold
+  have sz : |c n| ≤ |exact| + E := by
+    have tr := abs_add_le exact (c n - exact)
+    rw [add_sub_cancel] at tr
+    exact tr.trans (add_le_add le_rfl err)
+  have cast := ErrorBound.abs_roundTo_sub_le FloatFormat.bf16.p FloatFormat.bf16.emin (c n)
+  have b : (0 : K) ≤ rel16 := (zpow_pos (by norm_num) _).le
+  rw [add_comm E]
+  exact (abs_sub_le _ (c n) _).trans (add_le_add
+    (cast.trans (add_le_add (mul_le_mul_of_nonneg_left sz b) le_rfl)) err)
+
+#print axioms traceError
+
 -- Column 8 of the archived cancellation experiment. Physical product
 -- slots 0, 1 and 8 map to logical positions 0, 1 and 16.
 def witness (i : ℕ) : ℚ :=
@@ -107,6 +155,21 @@ theorem distinguish :
     FloatFormat.bf16.round (grouped witness 16 1) = 1 / 16777216 := by
   decide +kernel
 
+-- Probe row 5592, zero based. The last term is the product of two
+-- normal BF16 values. The observed FP32 word 0x27800000 is 2^(-48).
+-- Only the prediction and inequality are logical facts here.
+def residual (i : ℕ) : ℚ :=
+  if i = 0 then 1 else if i = 1 then -1 else
+  if i = 2 then (1 / 16777216) * (1 / 33554432) else 0
+
+set_option maxRecDepth 4096 in
+set_option maxHeartbeats 4000000 in
+theorem lostBit :
+    grouped residual 8 2 = 1 / 562949953421312 ∧
+    grouped residual 8 2 ≠ 1 / 281474976710656 := by
+  decide +kernel
+
+#print axioms lostBit
 #print axioms distinguish
 end
 

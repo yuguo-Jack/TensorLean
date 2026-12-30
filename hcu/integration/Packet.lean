@@ -238,6 +238,53 @@ theorem finiteEight {ws jobs} (done : Gfx.check ws a jobs = true)
     (by unfold Gfx.Input.k; omega)
   exact ⟨e.1.trans h,e.2.trans h⟩
 
+-- A second interface for actual accumulator traces. The physical
+-- permutation may vary per cell. The resulting bound is independent of it.
+def traceBudget (rel tiny : ℝ) :=
+  let D := ∑ k : Fin a.k, x.a g i k * x.b g j k
+  let M := ∑ k : Fin a.k, |x.a g i k * x.b g j k|
+  let E := growth (8*a.shape.depth) rel tiny M
+  E + (rel16 * (|D| + E) + floor16)
+
+def TraceBudget (ws : List Nat) (u : RawValues) : Prop :=
+  ∃ mem, Gfx.launch ws a = .ok mem ∧ Gfx.scheduled ws a mem ∧
+    Gfx.cell a mem g i j = some (.dots (Gfx.location a g i (j/8*8)) a.k) ∧
+    ∀ (perm : Equiv.Perm (Fin a.k)) (c : ℕ → ℝ) (rel tiny : ℝ),
+      0 ≤ rel → 0 ≤ tiny →
+      Trace (products a (decode u) perm g i j) c (8*a.shape.depth) rel tiny →
+      (let y := FloatFormat.bf16.round (c (8*a.shape.depth))
+       let B := traceBudget a (decode u) g i j rel tiny
+       |y - sm90 a (decode u) g i j| ≤ B ∧ |y - sm100 a (decode u) g i j| ≤ B)
+
+theorem finiteTrace {ws jobs} (done : Gfx.check ws a jobs = true)
+    (u : RawValues) (active : i.val < valid a.shape g) : TraceBudget a g i j ws u := by
+  obtain ⟨mem,run,_,_,_,_,_,_,_,out⟩ := Gfx.certify done
+  refine ⟨mem,run,Gfx.allSchedules run,?_,?_⟩
+  · have hi := i.isLt
+    have runs : ¬(i.val ≥ a.shape.m ∨ i.val/64 ≥ (valid a.shape g+63)/64) := by omega
+    rw [(out g i j g.isLt i.isLt j.isLt).1]
+    simp only [Gfx.expected,classify,ite_eq_right runs,ite_eq_left active]
+  intro perm c rel tiny r t tr
+  let v := decode u
+  have full : 16*(8*a.shape.depth) = a.k := by unfold Gfx.Input.k; omega
+  have mag : partialSum (fun l => |products a v perm g i j l|) 16 (8*a.shape.depth) =
+      ∑ k : Fin a.k, |v.a g i k * v.b g j k| := by
+    unfold partialSum
+    rw [full,← Fin.sum_univ_eq_sum_range]
+    have eq (k : Fin a.k) :
+        products a v perm g i j k = v.a g i (perm k) * v.b g j (perm k) := by
+      simp [products,k.isLt]
+    simp_rw [eq]
+    exact Equiv.sum_comp perm (fun k => |v.a g i k * v.b g j k|)
+  obtain ⟨left,right⟩ := outputs a v perm g i j _ _ full active
+  have h := traceError (products a v perm g i j) c _ rel tiny r t tr
+  dsimp only at h ⊢
+  rw [mag,total a v perm g i j _ _ full] at h
+  rw [left,right,and_self,total a v perm g i j _ _ full]
+  exact h
+
+#print axioms finiteTrace
+
 end Hcu.Masked.Packet
 end
 #print axioms Hcu.Masked.Packet.decodedError

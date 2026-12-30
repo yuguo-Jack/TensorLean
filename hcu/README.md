@@ -212,6 +212,16 @@ python -m hcu_verify.dispatch hygon_tmp/new-choice --inputs hygon_tmp/masked
 
 ### 用真实内核区分舍入模型
 
+单条 BF16 MMAC 的新实验可直接用 `python examples/mmac/arithmetic.py` 重放。它用整数比较原始 FP32 和分组模型，并检查每条指令的误差。包含[推翻无条件 8+8 模型的三项样本及 Lean 证明说明](STATUS.md#单条-mmac-的反例与替代误差前提)。如需重新采集，先在带 DTK 的环境里编译并核对输出的唯一 MMAC，然后在确认空闲的单卡上执行探针。将下方 DEVICE 设置成选定的物理编号。
+
+```bash
+bash examples/mmac/arithmetic.sh
+python examples/mmac/arithmetic.py --input hygon_tmp/arith/sample.bin
+HIP_VISIBLE_DEVICES="${DEVICE:?select idle GPU}" hygon_tmp/arith/probe hygon_tmp/arith/sample.bin hygon_tmp/arith/sample.raw
+python examples/mmac/arithmetic.py --read hygon_tmp/arith/sample.raw
+sha256sum hygon_tmp/arith/sample.*
+```
+
 离线只需在本目录执行 `python -m hcu_verify.round_bounds`。它读取 [1,024 列原始 BF16 位串](tests/deepgemm/rounds.json)，逐列比较 6 个候选模型，并用有理数重算 [Lean 给出的误差界](integration/Accumulation.lean)。`accept.py --deepgemm` 会把这份比较放进验收文件的 `cancellation` 字段。
 
 重新采集需要上一步刚编译的相同 Torch 扩展，工具会检查其完整摘要。先检查卡，再在有 DTK 的 Linux 环境执行。若本地做分析，仅需同步新生成的 `rounds.json`。

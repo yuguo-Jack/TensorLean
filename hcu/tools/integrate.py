@@ -146,8 +146,11 @@ def main():
     )
     dot = (HCU / "integration/Dot.lean").read_text(encoding="utf8")
     elaborate(dot, ["Hcu.Butterfly.dot", "Hcu.Butterfly.fromLoads"], specs)
-    elaborate((HCU / "integration/Flow.lean").read_text(encoding="utf8"),
-              ["Hcu.Attention.pdS", "Hcu.Attention.maskedPdS"], specs)
+    elaborate(
+        (HCU / "integration/Flow.lean").read_text(encoding="utf8"),
+        ["Hcu.Attention.pdS", "Hcu.Attention.maskedPdS"],
+        specs,
+    )
     elaborate(
         (HCU / "integration/Matrix.lean").read_text(encoding="utf8"),
         [
@@ -161,7 +164,13 @@ def main():
         masked,
         [
             "Hcu.Masked.NV." + n
-            for n in ("comparison", "tailMismatch", "tensorWriteback", "decoded", "decodedActive")
+            for n in (
+                "comparison",
+                "tailMismatch",
+                "tensorWriteback",
+                "decoded",
+                "decodedActive",
+            )
         ],
         specs,
     )
@@ -176,10 +185,20 @@ def main():
         raise RuntimeError("missing packet integration marker")
     elaborate(
         packet.replace(marker, numeric),
-        ["Hcu.Accumulation." + n for n in ("rounded", "groupedError", "distinguish")]
+        [
+            "Hcu.Accumulation." + n
+            for n in ("rounded", "groupedError", "traceError", "lostBit", "distinguish")
+        ]
         + [
             "Hcu.Masked.Packet." + n
-            for n in ("decodedError", "eight", "inactive", "finiteEight", "edgeCases")
+            for n in (
+                "decodedError",
+                "eight",
+                "inactive",
+                "finiteEight",
+                "finiteTrace",
+                "edgeCases",
+            )
         ],
         specs,
     )

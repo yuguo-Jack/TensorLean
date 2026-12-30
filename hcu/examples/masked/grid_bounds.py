@@ -24,6 +24,7 @@ open Hcu Hcu.Masked Hcu.Masked.Packet
 def OutputBudget (ws : List Nat) (a : Gfx.Input) :=
   ∀ (u : RawValues) (g : Fin 2) (i : Fin a.shape.m) (j : Fin a.n),
   i.val < Grid.valid a.shape g →
+  TraceBudget a g i j ws u ∧
   ∃ mem, Gfx.launch ws a = .ok mem ∧ Gfx.scheduled ws a mem ∧ ∃ packet, Gfx.cell a mem g i j = some packet ∧
     ∀ perm : Equiv.Perm (Fin a.k),
     (let y := result a (decode u) perm 8 g i j packet
@@ -33,7 +34,7 @@ def OutputBudget (ws : List Nat) (a : Gfx.Input) :=
 theorem attachBudget {ws a jobs} (h : Gfx.check ws a jobs = true) :
     OutputBudget ws a := by
   intro u g i j act
-  exact finiteEight a g i j h u act
+  exact ⟨finiteTrace a g i j h u act,finiteEight a g i j h u act⟩
 #print axioms attachBudget
 """
 
@@ -91,10 +92,20 @@ def inspect(log):
     closed = {"Prefetch.result", "SmallM.result"}
     expected = (
         closed
-        | {"Hcu.Accumulation." + s for s in ("rounded", "groupedError", "distinguish")}
+        | {
+            "Hcu.Accumulation." + s
+            for s in ("rounded", "groupedError", "traceError", "lostBit", "distinguish")
+        }
         | {
             "Hcu.Masked.Packet." + s
-            for s in ("decodedError", "eight", "inactive", "finiteEight", "edgeCases")
+            for s in (
+                "decodedError",
+                "eight",
+                "inactive",
+                "finiteEight",
+                "finiteTrace",
+                "edgeCases",
+            )
         }
         | {"attachBudget", "Prefetch.checkBound", "SmallM.checkBound"}
     )
