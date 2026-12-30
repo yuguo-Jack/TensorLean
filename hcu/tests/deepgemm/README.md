@@ -15,3 +15,11 @@ The archived hex image is for static analysis only. Only the 145 bytes of non-al
 The hashes for the original image and archive are separate. Verify the exact transform with
 `python tools/deepgemm.py compare --inputs hygon_tmp/masked` from the hcu directory.
 No GPU is used by that command or by `python tools/deepgemm.py offline`.
+
+The same license and origin apply to `extension.hex` and `small.asm`.
+The [dispatcher](https://github.com/HYGON-AI/deepgemm-das/blob/36a6ce44f6f6738c853e6e56ae12300fef2f46ea/csrc/arch/gfx936_gfx938_shared/m_grouped_bf16_gemm_nt_masked/dispatch.inc.cuh)
+also includes the adjacent `bm64_bn256_bk128_small_m.inc.cuh`.
+[extension.sh](../../examples/masked/extension.sh) maps two CUDA includes to HIP and
+adds a pybind wrapper. Its bundled gfx938 ELF has the same redaction at offset 23568.
+`launches.json` records the four observed kernel names in order and driver results,
+omitting profiler process IDs, absolute timestamps and unrelated events.

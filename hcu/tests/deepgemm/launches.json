@@ -1,0 +1,41 @@
+{
+  "torch": "2.13.0",
+  "ext": "9684a4170b690b8f4d787f52f81bce0879cd80576a82e9e428bc772652e69b1f",
+  "probe": "4ea6442a047a128002ea9a27df80b957dad8bc5e03fceef12d719bbfc0a9db9a",
+  "cases": [
+    {
+      "mode": 2000,
+      "expected_m": 64,
+      "valid": 0,
+      "tail": 0,
+      "untouched": 0
+    },
+    {
+      "mode": 2000,
+      "expected_m": 65,
+      "valid": 0,
+      "tail": 0,
+      "untouched": 0
+    },
+    {
+      "mode": 2001,
+      "expected_m": 65,
+      "valid": 0,
+      "tail": 0,
+      "untouched": 0
+    },
+    {
+      "mode": 2002,
+      "expected_m": 64,
+      "valid": 0,
+      "tail": 0,
+      "untouched": 0
+    }
+  ],
+  "names": [
+    "deepgemm::grouped_bf16_gemm_nt_masked_bm64_bn256_bk128_small_m::grouped_bf16_gemm_nt_masked_bm64_bn256_bk128_small_m_kernel(__hip_bfloat16 const*, __hip_bfloat16 const*, __hip_bfloat16*, int const*, int, int, int, int, int, int, int)",
+    "deepgemm::grouped_bf16_gemm_nt_masked_bm64_bn256_bk128_prefetch::grouped_bf16_gemm_nt_masked_bm64_bn256_bk128_prefetch_kernel(__hip_bfloat16 const*, __hip_bfloat16 const*, __hip_bfloat16*, int const*, int, int, int, int, int, int, int)",
+    "deepgemm::grouped_bf16_gemm_nt_masked_bm64_bn256_bk128_small_m::grouped_bf16_gemm_nt_masked_bm64_bn256_bk128_small_m_kernel(__hip_bfloat16 const*, __hip_bfloat16 const*, __hip_bfloat16*, int const*, int, int, int, int, int, int, int)",
+    "deepgemm::grouped_bf16_gemm_nt_masked_bm64_bn256_bk128_prefetch::grouped_bf16_gemm_nt_masked_bm64_bn256_bk128_prefetch_kernel(__hip_bfloat16 const*, __hip_bfloat16 const*, __hip_bfloat16*, int const*, int, int, int, int, int, int, int)"
+  ]
+}

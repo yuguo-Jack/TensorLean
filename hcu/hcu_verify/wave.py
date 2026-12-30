@@ -1,4 +1,4 @@
-"""A pinned gfx938 disassembly interpreter for one masked BF16 specialization.
+"""A pinned gfx938 disassembly interpreter for masked BF16 specializations.
 
 The trace is untrusted diagnostic evidence. Memory transports symbols rather
 than random values. Only the two power-of-two denominators observed in the
@@ -35,11 +35,15 @@ def compile_rows(image, asm, entry, *, archived=False):
         sha256(image).hexdigest() == (ARCHIVE if archived else OBJECT),
         "unreviewed masked specialization",
     )
+    return project_rows(image, asm, entry, TEXT)
+
+
+def project_rows(image, asm, entry, expected_text):
     info = survey(image, asm, entry)
     _, rows = parse(asm, entry, limit=65536)
     lines = [line.split("//")[0].strip() for line in asm.splitlines() if "//" in line]
     require(
-        sha256(("\n".join(lines) + "\n").encode()).hexdigest() == TEXT,
+        sha256(("\n".join(lines) + "\n").encode()).hexdigest() == expected_text,
         "disassembler operand text changed",
     )
     code = {}
@@ -55,6 +59,8 @@ def compile_rows(image, asm, entry, *, archived=False):
 
 @lru_cache(None)
 def reg(name):
+    if name == "4.0":
+        return None, 0x40800000
     if name in ("exec", "vcc", "m0"):
         return name, 1
     if name[0] not in "sv":
@@ -158,7 +164,8 @@ def unpack_b(n, p):
 
 
 class Group:
-    def __init__(self, case, bid, grid, outputs):
+    def __init__(self, case, bid, grid, outputs, final_pc=0x1A4):
+        self.final_pc = final_pc
         self.m, self.n, self.k, *self.valid = case
         self.grid = grid
         self.bid = bid
@@ -276,7 +283,7 @@ class Group:
             if stop[0] is None:
                 require(not self.writing, "unpublished LDS at halt")
                 return
-            if stop[0] == 0x1A4:
+            if stop[0] == self.final_pc:
                 require(self.tile is not None, "empty output tile")
                 self.tiles.append((*self.tile, self.bid, len(self.tiles)))
                 self.tile = None
@@ -405,6 +412,7 @@ class Wave:
             take = {
                 "execz": not self.s["exec"],
                 "scc1": self.scc,
+                "scc0": None if self.scc is None else not self.scc,
                 "vccz": not self.s.get("vcc"),
                 "vccnz": bool(self.s.get("vcc")),
             }[op[10:]]

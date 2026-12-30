@@ -32,6 +32,7 @@ def joint_source(image, asm, entry, launches):
     _, _, _, ins, rows = extract(image, asm, entry)
     words = [w for row in rows.values() for w in row.words]
     source = f"""import Hcu.Check.Epoch
+import Hcu.Check.SmallDot
 open Hcu.Masked Hcu.Masked.Grid
 set_option maxRecDepth 32768
 set_option maxHeartbeats 48000000
@@ -57,6 +58,8 @@ theorem launch{i} : Epoch.Launch s{i} jobs{i} phases{i} :=
 """
         claims.append(f"Epoch.Linked program s{i} jobs{i} phases{i}")
         proofs.append(f"Epoch.link loop launch{i}")
+        claims.append(f"SmallDot.Exact s{i} jobs{i}")
+        proofs.append(f"SmallDot.exactDot launch{i}.1.1.1 (by decide +kernel)")
     return (
         source
         + "theorem result : "
@@ -67,7 +70,8 @@ theorem launch{i} : Epoch.Launch s{i} jobs{i} phases{i} :=
     )
 
 
-def trace(code, case, grid):
+def trace(code, case, grid, *, barriers=(0x598, 0x944, 0x1A4)):
+    start_pc, step_pc, final_pc = barriers
     m, n, k, left, right = case
     require(
         n in (256, 512)
@@ -84,7 +88,7 @@ def trace(code, case, grid):
     phases = []
     totals = Counter()
     for bid in range(grid):
-        group = Group(case, bid, grid, outputs)
+        group = Group(case, bid, grid, outputs, final_pc)
         group.execute(code)
         pcs.update(group.pcs)
         edges.update(group.edges)
@@ -95,7 +99,8 @@ def trace(code, case, grid):
         require(group.epochs == phases * len(group.tiles), "LDS phase disagreement")
         require(
             group.fences
-            == ([0x598] + [0x944] * (k // 128 - 1) + [0x1A4]) * len(group.tiles),
+            == ([start_pc] + [step_pc] * (k // 128 - 1) + [final_pc])
+            * len(group.tiles),
             "barrier generations",
         )
     active = n * (left + right)
@@ -187,7 +192,8 @@ def run(image, asm, entry, logs, directory, replay=False, *, archived=False):
             "descriptor interpretation and direct-to-LDS mapping m0 + 16*lane",
             "publication of preceding DS stores at workgroup barrier even without lgkmcnt(0)",
             "host synchronization commits disjoint global stores",
-            "the trace verifies term provenance, not floating-point roundoff or runtime dispatch",
+            "for the small-integer corollary every product and tree node preserves integers with magnitude <= 36864",
+            "the trace verifies term provenance, not arbitrary floating-point roundoff or runtime dispatch",
         ],
     }
     files["report.json"] = encode(report)

@@ -15,7 +15,9 @@ from hcu_verify import kernels, pipeline  # noqa: E402
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "--deepgemm", action="store_true", help="also interpret and replay the public gfx938 fixture"
+        "--deepgemm",
+        action="store_true",
+        help="also interpret and replay the public gfx938 fixture",
     )
     parser.add_argument(
         "--upstream",
@@ -23,7 +25,9 @@ def main():
         help="also check the pinned NV inventory and KernelSpec adapters",
     )
     parser.add_argument(
-        "--out", type=Path, help="new evidence directory (default: fresh directory under hygon_tmp)"
+        "--out",
+        type=Path,
+        help="new evidence directory (default: fresh directory under hygon_tmp)",
     )
     args = parser.parse_args()
     if args.out:
@@ -38,10 +42,14 @@ def main():
         subprocess.run(command, cwd=ROOT, check=True)
 
     call("lake", "build")
-    call(sys.executable, "-X", "utf8", "-m", "unittest", "discover", "-s", "tests", "-v")
+    call(
+        sys.executable, "-X", "utf8", "-m", "unittest", "discover", "-s", "tests", "-v"
+    )
     results = {}
     for name in ("copy33", "pingpong", "tile"):
-        image = bytes.fromhex((ROOT / "tests" / (name + ".hex")).read_text(encoding="ascii"))
+        image = bytes.fromhex(
+            (ROOT / "tests" / (name + ".hex")).read_text(encoding="ascii")
+        )
         run = target / name
         if name == "copy33":
             against = (image, "copy_words", 33, 64)
@@ -56,7 +64,12 @@ def main():
         results[name] = report
     if args.deepgemm:
         from deepgemm import reproduce
+        from hcu_verify.dispatch import verify
+
         results["deepgemm"] = reproduce(target / "deepgemm")
+        results["dispatch"] = verify(target / "dispatch")
+        if results["dispatch"] != verify(target / "dispatch", replay=True):
+            raise SystemExit("dispatch replay mismatch")
     if args.upstream:
         call(sys.executable, "-X", "utf8", "tools/inventory.py")
         call(sys.executable, "-X", "utf8", "tools/integrate.py")
