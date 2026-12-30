@@ -258,6 +258,15 @@ HIP_VISIBLE_DEVICES=-1 python -B ../../examples/attention/inspect_dispatch.py --
 cd ../..
 ```
 
+另可从 `hcu/` 复核第一组 dense 的[启动记录](tests/attention_launch.json)。需要 DTK 的 roctracer 头文件和库、g++、Python msgpack。前两步在不使用设备的情况下检查扩展摘要、ELF 符号、参数及工作组描述符，并构建观察器。第三步按上述设备检查流程重新选空卡后运行。它只在当前进程的测试期间注册回调，按四个已核对的符号筛选调用，记录网格、长度和三个指针是否为空。无需导出参数块或地址。
+
+```sh
+HIP_VISIBLE_DEVICES=-1 python -B examples/attention/abi.py --metadata-only
+g++ -std=c++17 -fPIC -shared -D__HIP_PLATFORM_AMD__ -I/opt/dtk/include examples/attention/abi.cpp -L/opt/dtk/lib -lroctracer64 -lamdhip64 -o hygon_tmp/fa1/observe.so
+HIP_VISIBLE_DEVICES=${IDLE_DEVICE:?} python -B examples/attention/abi.py --library hygon_tmp/fa1/observe.so --out hygon_tmp/fa1/launch.json
+cmp tests/attention_launch.json hygon_tmp/fa1/launch.json
+```
+
 把 `observations.json`、`dispatch.json`、`objects.json`、`dot-*.asm`、`main-*.asm` 同步回本地的 `hygon_tmp/fa1/`。构建完成后，`attention` 核对观测和分派，`dot` 从指令中追踪加载、局部乘加与跨 lane 归约的配对关系，`export` 将这次运行的摘要写入新文件。不同启动的原始记录散列通常不同。
 
 ```sh

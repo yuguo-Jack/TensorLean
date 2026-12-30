@@ -13,6 +13,7 @@ inductive Action
   | sync
   | ready
   | matrix
+  | store (address data offset : Nat)
   | go (j : Nat)
   | fork (j : Nat)
   | test (mode j : Nat)
@@ -32,9 +33,10 @@ structure State where
   ip : Nat
   wave : Wave
   log : List Event := []
+  writes : List Nat := []
 
 def initial (group : Nat) : State :=
-  ⟨0, {id := 0, s := (((Array.replicate 128 U).set! 6 group).set! 126 (U-1)).set! 127 (U-1), v := #[]}, []⟩
+  ⟨0, {id := 0, s := (((Array.replicate 128 U).set! 6 group).set! 126 (U-1)).set! 127 (U-1), v := #[]}, [], []⟩
 
 -- Dense, non-varlen, Lq=Lk=128. The null fields are two dwords each.
 -- No default value is available for unknown ABI words.
@@ -101,6 +103,7 @@ def next (p : Program) (s : State) : Result Outcome := do
     return .stop
   | .ready => return .step {t with wave := {s.wave with lg := []}}
   | .sync => return .step {t with log := (r.pc,false)::s.log}
+  | .store _ _ _ => return .step {t with writes := r.pc :: s.writes}
   | .matrix => return .step {t with log := (r.pc,true)::s.log}
   | .go j => return .step {s with ip := j}
   | .fork j => return .fork t {s with ip := j}
@@ -108,26 +111,30 @@ def next (p : Program) (s : State) : Result Outcome := do
   | .arg d n off => return .step {t with wave := ← argument s.wave d n off}
   | .alu op d a b => return .step {t with wave := ← alu s.wave op d a b}
 
-def run (p : Program) (choices : Nat → Bool) : Nat → State → Option (List Event)
+def run (p : Program) (choices : Nat → Bool) : Nat → State → Option (List Event × List Nat)
   | 0, _ => none
   | k+1, s =>
     match next p s with
     | .error _ => none
-    | .ok .stop => some s.log.reverse
+    | .ok .stop => some (s.log.reverse, s.writes.reverse)
     | .ok (.step t) => run p choices k t
     | .ok (.fork a b) => run p choices k (if choices k then b else a)
 
-def check (p : Program) (expected : List Event) : Nat → State → Bool
+def check (p : Program) (expected : List Event) (outputs : List (List Nat)) : Nat → State → Bool
   | 0, _ => false
   | k+1, s =>
     match next p s with
     | .error _ => false
-    | .ok .stop => s.log.reverse == expected
-    | .ok (.step t) => check p expected k t
-    | .ok (.fork a b) => check p expected k a && check p expected k b
+    | .ok .stop => s.log.reverse == expected && outputs.contains s.writes.reverse
+    | .ok (.step t) => check p expected outputs k t
+    | .ok (.fork a b) => check p expected outputs k a && check p expected outputs k b
 
-theorem total {p tr k s} (h : check p tr k s = true) :
-    ∀ choices, run p choices k s = some tr := by
+def Satisfies (tr : List Event) (allowed : List (List Nat))
+    (out : Option (List Event × List Nat)) :=
+  ∃ stores ∈ allowed, out = some (tr,stores)
+
+theorem total {p tr allowed k s} (h : check p tr allowed k s = true) :
+    ∀ choices, Satisfies tr allowed (run p choices k s) := by
   induction k generalizing s with
   | zero => contradiction
   | succ k ih =>
@@ -138,38 +145,41 @@ theorem total {p tr k s} (h : check p tr k s = true) :
     | error msg => simp [e] at h
     | ok o =>
       cases o with
-      | stop => simpa [e] using h
+      | stop =>
+        simp only [e,Bool.and_eq_true,beq_iff_eq,List.contains_iff_mem] at h
+        exact ⟨_,h.2,by rw [h.1]⟩
       | step t => exact ih (by simpa [e] using h) choices
       | fork a b =>
         simp only [e,Bool.and_eq_true] at h
-        change run p choices k (if choices k then b else a) = some tr
+        change Satisfies tr allowed (run p choices k (if choices k then b else a))
         split
         · exact ih h.2 choices
         · exact ih h.1 choices
 
-def Total (p : Program) (group k : Nat) (tr : List Event) :=
-  ∀ choices, run p choices k (initial group) = some tr
+def Total (p : Program) (group k : Nat) (tr : List Event) (allowed : List (List Nat)) :=
+  ∀ choices, Satisfies tr allowed (run p choices k (initial group))
 
 -- Each wave chooses independently. Its extracted trace contains every
 -- barrier and MMAC. Other local work is erased before scheduling.
-def GroupTotal (p : Program) (group k : Nat) (tr : List Event) :=
-  Total p group k tr ∧ ∀ choices : List (Nat → Bool),
-    Rendezvous.Safe (choices.map (fun f => (run p f k (initial group)).getD []))
+def GroupTotal (p : Program) (group k : Nat) (tr : List Event) (allowed : List (List Nat)) :=
+  Total p group k tr allowed ∧ ∀ choices : List (Nat → Bool),
+    Rendezvous.Safe (choices.map (fun f => ((run p f k (initial group)).map Prod.fst).getD []))
 
-theorem groupTotal {p group k tr} (h : check p tr k (initial group) = true) :
-    GroupTotal p group k tr := by
+theorem groupTotal {p group k tr allowed} (h : check p tr allowed k (initial group) = true) :
+    GroupTotal p group k tr allowed := by
   refine ⟨total h,?_⟩
   intro choices
   apply Rendezvous.safe
   refine ⟨Rendezvous.barriers tr,?_⟩
   intro w hw
   obtain ⟨f,_,rfl⟩ := List.mem_map.mp hw
-  rw [total h f]
+  obtain ⟨_,_,ok⟩ := total h f
+  rw [ok]
   rfl
 
 -- Validate the sparse projection against the full instruction words.
--- SGPR liveness (which non-control rows to retain) remains an extraction
--- assumption. Control transfers and observable events may never be elided.
+-- Live SGPRs are checked separately by protectedFlow. Control transfers,
+-- barriers, MMACs and store sites may never be elided.
 def encoding (op d a b : Nat) : Option Nat := do
   guard (a < 255 && b < 255 && d < 128)
   if op == 1 || op == 2 then
@@ -194,6 +204,9 @@ def matchesRow (p : Program) (word : Nat) (node : Sync.Node) (r : Row) : Bool :=
   | .stop, .halt => true
   | .ready, .edge _ _ => word == 0xbf8cc07f
   | .sync, .barrier _ => true
+  | .store a v d, .edge _ _ =>
+      a < 255 && v < 256 && d < 4096 &&
+        word == Raw.two (0xdc708000+d) (0x7f0000+v*256+a)
   | .matrix, .edge _ _ => Raw.matrix (word % Raw.radix)
   | .go j, .edge _ b => word / 65536 == 0xbf82 && landing p b j
   | .fork j, .edge _ b =>
@@ -215,7 +228,7 @@ def linked (c : Raw.Code) (p : Program) : Bool := Id.run do
     if j < p.size && p[j]!.pc == i then
       if !matchesRow p c[i]! g[i]! p[j]! then return false
       j := j+1
-    else if Raw.branch w || Raw.matrix w || w == 0xbf8a0000 || w == 0xbf810000 then
+    else if Raw.branch w || Raw.matrix w || w/65536 == 0xdc70 || w == 0xbf8a0000 || w == 0xbf810000 then
       return false
   return j == p.size
 

@@ -142,18 +142,25 @@ theorem result :
             [(x["mmac"], len(x["barriers"]), x["free"]) for x in stats.values()],
             [(64, 17, 11), (256, 32, 7), (192, 25, 6)],
         )
+        dk = list(stats.values())[1]
+        self.assertEqual(dk["groups"], [0, 1])
+        self.assertEqual(dk["early_exit"], [1])
+        self.assertEqual(
+            [[len(seq) for seq in x["stores"]] for x in stats.values()],
+            [[9, 8], [32], [16]],
+        )
         check_lean("""import Hcu.Check.Dense
 open Hcu.Attention.Dense
 def p : Program := #[
   ⟨0,.arg 28 4 180⟩,⟨1,.ready⟩,⟨2,.alu 13 0 28 128⟩,⟨3,.test 4 6⟩,
   ⟨4,.fork 5⟩,⟨5,.sync⟩,⟨6,.stop⟩]
 theorem result :
-    Total p 0 7 [(5,false)] ∧
-    check p [(5,false)] 6 (initial 0) = false ∧
-    check (p.set! 1 ⟨1,.go 2⟩) [(5,false)] 7 (initial 0) = false ∧
-    check (p.set! 4 ⟨4,.fork 6⟩) [(5,false)] 7 (initial 0) = false ∧
-    check (p.set! 4 ⟨4,.fork 1⟩) [(5,false)] 7 (initial 0) = false ∧
-    check (p.set! 3 ⟨3,.test 5 6⟩) [(5,false)] 7 (initial 0) = false := by
+    Total p 0 7 [(5,false)] [[]] ∧
+    check p [(5,false)] [[]] 6 (initial 0) = false ∧
+    check (p.set! 1 ⟨1,.go 2⟩) [(5,false)] [[]] 7 (initial 0) = false ∧
+    check (p.set! 4 ⟨4,.fork 6⟩) [(5,false)] [[]] 7 (initial 0) = false ∧
+    check (p.set! 4 ⟨4,.fork 1⟩) [(5,false)] [[]] 7 (initial 0) = false ∧
+    check (p.set! 3 ⟨3,.test 5 6⟩) [(5,false)] [[]] 7 (initial 0) = false := by
   exact ⟨total (by decide +kernel), by decide +kernel⟩
 #print axioms result
 """)
@@ -203,5 +210,23 @@ theorem result : ¬ Safe stuck := by
         | cons =>
           simp [stuck] at eq
           omega
+#print axioms result
+""")
+
+    def test_store_bypass_and_kind(self):
+        check_lean("""import Hcu.Check.Dense
+open Hcu.Attention.Dense
+def p : Program := #[⟨0,.fork 2⟩,⟨1,.store 2 7 16⟩,⟨2,.stop⟩]
+def c : Hcu.Attention.Raw.Code :=
+  #[0xbf840002,Hcu.Attention.Raw.two 0xdc708010 0x7f0702,0xbf810000]
+theorem result :
+    GroupTotal p 0 3 [] [[],[1]] ∧
+    check p [] [[]] 3 (initial 0) = false ∧
+    check p [] [[1]] 3 (initial 0) = false ∧
+    protectedFlow c p #[0,0,0] = true ∧
+    linked c (p.set! 1 ⟨1,.store 2 8 16⟩) = false ∧
+    linked c (p.set! 1 ⟨1,.store 2 7 32⟩) = false ∧
+    linked c #[⟨0,.fork 1⟩,⟨2,.stop⟩] = false := by
+  exact ⟨groupTotal (by decide +kernel), by decide +kernel⟩
 #print axioms result
 """)

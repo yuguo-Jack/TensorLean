@@ -148,6 +148,13 @@ def program(key, extra, records, fixture, main):
     active = critical(rows, fixture["functions"][key]["instructions"], extra)
     pcs = {step[0] for _, chain in main[key]["chains"] for step in chain}
     desc = {i: ["matrix"] for i in pcs}
+    for i, a, v, d in evidence("stores", STORES)[key]:
+        require(
+            i not in desc
+            and all(type(x) is int and 0 <= x < 65536 for x in (i, a, v, d)),
+            "bad store fields",
+        )
+        desc[i] = ["store", a, v, d]
     # First full LGKM wait in the entry block. Matched against the word by Lean.
     desc[dict(zip(densekeys(fixture), (16, 23, 22)))[key]] = ["ready"]
     for i, op, *args in records[key]:
@@ -196,6 +203,31 @@ DATA = Path(__file__).resolve().parents[1] / "tests/attention_dense.json"
 DIGEST = "d1cf6318bb081cd8d3a0c5892af003d55061bfb637354448975ac38223b8fee1"
 
 
+LAUNCH = "4eafe395bd6cc0af8bbdeaacea4da27743999d9d827e398a096434479e2e2056"
+STORES = "149b8b8c825c27326c89d2441e941dc19e5a4672f44b0855096b25717fd6db05"
+
+
+def evidence(name, digest):
+    raw = DATA.with_name("attention_" + name + ".json").read_bytes()
+    require(sha256(raw).hexdigest() == digest, "changed dense " + name)
+    return json.loads(raw)
+
+
+def launches(fixture):
+    records = evidence("launch", LAUNCH)
+    keys = fixture["calls"][0]
+    require(records.keys() == set(keys), "wrong dispatch inventory")
+    for key, grid in zip(
+        keys, ([2, 2, 1], [1, 1, 2], [2, 2, 1], [1, 2, 1]), strict=True
+    ):
+        require(
+            records[key]
+            == dict(grid=grid, block=[256, 1, 1], lengths=[128, 128], null=[1, 1, 1]),
+            "unexpected ABI",
+        )
+    return records
+
+
 def archive():
     raw = DATA.read_bytes()
     require(sha256(raw).hexdigest() == DIGEST, "wrong dense projection")
@@ -212,6 +244,7 @@ def source(fixture):
         "set_option maxRecDepth 16384",
         "set_option maxHeartbeats 16000000",
     ]
+    configs = launches(fixture)
     checks = []
     claims = []
     stats = {}
@@ -222,25 +255,35 @@ def source(fixture):
         static = [(pc, op == "matrix") for pc, op, *_ in p if op in ("matrix", "sync")]
         trace = static + ([] if i == 0 else static[i - 1 :])
         lines.append(f"def events{i} : List Event := " + str(trace).lower())
-        groups = [0, 1] if i == 0 else [0]
+        groups = list(range(configs[key]["grid"][0]))
+        sites = [pc for pc, op, *_ in p if op == "store"]
+        # PC 875 (forward) has an EXEC-dependent bypass. Store PCs only
+        # assert instruction issue, not the number of active lanes.
+        allowed = [sites, sites[1:]] if i == 0 else [sites]
+        lines.append(f"def stores{i} : List (List Nat) := " + str(allowed))
         stats[key] = dict(
             groups=groups,
+            launch=configs[key],
+            stores=allowed,
+            early_exit=[1] if i == 1 else [],
             definitions=len(records[key]),
             free=sum(r[1] == "fork" for r in p),
             barriers=[pc for pc, matrix in trace if not matrix],
             mmac=sum(matrix for pc, matrix in trace),
         )
         for group in groups:
-            checks.append(f"check dense{i} events{i} 512 (initial {group})")
-            claims.append(f"GroupTotal dense{i} {group} 512 events{i}")
+            idle = group in stats[key]["early_exit"]
+            expected = "[] [[]]" if idle else f"events{i} stores{i}"
+            checks.append(f"check dense{i} {expected} 512 (initial {group})")
+            claims.append(f"GroupTotal dense{i} {group} 512 {expected}")
     goal = " ∧\n    ".join(claims)
     lines.extend(
         [
             "def accepted : Bool := " + " &&\n    ".join(checks),
             "theorem sound (h : accepted = true) : " + goal + " := by",
             "  simp only [accepted,Bool.and_eq_true] at h",
-            "  obtain ⟨⟨⟨a,b⟩,c⟩,d⟩ := h",
-            "  exact ⟨groupTotal a,groupTotal b,groupTotal c,groupTotal d⟩",
+            "  obtain ⟨⟨⟨⟨a,b⟩,c⟩,d⟩,e⟩ := h",
+            "  exact ⟨groupTotal a,groupTotal b,groupTotal c,groupTotal d,groupTotal e⟩",
             "#print axioms sound",
             "theorem result : " + goal + " := sound (by native_decide)",
             "#print axioms result",
@@ -266,10 +309,12 @@ def certificate(fixture):
     sound, closed = machine.dependencies(proc.stdout)
     return src.encode(), dict(
         functions=stats,
+        launch_sha256=LAUNCH,
+        stores_sha256=STORES,
         fixture=DIGEST,
         proof=sha256(src.encode()).hexdigest(),
         soundness_axioms=sound,
         closed_instance_axioms=closed,
-        scope="Dense Lq=Lk=128: termination and exact per-wave barrier/MMAC order plus work-group progress in the scalar control projection for arbitrary unselected decisions",
+        scope="Dense Lq=Lk=128: termination and exact per-wave barrier/MMAC order and possible store PC lists plus work-group progress in the scalar control projection for arbitrary unselected decisions",
         requires="public scalar projection, non-varlen ABI, full entry EXEC, LGKM wait semantics, compiler and runtime for closed evaluation",
     )
