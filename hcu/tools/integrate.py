@@ -146,6 +146,8 @@ def main():
     )
     dot = (HCU / "integration/Dot.lean").read_text(encoding="utf8")
     elaborate(dot, ["Hcu.Butterfly.dot", "Hcu.Butterfly.fromLoads"], specs)
+    elaborate((HCU / "integration/Flow.lean").read_text(encoding="utf8"),
+              ["Hcu.Attention.pdS", "Hcu.Attention.maskedPdS"], specs)
     masked = (HCU / "integration/Masked.lean").read_text(encoding="utf8")
     elaborate(
         masked,

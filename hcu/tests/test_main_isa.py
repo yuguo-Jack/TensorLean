@@ -14,7 +14,15 @@ class MainTests(unittest.TestCase):
         _, stats = isa.proof(raw, data)
         self.assertEqual(
             stats,
-            dict(chains=412, events=1888, mmac=1856, branches=697, instructions=23016),
+            dict(
+                chains=412,
+                events=1888,
+                mmac=1856,
+                branches=697,
+                instructions=23016,
+                gradient=288,
+                probability=304,
+            ),
         )
         bad = copy.deepcopy(raw)
         first = next(iter(bad.values()))
@@ -53,6 +61,27 @@ theorem result :
         code[1] = "s_nop 0 // 8: BF800000"
         self.assertTrue(
             isa.vm_ready(3, 1, isa.edges(code), list(map(isa.instr, code)), code)
+        )
+
+    def test_nonlinear_mutations(self):
+        path = next(
+            row for v in isa.archive().values() for row in v["flows"] if row[16]
+        )
+        data = "⟨" + ",".join(map(str, path)) + "⟩"
+        check_lean(
+            """import Hcu.Check.Flow
+open Hcu.Attention
+def f : Flow := """
+            + data
+            + """
+theorem result : f.ok = true ∧
+    ({f with arg := f.z+1} : Flow).ok = false ∧
+    ({f with src := f.gradient+1} : Flow).ok = false ∧
+    ({f with sub := f.mul} : Flow).ok = false ∧
+    ({f with diff := f.p} : Flow).ok = false ∧
+    covers [f] f.pack f.dst = false := by decide +kernel
+#print axioms result
+"""
         )
 
     def test_exchange(self):

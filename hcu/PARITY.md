@@ -7,13 +7,13 @@
 | 组 | 上游内核 | Goal | 反例入口 | 已有 HCU 证据 | 仍需补齐 |
 |---|---|---:|---:|---|---|
 | DeepGEMM | `pack_fp32_into_ue8m0` | 2 | 2 | [布局定理和独立 HIP 参考实现](integration/Layout.lean) | 真实分派、地址宽度与向量对齐 |
-| DeepGEMM | `sm100_bf16_gemm_impl` | 3 | 1 | [分组掩码、8 组轨迹、写回与尾行反例](integration/Masked.lean) | 其他模式、数值、全部机器指令 |
+| DeepGEMM | `sm100_bf16_gemm_impl` | 3 | 1 | [双目标 9 次机器字执行、逐元素规格比较与尾行反例](integration/Masked.lean) | 其他模式、任意浮点误差和通用调度 |
 | DeepGEMM | `sm100_bmn_bnk_mn_gemm_impl` | 1 | 0 | [批次与 K 轴双射重排，原值只加一次](integration/Split.lean) | 物理布局、指令与浮点顺序 |
 | DeepGEMM | `sm100_fp8_fp4_gemm_1d1d_impl` | 3 | 1 | [普通累加，128 项一组的 UE8M0 解包与缩放](integration/Scale.lean) | 其他模式、低比特编码、指令与误差 |
 | DeepGEMM | `sm100_mqa_logits` | 0 | 1 | [有效查询行的双版本一致性及区间外保留](integration/Logits.lean) | FP8/FP4 读写、填充行和分片 |
 | DeepGEMM | `sm100_paged_mqa_logits` | 0 | 1 | [单 token 末页的有效分数与尾部保留差异](integration/Logits.lean) | 页表有效性、物理缓存与量化 |
 | DeepGEMM | `sm100_tf32_hc_prenorm_gemm_impl` | 1 | 0 | [不等长 K 分片的点积和平方和还原](integration/Split.lean) | TF32 分解、机器指令与舍入 |
-| DeepGEMM | `sm90_bf16_gemm_impl` | 3 | 1 | [分组掩码、8 组轨迹、写回与尾行反例](integration/Masked.lean) | 其他模式、数值、全部机器指令 |
+| DeepGEMM | `sm90_bf16_gemm_impl` | 3 | 1 | [双目标 9 次机器字执行、逐元素规格比较与尾行反例](integration/Masked.lean) | 其他模式、任意浮点误差和通用调度 |
 | DeepGEMM | `sm90_bmn_bnk_mn_gemm_impl` | 1 | 0 | [批次与 K 轴双射重排，原值只加一次](integration/Split.lean) | 物理布局、指令与浮点顺序 |
 | DeepGEMM | `sm90_fp8_gemm_1d1d_impl` | 0 | 1 | [普通累加，逐行缩放与 K 尾组还原](integration/Scale.lean) | 其他模式、编码、溢出与舍入 |
 | DeepGEMM | `sm90_fp8_gemm_1d2d_impl` | 0 | 3 | [普通覆盖写，B 分块缩放与 K 尾组还原](integration/Scale.lean) | 其他模式、编码、溢出与舍入 |
@@ -24,8 +24,8 @@
 | DeepGEMM | `transpose_fp32` | 2 | 2 | [布局定理和独立 HIP 参考实现](integration/Layout.lean) | 真实分派、地址宽度与向量对齐 |
 | FA2 | `flash_bwd_convert_dq_kernel` | 4 | 0 | [跨版本 dQ 分片、转置与缩放](integration/Backward.lean) | 实际读写、布局与转换精度 |
 | FA2 | `flash_bwd_dot_do_o_kernel` | 8 | 1 | [FA2 行点积，三个变体的局部配对和跨 lane 归约](integration/Dot.lean) | 加载地址、缩放、掩码边界与帧条件 |
-| FA2 | `flash_bwd_dq_dk_dv_loop_seqk_parallel_kernel` | 8 | 1 | [FA2 完整分片下的 dQ 重组与 dK/dV 坐标](integration/Backward.lean) | 实际寻址、竞争与精度 |
-| FA2 | `flash_fwd_kernel` | 12 | 4 | [FA2 在线前向、掩码与空行 LSE](integration/Combine.lean) | 实际分派、ISA 和容差 |
+| FA2 | `flash_bwd_dq_dk_dv_loop_seqk_parallel_kernel` | 8 | 1 | [dQ、dK/dV 累加链、dS 切片与分片重组](integration/Backward.lean) | 实际寻址、竞争与精度 |
+| FA2 | `flash_fwd_kernel` | 12 | 4 | [主核累加链、指数切片、在线前向与空行 LSE](integration/Combine.lean) | 全路径寻址、掩码、同步与容差 |
 | FA2 | `flash_fwd_splitkv_combine_kernel` | 14 | 1 | [FA2 分片还原、合并与 LSE](integration/Combine.lean) | 分片归属、缓存和机器读写 |
 | FA2 | `flash_fwd_splitkv_kernel` | 8 | 2 | [复用在线 softmax 恒等式](integration/Attention.lean) | 掩码与分片、ISA 和容差 |
 | FA3 | `FlashAttnBwdPostprocessConvertdQ` | 3 | 0 | [跨版本 dQ 分片、转置与缩放](integration/Backward.lean) | 实际读写、布局与转换精度 |

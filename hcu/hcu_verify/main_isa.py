@@ -17,7 +17,7 @@ from .attention import FAMILIES
 from .pipeline import check_lean
 
 DATA = Path(__file__).resolve().parents[1] / "tests/attention_main.json"
-DIGEST = "cf4597272b151678f9657a01ecc9888ffb3b05eecc28dba73fdb7e69b1a868a3"
+DIGEST = "1c530e785201ac0af2e30e63bcf676aec7129e87144303bf9873d8bc6228ed06"
 
 BRANCH = {
     name: 0xBF82 + i + (i > 0)
@@ -162,7 +162,7 @@ def vm_ready(j, r, parents, dc, code):
         for i in parents[k]:
             op, dst, _ = dc[i]
             if r in dst:
-                if op == "global_load_dwordx4" and need != 0:
+                if op.startswith("global_load") and need != 0:
                     return False
                 continue
             left = need
@@ -247,6 +247,83 @@ def step(j, parents, dc, code, dtype):
     return parent, read == TRANS, [j, d, a, b, c, *pair, v, regs[0], wait, later, limit]
 
 
+def flows(parents, dc, dtype, chains, code):
+    """One producer per value inside the projected slice. Conditional
+    row masking before FMA remains an explicit input to the proof."""
+
+    def producer(pc, r):
+        reaching = writers(pc, r, parents, dc)
+        require(
+            len(reaching) == 1 and -1 not in reaching, "ambiguous nonlinear operand"
+        )
+        (j,) = reaching
+        op, dst, src = dc[j]
+        return op, j, dst, src
+
+    records = []
+    ends = {steps[-1][0] for mode, steps in chains if not mode}
+    for pc, (op, dst, regs) in enumerate(dc):
+        if op != PACK[dtype]:
+            continue
+        require(len(dst) == 1 and len(regs) == 2, "unexpected pack shape")
+        for half, r in enumerate(regs):
+            op, j, _, inputs = producer(pc, r)
+            tail = [0] * 10
+            if op == "v_mul_f32_e32":
+                require(len(inputs) == 2, "not a binary mul")
+                left, right = inputs
+                sub, u, _, args = producer(j, left)
+                require(sub == "v_sub_f32_e32" and len(args) == 2, "expected dP-delta")
+                dp, delta = args
+                dot, mm, _, _ = producer(u, dp)
+                load, g, _, _ = producer(u, delta)
+                require(
+                    dot.startswith("v_mmac")
+                    and mm in ends
+                    and load in ("global_load_dwordx4", "global_load_dword"),
+                    "dP/delta source",
+                )
+                require(vm_ready(u, delta, parents, dc, code), "pending row correction")
+                tail = [u, dp, delta, left, j, left, right, r, mm, g]
+                op, j, _, inputs = producer(j, right)
+                prob = right
+            else:
+                prob = r
+            require(op == "v_exp_f32_e32" and len(inputs) == 1, "missing EXP2")
+            arg = inputs[0]
+            op, v, z, fma = producer(j, arg)
+            require(
+                op == "v_pk_fma_f32" and len(z) == 2 and len(fma) == 6,
+                "missing scaled score pair",
+            )
+            k = z.index(arg)
+            records.append(
+                [
+                    pc,
+                    dst[0],
+                    half,
+                    r,
+                    v,
+                    fma[k],
+                    fma[k + 2],
+                    fma[k + 4],
+                    z[k],
+                    j,
+                    arg,
+                    prob,
+                    *tail,
+                ]
+            )
+    require(
+        {row[0] for row in records}
+        == {
+            step[i] for mode, steps in chains if mode for step in steps for i in (5, 6)
+        },
+        "unconsumed or missing pack",
+    )
+    return records
+
+
 def analyze(code, dtype):
     parents = edges(code)
     dc = list(map(instr, code))
@@ -268,6 +345,7 @@ def analyze(code, dtype):
     return dict(
         dtype=dtype,
         chains=chains,
+        flows=flows(parents, dc, dtype, chains, code),
         mmac=len(steps),
         branches=sum("branch" in op for op, _, _ in dc),
         text=sha256(
@@ -298,7 +376,7 @@ def proof(records, fixture):
     keys = {k for k, v in fixture["functions"].items() if v["family"] != FAMILIES[1]}
     require(len(keys) == 12 and records.keys() == keys, "missing main kernels")
     lines = [
-        "import Hcu.Check.Attention",
+        "import Hcu.Check.Flow",
         "open Hcu.Attention",
         "set_option maxRecDepth 16384",
         "set_option maxHeartbeats 30000000",
@@ -355,6 +433,21 @@ def proof(records, fixture):
         )
         claims.append(f"(∀ q ∈ {name}, Contracts q)")
         proofs.append(f"certified ok{ident}")
+        fname = "paths" + str(ident)
+        flow = []
+        for row in d["flows"]:
+            require(
+                len(row) == 22 and all(type(x) is int and 0 <= x < count for x in row),
+                "malformed packed dataflow",
+            )
+            flow.append("⟨" + ",".join(map(str, row)) + "⟩")
+            totals["gradient" if row[16] else "probability"] += 1
+        lines.append(f"def {fname} : List Flow := [\n" + ",\n".join(flow) + "]")
+        lines.append(
+            f"theorem ready{ident} : supplied {fname} {name} = true := by decide +kernel"
+        )
+        claims.append(f"Connected {fname} {name}")
+        proofs.append(f"connect ready{ident}")
     lines.append(
         "theorem result : "
         + " ∧\n    ".join(claims)
@@ -373,7 +466,7 @@ def certificate(fixture):
         fixture=DIGEST,
         proof=sha256(src.encode()).hexdigest(),
         axioms=check_lean(src),
-        scope="projected MMAC chains, per-lane ideal products and B queue retirement",
+        scope="projected MMAC chains, per-lane ideal products, B queue retirement and nonlinear P and dS producer slices",
         requires=[
             "trusted CFG, def-use and wait witnesses from DTK extraction",
             "full-wave chain entry, snapshots of A and B, preserved accumulator edges",

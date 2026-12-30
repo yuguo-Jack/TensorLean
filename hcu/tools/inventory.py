@@ -113,8 +113,8 @@ def evidence(kernel):
     if kernel in {"sm90_bf16_gemm_impl", "sm100_bf16_gemm_impl"}:
         return (
             "Masked",
-            "分组掩码、8 组轨迹、写回与尾行反例",
-            "其他模式、数值、全部机器指令",
+            "双目标 9 次机器字执行、逐元素规格比较与尾行反例",
+            "其他模式、任意浮点误差和通用调度",
         )
     if kernel in {
         "pack_fp32_into_ue8m0",
@@ -144,11 +144,11 @@ def evidence(kernel):
     if kernel == "flash_bwd_dq_dk_dv_loop_seqk_parallel_kernel":
         return (
             "Backward",
-            "FA2 完整分片下的 dQ 重组与 dK/dV 坐标",
+            "dQ、dK/dV 累加链、dS 切片与分片重组",
             "实际寻址、竞争与精度",
         )
     if kernel == "flash_fwd_kernel":
-        return "Combine", "FA2 在线前向、掩码与空行 LSE", "实际分派、ISA 和容差"
+        return "Combine", "主核累加链、指数切片、在线前向与空行 LSE", "全路径寻址、掩码、同步与容差"
     if kernel == "flash_fwd_splitkv_combine_kernel":
         return "Combine", "FA2 分片还原、合并与 LSE", "分片归属、缓存和机器读写"
     if "paged" in kernel:
