@@ -136,6 +136,7 @@ def source(rows, result, modes):
     ins = [list(row.words) for pc, row in rows.items() if 0xB8C <= pc < 0x11F4]
     return f"""import Hcu.Check.SmallM
 import Hcu.Check.Writeback
+import Hcu.Gfx.Decode
 open Hcu.Masked Hcu.Masked.SmallM
 set_option maxRecDepth 32768
 set_option maxHeartbeats 48000000
@@ -149,10 +150,10 @@ def selected (p : Nat × Nat × Nat) := p.2.2 == (if selectsSmall p.1 p.2.1 then
 theorem registers : codeOK ws ins = true := by decide +kernel
 theorem launch : Epoch.Launch input jobs (phases.map normalize) :=
   Epoch.launch (by decide +kernel) (by decide +kernel) (by decide +kernel)
-theorem result : choices.all selected = true ∧ codeOK ws ins = true ∧
+theorem result : Hcu.Gfx.Parsed 1284 ws ∧ choices.all selected = true ∧ codeOK ws ins = true ∧
     Control ws input.depth ∧ Epoch.Launch input jobs (phases.map normalize) ∧
     (Store.Correct ws true ∧ Writeback.Linked ws true ∧ Writeback.Covers ws true) ∧ SmallDot.Exact input jobs :=
-  ⟨by decide +kernel, registers,control registers _ (by decide +kernel),
+  ⟨Hcu.Gfx.parseSound (by decide +kernel), by decide +kernel, registers,control registers _ (by decide +kernel),
     launch,Writeback.certify (by decide +kernel),SmallDot.exactDot launch.1.1.1 (by decide +kernel)⟩
 #print axioms result
 """

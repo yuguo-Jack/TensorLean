@@ -34,6 +34,7 @@ def joint_source(image, asm, entry, launches):
     source = f"""import Hcu.Check.Epoch
 import Hcu.Check.SmallDot
 import Hcu.Check.Writeback
+import Hcu.Gfx.Decode
 open Hcu.Masked Hcu.Masked.Grid
 set_option maxRecDepth 32768
 set_option maxHeartbeats 48000000
@@ -44,12 +45,14 @@ theorem loop : Loop.Certified program instructions :=
     (Hcu.Masked.certify (by decide +kernel) (by decide +kernel))
 """
     claims = [
+        "Hcu.Gfx.Parsed 1295 program",
         "Loop.Certified program instructions",
         "Epoch.fences program = true",
         "(Store.Correct program false ∧ Writeback.Linked program false ∧ Writeback.Covers program false)",
         "program[0x1d98/4]? = some 0xbf810000",
     ]
     proofs = [
+        "Hcu.Gfx.parseSound (by decide +kernel)",
         "loop",
         "by decide +kernel",
         "Writeback.certify (by decide +kernel)",
