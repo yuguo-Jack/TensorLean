@@ -142,28 +142,68 @@ def evidence(kernel):
     }:
         return "Attention", "复用固定掩码的方向导数", "反向全图、归约竞争与精度"
     if kernel == "flash_bwd_dq_dk_dv_loop_seqk_parallel_kernel":
-        return "Backward", "FA2 完整分片下的 dQ 重组与 dK/dV 坐标", "实际寻址、竞争与精度"
+        return (
+            "Backward",
+            "FA2 完整分片下的 dQ 重组与 dK/dV 坐标",
+            "实际寻址、竞争与精度",
+        )
     if kernel == "flash_fwd_kernel":
         return "Combine", "FA2 在线前向、掩码与空行 LSE", "实际分派、ISA 和容差"
     if kernel == "flash_fwd_splitkv_combine_kernel":
         return "Combine", "FA2 分片还原、合并与 LSE", "分片归属、缓存和机器读写"
     if "paged" in kernel:
-        return None, "", "页表、末页、空上下文与掩码"
+        return (
+            "Logits",
+            "单 token 末页的有效分数与尾部保留差异",
+            "页表有效性、物理缓存与量化",
+        )
     if "logits" in kernel:
-        return None, "", "量化点积、分头权重与边界"
-    if "fp8" in kernel:
-        return None, "", "低比特编码、缩放分组和舍入误差"
+        return (
+            "Logits",
+            "有效查询行的双版本一致性及区间外保留",
+            "FP8/FP4 读写、填充行和分片",
+        )
+    if kernel == "sm100_fp8_fp4_gemm_1d1d_impl":
+        return (
+            "Scale",
+            "普通累加，128 项一组的 UE8M0 解包与缩放",
+            "其他模式、低比特编码、指令与误差",
+        )
+    if kernel == "sm90_fp8_gemm_1d1d_impl":
+        return "Scale", "普通累加，逐行缩放与 K 尾组还原", "其他模式、编码、溢出与舍入"
+    if kernel == "sm90_fp8_gemm_1d2d_impl":
+        return (
+            "Scale",
+            "普通覆盖写，B 分块缩放与 K 尾组还原",
+            "其他模式、编码、溢出与舍入",
+        )
     if "prenorm" in kernel:
         return "Split", "不等长 K 分片的点积和平方和还原", "TF32 分解、机器指令与舍入"
     if "bmn" in kernel:
         return "Split", "批次与 K 轴双射重排，原值只加一次", "物理布局、指令与浮点顺序"
     if "sparsity" in kernel.lower():
-        return None, "", "稀疏掩码、块索引和边界"
+        return (
+            "Schedule",
+            "稀疏块秩反演、掩码列表写回与尾部保留",
+            "物理掩码采样、并行扫描与回写",
+        )
+    if kernel == "CuSeqlensToBlocksKernel":
+        return (
+            "Schedule",
+            "变长块与分片前缀递推及批次不重叠",
+            "扫描指令、排序有效性和溢出",
+        )
+    if kernel in ("prepare_varlen_num_blocks_kernel", "FlashPrepareScheduler"):
+        return (
+            "Schedule",
+            "Q/K 分块边界、计数清零，FA3 限未排序",
+            "排序、动态分片策略与同步",
+        )
     if "preprocess" in kernel.lower():
         return "Backward", "行点积、清零与可选梯度", "额外输出、地址与实际清零"
     if "convert" in kernel.lower() or "postprocess" in kernel.lower():
         return "Backward", "跨版本 dQ 分片、转置与缩放", "实际读写、布局与转换精度"
-    return None, "", "变长前缀和、任务分配与终止"
+    return None, "", "尚未分类，需单独核对上游规格"
 
 
 def markdown(records):
