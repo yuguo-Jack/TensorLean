@@ -1,0 +1,392 @@
+"""Project the 12 observed gfx938 FA main functions into MMAC def-use chains.
+
+Never install or execute a captured binary. The public archive contains
+dependencies, not the shared object or disassembly. Only the local export
+can check the full bytes, instruction fields and control-flow projection.
+"""
+
+import argparse
+from collections import Counter
+from hashlib import sha256
+import json
+from pathlib import Path
+import re
+
+from .capture import require
+from .attention import FAMILIES
+from .pipeline import check_lean
+
+DATA = Path(__file__).resolve().parents[1] / "tests/attention_main.json"
+DIGEST = "cf4597272b151678f9657a01ecc9888ffb3b05eecc28dba73fdb7e69b1a868a3"
+
+BRANCH = {
+    name: 0xBF82 + i + (i > 0)
+    for i, name in enumerate(
+        (
+            "s_branch",
+            "s_cbranch_scc0",
+            "s_cbranch_scc1",
+            "s_cbranch_vccz",
+            "s_cbranch_vccnz",
+            "s_cbranch_execz",
+            "s_cbranch_execnz",
+        )
+    )
+}
+DIRECT = "ds_read_b128"
+TRANS = "ds_read_m32x16_b16_alt"
+PACK = {"bf16": "v_cvt_pk_bf16_f32", "f16": "v_cvt_pkrtz_f16_f32"}
+
+
+def words(x):
+    return [int(w, 16) for w in x.split("//")[1].split(":")[1].split("<")[0].split()]
+
+
+def bind(text, key, count):
+    lines = [s.strip() for s in text.splitlines() if "//" in s][:count]
+    require(len(lines) == count, "short disassembly")
+    base = int(lines[0].split("//")[1].split(":")[0], 16)
+    buf = bytearray()
+    for line in lines:
+        pc = int(line.split("//")[1].split(":")[0], 16)
+        require(pc == base + len(buf), "gap in main kernel")
+        for word in words(line):
+            buf.extend(word.to_bytes(4, "little"))
+    require(sha256(buf).hexdigest() == key, "wrong function bytes")
+    return lines
+
+
+def instr(x):
+    # Destination widths are taken from DTK register ranges. A direct
+    # buffer load to LDS reads its operand and writes no VGPR.
+    text, xx = x.split("//")
+    op, *rest = text.split(None, 1)
+    args = rest[0].split(", ") if rest else []
+
+    def regs(arg):
+        match = re.match(r"^-?v(?:\[(\d+):(\d+)\]|(\d+))", arg.strip())
+        if not match:
+            return []
+        a, b, c = match.groups()
+        return list(range(int(a or c), int(b or c) + 1))
+
+    dst, src = [], []
+    if op.startswith("s_") or not args:
+        pass
+    elif op.startswith("global_store"):
+        src = [r for a in args for r in regs(a)]
+    elif "lds" in text and "buffer_load" in op:
+        src = regs(args[0])
+    else:
+        dst = regs(args[0])
+        src = [r for a in args[1:] for r in regs(a)]
+    return op, dst, src
+
+
+def edges(code):
+    by = {int(s.split("//")[1].split(":")[0], 16): j for j, s in enumerate(code)}
+    parents = [[] for _ in code]
+    for pc, i in by.items():
+        op = code[i].split()[0]
+        if op not in ["s_branch", "s_endpgm"]:
+            parents[i + 1].append(i)
+        if "branch" in op:
+            require(
+                BRANCH.get(op) == words(code[i])[0] >> 16,
+                "unsupported control transfer",
+            )
+            off = int(code[i].split("//")[1].split(":")[1].split()[0], 16) & 65535
+            j = by[pc + 4 + 4 * (off - 65536 if off >= 32768 else off)]
+            parents[j].append(i)
+    reached = {0}
+    for i in range(len(code)):
+        if i in reached or reached.intersection(parents[i]):
+            reached.add(i)
+    # Some entries jump over a loop body on their first visit.
+    more = True
+    while more:
+        size = len(reached)
+        for i, ps in enumerate(parents):
+            if reached.intersection(ps):
+                reached.add(i)
+        more = len(reached) > size
+    require(len(reached) == len(code), "unreachable instructions")
+    return parents
+
+
+def writers(j, r, parents, decoded):
+    results = set()
+    seen = set()
+    stack = [j]
+    while stack:
+        k = stack.pop()
+        if k in seen:
+            continue
+        seen.add(k)
+        if k == 0:
+            results.add(-1)
+        for i in parents[k]:
+            if r in decoded[i][1]:
+                results.add(i)
+            else:
+                stack.append(i)
+    return results
+
+
+def witness(v, j, parents, dc, code):
+    later = 0
+    for k in range(v + 1, j):
+        if parents[k] != [k - 1]:
+            return None
+        if dc[k][0].startswith("ds_"):
+            later += 1
+        if dc[k][0] == "s_waitcnt":
+            m = re.search(r"lgkmcnt\((\d+)\)", code[k])
+            if m and int(m[1]) <= later:
+                return (k, later, int(m[1]))
+    return None
+
+
+def vm_ready(j, r, parents, dc, code):
+    """Backward must analysis. Remaining budget counts the additional
+    newer VM operations needed before the reaching load. None means
+    that no wait has been seen. Explore joins and backedges to a fixpoint.
+    """
+    work = [(j, None)]
+    seen = set()
+    while work:
+        k, need = work.pop()
+        if (k, need) in seen:
+            continue
+        seen.add((k, need))
+        for i in parents[k]:
+            op, dst, _ = dc[i]
+            if r in dst:
+                if op == "global_load_dwordx4" and need != 0:
+                    return False
+                continue
+            left = need
+            if op == "s_waitcnt":
+                m = re.search(r"vmcnt\((\d+)\)", code[i])
+                if m:
+                    left = int(m[1]) if need is None else min(need, int(m[1]))
+            elif left and op.startswith(("global_load", "buffer_load")):
+                left -= 1
+            if left != 0:
+                work.append((i, left))
+    return True
+
+
+def step(j, parents, dc, code, dtype):
+    op, dst, src = dc[j]
+    require(op == "v_mmac_f32_16x16x16_" + dtype and len(src) == 8, "MMAC type")
+    d, a, b, c = dst[0], src[0], src[2], src[4]
+    require(
+        dst == list(range(d, d + 4)) and src == [a, a + 1, b, b + 1, *range(c, c + 4)],
+        "MMAC shape",
+    )
+    tag = 0xFFD40000 if dtype == "bf16" else 0xFFD00000
+    operands = (256 + a) | ((256 + b) << 9) | ((256 + c) << 18)
+    require(words(code[j]) == [tag + d, operands], "MMAC word/operand disagreement")
+    # The entire C tuple must come from one prior MMAC or be a chain seed.
+    origins = [writers(j, r, parents, dc) for r in range(c, c + 4)]
+    require(all(w and -1 not in w for w in origins), "unbound seed")
+    preds = [
+        i for w in origins if len(w) == 1 for i in w if dc[i][0].startswith("v_mmac")
+    ]
+    parent = None
+    if preds:
+        parent = preds[0]
+        require(
+            parent < j
+            and all(w == {parent} for w in origins)
+            and dc[parent][1] == src[4:],
+            "split or aliased accumulator",
+        )
+    bs = writers(j, b, parents, dc)
+    require(
+        len(bs) == 1 and bs == writers(j, b + 1, parents, dc) and -1 not in bs,
+        "ambiguous LDS",
+    )
+    (v,) = bs
+    read, regs, _ = dc[v]
+    require(
+        read in (DIRECT, TRANS) and len(regs) == 4 and b - regs[0] in (0, 2),
+        "B fragment",
+    )
+    w0, w1 = words(code[v])
+    require(
+        w0 >> 16 == (0xD9FE if read == DIRECT else 0xD9F0) and w1 >> 24 == regs[0],
+        "LDS word/operand disagreement",
+    )
+    event = witness(v, j, parents, dc, code)
+    require(event is not None, "missing dominating LG wait")
+    wait, later, limit = event
+    require(
+        words(code[wait])[0] >> 16 == 0xBF8C
+        and words(code[wait])[0] >> 8 & 15 == limit,
+        "wrong LG wait immediate",
+    )
+    pair = []
+    for r in (a, a + 1):
+        ws = writers(j, r, parents, dc)
+        require(ws and -1 not in ws, "unbound A fragment")
+        kind = "global_load_dwordx4" if read == DIRECT else PACK[dtype]
+        main = [i for i in ws if dc[i][0] == kind]
+        require(
+            len(main) == 1
+            and all(
+                i in main or (read == DIRECT and dc[i][0].startswith("v_mov_"))
+                for i in ws
+            ),
+            "A source kind",
+        )
+        if read == DIRECT:
+            require(vm_ready(j, r, parents, dc, code), f"VM wait at {j} r={r}")
+        pair.append(main[0])
+    return parent, read == TRANS, [j, d, a, b, c, *pair, v, regs[0], wait, later, limit]
+
+
+def analyze(code, dtype):
+    parents = edges(code)
+    dc = list(map(instr, code))
+    steps = {
+        i: step(i, parents, dc, code, dtype)
+        for i, x in enumerate(dc)
+        if x[0].startswith("v_mmac")
+    }
+    chains = []
+    for end in sorted(set(steps) - {p for p, _, _ in steps.values()}):
+        trail = []
+        i = end
+        while i is not None:
+            prev, trans, row = steps[i]
+            require(trans == steps[end][1], "mixed B routes")
+            trail.append(row)
+            i = prev
+        chains.append([int(trans), trail[::-1]])
+    return dict(
+        dtype=dtype,
+        chains=chains,
+        mmac=len(steps),
+        branches=sum("branch" in op for op, _, _ in dc),
+        text=sha256(
+            "\n".join(x.split("//")[0].strip() for x in code).encode()
+        ).hexdigest(),
+    )
+
+
+def project(root, fixture):
+    out = {}
+    for key, meta in fixture["functions"].items():
+        if meta["family"] == FAMILIES[1]:
+            continue
+        text = (root / f"main-{key}.asm").read_text()
+        code = bind(text, key, meta["instructions"])
+        dtype = "f16" if any("16x16x16_f16" in x for x in code) else "bf16"
+        out[key] = analyze(code, dtype)
+    return out
+
+
+def archive():
+    raw = DATA.read_bytes()
+    require(sha256(raw).hexdigest() == DIGEST, "unexpected main projection")
+    return json.loads(raw)
+
+
+def proof(records, fixture):
+    keys = {k for k, v in fixture["functions"].items() if v["family"] != FAMILIES[1]}
+    require(len(keys) == 12 and records.keys() == keys, "missing main kernels")
+    lines = [
+        "import Hcu.Check.Attention",
+        "open Hcu.Attention",
+        "set_option maxRecDepth 16384",
+        "set_option maxHeartbeats 30000000",
+    ]
+    claims = []
+    proofs = []
+    totals = Counter()
+    for ident, key in enumerate(sorted(keys)):
+        spec = fixture["functions"][key]
+        launch = [i for i, v in enumerate(fixture["calls"]) if key in v]
+        d = records[key]
+        require(d["dtype"] == ("f16" if launch == [4] else "bf16"), "wrong precision")
+        count = spec["instructions"]
+        heads = set()
+        seen = {}
+        lengths = Counter()
+        body = []
+        for mode, steps in d["chains"]:
+            depth = 4 if mode or launch != [1] else 8
+            require(
+                type(mode) is int and mode in (0, 1) and len(steps) == depth,
+                "wrong depth",
+            )
+            rendered = []
+            for row in steps:
+                require(
+                    len(row) == 12
+                    and all(type(x) is int and 0 <= x < count for x in row),
+                    "malformed event",
+                )
+                pc = row[0]
+                require(seen.setdefault(pc, row) == row, "inconsistent shared prefix")
+                rendered.append("⟨" + ",".join(map(str, row)) + "⟩")
+            end = steps[-1][0]
+            require(end not in heads, "duplicate chain")
+            heads.add(end)
+            lengths[mode] += 1
+            flag = "true" if mode else "false"
+            body.append(f"⟨{depth},{flag},{steps[0][4]},[" + ",".join(rendered) + "]⟩")
+            totals["chains"] += 1
+            totals["events"] += depth
+        require(
+            len(seen) == d["mmac"] and lengths[0] and lengths[1],
+            "incomplete MMAC coverage",
+        )
+        totals["mmac"] += len(seen)
+        totals["branches"] += d["branches"]
+        totals["instructions"] += count
+        lines.append("-- " + key)
+        name = "program" + str(ident)
+        lines.append(f"def {name} : List Chain := [\n" + ",\n".join(body) + "]")
+        lines.append(
+            f"theorem ok{ident} : {name}.all valid = true := by decide +kernel"
+        )
+        claims.append(f"(∀ q ∈ {name}, Contracts q)")
+        proofs.append(f"certified ok{ident}")
+    lines.append(
+        "theorem result : "
+        + " ∧\n    ".join(claims)
+        + " :=\n  ⟨"
+        + ",".join(proofs)
+        + "⟩"
+    )
+    lines.append("#print axioms result")
+    return "\n".join(lines) + "\n", dict(totals)
+
+
+def certificate(fixture):
+    src, stats = proof(archive(), fixture)
+    return src.encode(), dict(
+        **stats,
+        fixture=DIGEST,
+        proof=sha256(src.encode()).hexdigest(),
+        axioms=check_lean(src),
+        scope="projected MMAC chains, per-lane ideal products and B queue retirement",
+        requires=[
+            "trusted CFG, def-use and wait witnesses from DTK extraction",
+            "full-wave chain entry, snapshots of A and B, preserved accumulator edges",
+            "wave64 register layout, serialized ideal arithmetic and issue-order LDS completion",
+            "loop seeds, mask predicates, load addresses, softmax and output stores not discharged",
+        ],
+    )
+
+
+if __name__ == "__main__":
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("root", type=Path, help="private directory with main-*.asm")
+    args = cli.parse_args()
+    fixture = json.loads(DATA.with_name("attention.json").read_bytes())
+    require(project(args.root, fixture) == archive(), "fresh projection differs")
+    print(certificate(fixture)[1])

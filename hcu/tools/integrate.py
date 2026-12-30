@@ -151,7 +151,7 @@ def main():
         masked,
         [
             "Hcu.Masked.NV." + n
-            for n in ("comparison", "tailMismatch", "tensorWriteback")
+            for n in ("comparison", "tailMismatch", "tensorWriteback", "decoded", "decodedActive")
         ],
         specs,
     )

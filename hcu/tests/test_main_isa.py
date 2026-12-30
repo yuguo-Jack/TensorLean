@@ -1,0 +1,64 @@
+import copy
+import json
+import unittest
+
+from examples.attention import exchange
+from hcu_verify import Unsupported, main_isa as isa
+from hcu_verify.pipeline import check_lean
+
+
+class MainTests(unittest.TestCase):
+    def test_shapes(self):
+        raw = isa.archive()
+        data = json.loads(isa.DATA.with_name("attention.json").read_bytes())
+        _, stats = isa.proof(raw, data)
+        self.assertEqual(
+            stats,
+            dict(chains=412, events=1888, mmac=1856, branches=697, instructions=23016),
+        )
+        bad = copy.deepcopy(raw)
+        first = next(iter(bad.values()))
+        first["chains"][0][1][0][1] = "--"
+        with self.assertRaises(Unsupported):
+            isa.proof(bad, data)
+        first["chains"] = first["chains"][1:]
+        with self.assertRaises(Unsupported):
+            isa.proof(bad, data)
+
+    def test_counter_and_accumulator(self):
+        check_lean("""import Hcu.Check.Attention
+open Hcu.Attention
+def u : Step := ⟨15,20,4,8,0,1,1,4,8,10,2,2⟩
+def v : Step := ⟨16,20,6,10,20,1,1,4,8,10,2,2⟩
+theorem result :
+    linked 0 0 [u,v] = true ∧ paired [u,v] = true ∧
+    linked 0 0 [u,{ v with c := 21 }] = false ∧
+    paired [u,{ v with readPC := 5 }] = false ∧
+    paired [u,{ v with b := 8 }] = false ∧
+    linked 0 0 [{ u with limit := 3 },v] = false ∧
+    linked 0 0 [{ u with waitPC := 15 },v] = false := by decide +kernel
+#print axioms result
+""")
+
+    def test_branch_bypass_wait(self):
+        code = [
+            "global_load_dwordx4 v[1:4], v[5:6], off // 0: 00000000 00000000",
+            "s_cbranch_scc0 1 // 8: BF840001",
+            "s_waitcnt vmcnt(0) // C: BF8C0F70",
+            "s_endpgm // 10: BF810000",
+        ]
+        parents = isa.edges(code)
+        self.assertEqual(isa.writers(3, 1, parents, list(map(isa.instr, code))), {0})
+        self.assertFalse(isa.vm_ready(3, 1, parents, list(map(isa.instr, code)), code))
+        code[1] = "s_nop 0 // 8: BF800000"
+        self.assertTrue(
+            isa.vm_ready(3, 1, isa.edges(code), list(map(isa.instr, code)), code)
+        )
+
+    def test_exchange(self):
+        evidence = exchange.archived()["evidence"]
+        evidence["matrix"] = "bad"
+        with self.assertRaises(ValueError):
+            exchange.check(evidence)
+        self.assertEqual(exchange.halfword(1, 0, 4), 9)
+        self.assertEqual(exchange.halfword(64, 63, 7), 1023)

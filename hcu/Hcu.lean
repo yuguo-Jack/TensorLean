@@ -9,6 +9,8 @@ import Hcu.Check.MaskedMemory
 import Hcu.Check.Layout
 import Hcu.Check.Epoch
 import Hcu.Check.Butterfly
+import Hcu.Check.Exchange
+import Hcu.Check.Attention
 import Hcu.Check.SmallDot
 import Hcu.Check.SmallM
 import Hcu.Check.Store

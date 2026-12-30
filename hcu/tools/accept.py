@@ -80,11 +80,14 @@ def main():
         numeric = archived()
         print("grouped rounding", numeric["mismatches"])
     if args.attention:
+        from examples.attention.exchange import archived as exchange
         from hcu_verify.attention_archive import verify as attention
 
+        observations = exchange()
         results["attention"] = attention(target / "attention")
         if results["attention"] != attention(target / "attention", replay=True):
             raise SystemExit("attention replay mismatch")
+        results["attention"]["exchange"] = observations
     if args.upstream:
         call(sys.executable, "-X", "utf8", "tools/inventory.py")
         call(sys.executable, "-X", "utf8", "tools/integrate.py")

@@ -14,6 +14,7 @@ import re
 import struct
 import subprocess
 import tempfile
+import sys
 
 DUMP = "/opt/dtk/aillvm/bin/llvm-objdump"
 FILT = "/opt/dtk/llvm/bin/llvm-cxxfilt"
@@ -92,6 +93,8 @@ def summarize(path, symbol, addr, code):
     )
     if "dot_do_o" in symbol:
         Path("dot-" + sha256(code).hexdigest() + ".asm").write_text(asm)
+    elif "--main" in sys.argv:
+        Path("main-" + sha256(code).hexdigest() + ".asm").write_text(asm)
     counts = Counter()
     offsets = set()
     jumps = []

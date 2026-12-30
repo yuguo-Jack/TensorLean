@@ -1,3 +1,4 @@
+import Hcu.Gfx.Correct
 import Hcu.Check.SmallDot
 import Spec.Numerics.FloatFormat
 import Hcu.Check.MaskedMemory
@@ -187,7 +188,49 @@ theorem tensorWriteback {ts : List Grid.Tile} (ok : Memory.Safe s ts)
   rw [eq,← same.1,← same.2]
   exact ⟨rfl,by exact_mod_cast b,rfl,rfl⟩
 
+-- Refinement from actual successful decoded executions. The inactive
+-- scheduled tail is observable and cannot be dropped from the statement.
+theorem decoded {ws a jobs} (exec : Gfx.Correct ws a jobs)
+    (u : Grid.Inputs) (g : Fin 2) (r : Fin a.shape.m) (c : Fin (256*a.shape.panels)) :
+    ∃ mem, Gfx.launch ws a = .ok mem ∧
+      ∃ packet, Gfx.cell a mem g r c = some packet ∧
+      (let out : ℝ := Gfx.denote a u g r c packet
+       (out = nv90 a.shape u g r c ∧ out = nv100 a.shape u g r c) ↔
+        (valid a.shape g ≤ r.val → r.val/64*64 < valid a.shape g → ideal a.shape u g r c = 0)) := by
+  obtain ⟨m,run,_,_,_,safe,_,point⟩ := exec
+  obtain ⟨pack,h⟩ := point g r c g.isLt r.isLt c.isLt
+  refine ⟨m,run,_,pack,?_⟩
+  have read := h u
+  rw [pack,Option.map_some,Option.some.injEq,
+      ← Grid.correct safe.1.1 u g r c g.isLt r.isLt c.isLt] at read
+  dsimp only
+  rw [read]
+  exact comparison a.shape u g r c safe
+
+theorem decodedActive {ws a jobs} (exec : Gfx.Correct ws a jobs)
+    (u : Grid.Inputs) (g : Fin 2) (r : Fin a.shape.m) (c : Fin (256*a.shape.panels))
+    (n : 128*a.shape.depth ≤ 4096) (active : r.val < valid a.shape g)
+    (bound : ∀ k, k < 128*a.shape.depth → (u.a g r k).natAbs ≤ 3 ∧ (u.b g c k).natAbs ≤ 3)
+    (t : Tree) (perm : (indices t).Perm (List.range (128*a.shape.depth))) :
+    ∃ mem, Gfx.launch ws a = .ok mem ∧
+      ∃ packet, Gfx.cell a mem g r c = some packet ∧
+      (let acc := fpTree (term u g r c) t
+       acc = (Gfx.denote a u g r c packet : ℝ) ∧ |acc| ≤ 36864 ∧
+         FloatFormat.bf16.round acc = FloatFormat.bf16.round (nv90 a.shape u g r c) ∧
+         FloatFormat.bf16.round acc = FloatFormat.bf16.round (nv100 a.shape u g r c)) := by
+  obtain ⟨m,run,_,_,_,safe,_,point⟩ := exec
+  obtain ⟨pack,h⟩ := point g r c g.isLt r.isLt c.isLt
+  refine ⟨m,run,_,pack,?_⟩
+  have read := h u
+  rw [pack,Option.map_some,Option.some.injEq,
+      ← Grid.correct safe.1.1 u g r c g.isLt r.isLt c.isLt] at read
+  dsimp only
+  rw [read]
+  exact tensorWriteback a.shape u g r c safe n active bound t perm
+
 end Hcu.Masked.NV
+#print axioms Hcu.Masked.NV.decoded
+#print axioms Hcu.Masked.NV.decodedActive
 #print axioms Hcu.Masked.NV.comparison
 #print axioms Hcu.Masked.NV.tailMismatch
 #print axioms Hcu.Masked.NV.tensorWriteback

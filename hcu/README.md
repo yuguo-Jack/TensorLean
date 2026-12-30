@@ -1,6 +1,6 @@
 # HCU-TensorLean · gfx938
 
-从 DTK 导出的设备 ELF 出发，检查 Copy、双 wave LDS 和 BF16 MMAC，重放[海光公开版 DeepGEMM](#复现海光公开版-deepgemm) 的两个内核，验证 [FlashAttention 的实测与归约](#flashattention-的实测与重放)。[NV 对照表](PARITY.md) 按上游入口列出进度。先看[验收记录](STATUS.md)，了解哪些结论由 Lean 检查，哪些只是特定硬件的观测。
+从 DTK 导出的设备 ELF 出发，检查 Copy、双 wave LDS 和 BF16 MMAC，重放[海光公开版 DeepGEMM](#复现海光公开版-deepgemm) 的两个内核，验证 [FlashAttention 的主核累加链与归约](#flashattention-的实测与重放)。[NV 对照表](PARITY.md) 按上游入口列出进度。先看[验收记录](STATUS.md)，了解哪些结论由 Lean 检查，哪些只是特定硬件的观测。
 
 **从干净仓库开始。** 所有命令以仓库的 `hcu/` 目录为工作目录，明确写出 `cd hcu` 的片段从仓库根目录开始。`hygon_tmp/` 只保存生成文件，已由 Git 忽略。离线测试所需输入都在 `tests/`，带卡命令的输入由对应构建脚本生成。
 
@@ -242,7 +242,7 @@ python -B examples/protocol/check.py hygon_tmp/protocol
 
 ## FlashAttention 的实测与重放
 
-离线执行 `python tools/accept.py --attention`。仓库的[实测摘要](tests/attention.json)包含 6 组输入规格、4 路误差统计、24 次启动对应的函数摘要和反向 dO·O 局部配对。检查器重算各路元素数，核对误差记录、特化与读写顺序，再生成和重放 `Dot.lean`。与原始采集生成的证明和归约报告逐字节相同。该路径信任已导出的配对和统计，无法从摘要重新执行设备指令或重算逐元素误差。
+离线执行 `python tools/accept.py --attention`。仓库的[实测摘要](tests/attention.json)包含 6 组输入规格、4 路误差统计、24 次启动对应的函数摘要和反向 dO·O 局部配对。检查器重算各路元素数，核对误差记录、特化与读写顺序，再生成和重放 `Dot.lean`。[主核数据](tests/attention_main.json) 记录 12 个前向、dQ、dK/dV 函数的指令依赖，生成 `Main.lean`。用 `hcu_verify.main_isa` 将私有环境的实际指令与这些依赖比对，要求相同版本的库和 DTK。与原始采集生成的证明和归约报告逐字节相同。该路径信任已导出的配对和统计，无法从摘要重新执行设备指令或重算逐元素误差。
 
 上游数学接口用 `python tools/integrate.py` 检查。实机部分还需要 gfx938 对应的 HIP PyTorch、FlashAttention 和 hipprof。实测版本见[验收记录](STATUS.md)。仓库没有分发厂商运行库。以下命令从安装环境采集六组前反向结果，检查实际分派的入口并提取用于逐条检查的反汇编。首次运行前确认空闲卡，选择一个空的记录目录。
 
@@ -251,17 +251,28 @@ source /opt/dtk/env.sh
 mkdir -p hygon_tmp/fa1/tmp
 cd hygon_tmp/fa1
 HIP_VISIBLE_DEVICES=${IDLE_DEVICE:?} hipprof -d ./tmp -o ./dispatch --output-type 0 --hip-trace python -B ../../examples/attention/probe.py
-HIP_VISIBLE_DEVICES=-1 python -B ../../examples/attention/inspect_dispatch.py
+HIP_VISIBLE_DEVICES=-1 python -B ../../examples/attention/inspect_dispatch.py --main
 cd ../..
 ```
 
-把 `observations.json`、`dispatch.json`、`objects.json`、`dot-*.asm` 同步回本地的 `hygon_tmp/fa1/`。构建完成后，`attention` 核对观测和分派，`dot` 从指令中追踪加载、局部乘加与跨 lane 归约的配对关系，`export` 将这次运行的摘要写入新文件。不同启动的原始记录散列通常不同。
+把 `observations.json`、`dispatch.json`、`objects.json`、`dot-*.asm`、`main-*.asm` 同步回本地的 `hygon_tmp/fa1/`。构建完成后，`attention` 核对观测和分派，`dot` 从指令中追踪加载、局部乘加与跨 lane 归约的配对关系，`export` 将这次运行的摘要写入新文件。不同启动的原始记录散列通常不同。
 
 ```sh
 lake build Hcu
 python -m hcu_verify.attention check hygon_tmp/fa1 hygon_tmp/fa1/bound
 python -m hcu_verify.attention replay hygon_tmp/fa1 hygon_tmp/fa1/bound
+python -m hcu_verify.main_isa hygon_tmp/fa1
 python -m hcu_verify.dot check hygon_tmp/fa1 hygon_tmp/fa1/linked
 python -m hcu_verify.dot replay hygon_tmp/fa1 hygon_tmp/fa1/linked
 python -m hcu_verify.attention_archive export hygon_tmp/fa1/public.json --from-run hygon_tmp/fa1
 ```
+
+单独复现实机交换实验时，在 `hcu/` 下执行。构建不使用设备。启动前连续检查两次进程、利用率、显存和健康状态，只把确认空闲的物理卡号赋给 `IDLE_DEVICE`。使用新的输出目录或先保留原始记录。
+
+```sh
+bash examples/attention/gather.sh
+(cd hygon_tmp/gather && HIP_VISIBLE_DEVICES=${IDLE_DEVICE:?} ./probe > observed.txt)
+python examples/attention/exchange.py hygon_tmp/gather
+```
+
+没有硬件时执行 `python examples/attention/exchange.py`，根据候选映射生成所有标签的期望摘要并核对[观测记录](tests/exchange.json)。

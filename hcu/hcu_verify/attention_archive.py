@@ -9,6 +9,7 @@ import json
 from hashlib import sha256
 from pathlib import Path
 
+from . import main_isa
 from .attention import CASES, FAMILIES, collect, measurements
 from .capture import require
 from .dot import TEXT, analyze, certificate
@@ -105,7 +106,7 @@ def validate(data):
         "functions": len(functions),
         "source_records": data["inputs"],
         "extension": data["extension"],
-        "scope": "archived aggregate errors and extracted dot fragments; no object or device execution",
+        "scope": "archived aggregate errors and extracted dot fragments and main MMAC chains; no object or device execution",
     }
 
 
@@ -115,8 +116,10 @@ def verify(target, replay=False):
     data = json.loads(raw)
     stats = validate(data)
     files = certificate(data["dots"], data["inputs"])
+    files["Main.lean"], main = main_isa.certificate(data)
     report = {
         **stats,
+        "main": main,
         "fixture": DIGEST,
         "proof": sha256(files["Dot.lean"]).hexdigest(),
     }

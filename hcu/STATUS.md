@@ -6,7 +6,7 @@
 
 [复现入口](README.md)覆盖三个受限程序、公开 DeepGEMM 两种内核、实机 FlashAttention 和布局、同步探针。先区分三类结论。实测记录只说明特定二进制和输入的表现。公开 DeepGEMM 的九次启动分别用 Python 和 Lean 执行所有工作组。Lean 自行译码 ELF 指令字，执行后才与外部任务表比对。只有完成了某一层的证明才在该层记为通过。
 
-离线运行 `python tools/accept.py --deepgemm --attention`，准备好上游后可加 `--upstream`。已通过 64 个测试方法和 copy33、pingpong、tile、deepgemm、dispatch、attention 的独立重放。故障注入与指令变体不重复计入。离线只需受版本控制的输入。全新 Git 归档和完整工作树均已复验。上游检查额外构建适配定理，本次核对 45 条 `#print axioms` 回执，依赖只含 `propext`、`Classical.choice`、`Quot.sound` 的子集。
+离线运行 `python tools/accept.py --deepgemm --attention`，准备好上游后可加 `--upstream`。已通过 68 个测试方法和 copy33、pingpong、tile、deepgemm、dispatch、attention 的独立重放。故障注入与指令变体不重复计入。离线只需受版本控制的输入。全新 Git 归档和完整工作树均已复验。上游检查额外构建适配定理，本次核对 45 条 `#print axioms` 回执，依赖只含 `propext`、`Classical.choice`、`Quot.sound` 的子集。
 
 原仓 `lean/`、`specs/` 的默认 `lake build` 在本机通过，分别完成 4,019 和 2,690 个构建任务。`proofs/tools/verify.py` 的静态检查通过。另重编译了 FA2.flash_bwd_dot_do_o_kernel.d091f5de45.Goal。尚未逐一重编译全部上游证明。[PARITY.md](PARITY.md) 将 36 类入口逐一关联到相关定理。关联可以只复用数学等式，表格末列列出仍缺的 HCU 证据。不能按这 36 类计算整核通过率。
 
@@ -165,7 +165,8 @@ col  = 128(j mod 2) + 32w + 8⌊l/16⌋ + 2i + d
 2. [执行器](Hcu/Gfx/Engine.lean) 从每个 CTA 的四个 wave 入口执行到屏障或退出。未完成的请求限制寄存器读取，同一阶段必须读完已发布槽位、写入无冲突的新槽位，所有 wave 到达同一 PC。未定义的操作、越界和耗尽步数均失败。
 3. [片段](Hcu/Gfx/Product.lean) 逐 lane 核对 A、B 的专家号、行列、K 和累加器来源。第 t 个乘积取自 k + 8⌊t/4⌋ + t mod 4。定理 `appended` 将它与逻辑 K 排列对齐，`previous` 排除跳过或重复追加。写回跟踪每个 BF16 包的源和地址。
 4. [输出定理](Hcu/Gfx/Correct.lean) 对每次具体启动给出存在的成功执行、任务表、MMAC 与屏障计数、内存性质，并对每个专家、合法行列和任意符号整数输入证明舍入前点积、补零或保持旧值。它没有证明任意浮点输入的位级误差。
-5. 每份 `Machine.lean` 都打印两行依赖。`sound` 是 Lean 内核检查的通用蕴涵。`result` 用 `native_decide` 求出九次具体执行的布尔前提，额外信任 Lean 编译器与运行时。仅此处准许生成的那一条计算公理，收据分别列出。静态证明和上游适配器不放宽公理检查。
+5. [规格适配](integration/Masked.lean) 的 `decoded` 从 `Gfx.Correct` 得到与 SM90、SM100 在指定元素一致的充要条件，已调度的无效行需要该点积为零。`decodedActive` 进一步证明有效行的小整数点积在 FP32 运算树中精确且 TensorLean 的 BF16 舍入结果相等，前提是操作数绝对值至多 3、K 至多 4096 且树覆盖每个乘积一次。
+6. 每份 `Machine.lean` 都打印两行依赖。`sound` 是 Lean 内核检查的通用蕴涵。`result` 用 `native_decide` 求出九次具体执行的布尔前提，额外信任 Lean 编译器与运行时。仅此处准许生成的那一条计算公理，收据分别列出。静态证明和上游适配器不放宽公理检查。
 
 限制包括符号提取、代表性对齐地址、kernarg 字节 64 的 gridDim.x、装载后字节、指令模型、等待队列的发射顺序、LDS 发布、代表性 wave 调度和主机同步。尚未证明任意调度、任意形状或 Python 和 Lean 两个解释器的一般等价性。详见每份 `report.json` 的 `execution.requires`。PC 覆盖不等于任意路径证明。
 
@@ -223,6 +224,9 @@ E = (F − 1) S + n F 2⁻¹⁵⁰
 
 - [采集](examples/attention/inspect_dispatch.py) 用 24 条 hipprof 事件定位到前向、行点积、dK/dV 和 dQ。15 个不同入口共 24,804 条静态指令、776 个分支。核对库内设备对象和反汇编。同名的多份候选需逐字节相等。只用符号名不足以区分特化。
 - [行归约](hcu_verify/dot.py) 检查三个 `flash_bwd_dot_do_o_kernel` 变体中的 12 段实际归约，覆盖读取等待、跨 lane 置换、掩码和写者。[局部分析器](hcu_verify/dot_local.py) 沿着有效行的加载顺序给每个 16 位分量编号，跟踪 BF16 移位、FP16 转换、向量乘法和乘加。三个变体每个 lane 的局部点积分别有 16、8、8 项。各有 4 组，共检查 128 对乘积来源。[Lean](Hcu/Check/Butterfly.lean) 证明每组 8 个 lane 经过 xor 4、2、1 后每项恰好一次。[FA2 接口](integration/Dot.lean) 的 `fromLoads` 将局部配对排列与行点积相连。它要求每个加载位置对应的张量地址正确、组内 lane 到头维度的映射为双射、所有行加载都执行且缩放为一。部分行失活路径未覆盖。
+- [主核指令分析](hcu_verify/main_isa.py) 读入同一组调用的 12 个不同函数体，合计 23,016 条静态指令、697 个分支、1,856 条 MMAC。重建有符号分支目标，沿所有前驱回溯每个累加器的四个 VGPR，遇到非唯一前驱保留入口值。只把每个分量都来自同一次 MMAC 的边连起来。A 侧检查全局加载、可能的替代赋值或打包转换。对直接加载沿控制流逆推 VM 等待预算。B 侧检查读取寄存器、两个半片和等待值。在深度 128 的 dQ 函数里，32 个首节点分别流入两条后继链。因此 412 条链共有 1,888 个步骤，去重为 1,856 条静态 MMAC。
+- [寄存器定理](Hcu/Check/Attention.lean) 使用 `decide +kernel` 检查每条链。若未完成的请求构成按发射顺序的后缀，且后发读取数至少等于 lgkmcnt 上限，则使用 B 时该次 LDS 读取已完成。对每个 lane 的四个输出分量，证明按寄存器更新后的末值是入口累加器加上 64 或 128 个理想乘积。输入快照、未破坏的依赖边、满波参与、提取器以及跨循环初值仍需外部依据。链长没有给出张量地址双射，也没有证明所有静态路径都在实机发生。
+- [交换探针](examples/attention/gather.hip) 在 8 个 EXEC 掩码、64 个 XOR、4 种低两位和两种第 8 位下比较 262,144 次结果。观测符合取地址位 7 到 2 选择源 lane、非活跃源读零、非活跃目的保持旧值。另对 `ds_read_m32x16_b16_alt` 核对 65,536 个半字。输出 lane 为 l、分量为 j 时，来源 lane 为 `16*(l/16)+(l%16)/4+4*(j%4)`，分量为 `2*(l%4)+j/4`，除法取整。[Lean](Hcu/Check/Exchange.lean) 证明此候选映射的正反两个方向，实测只覆盖编码偏移 0、1024 和满波 XOR 变址。硬件通则仍为假设。
 - [在线算法](integration/Attention.lean) 对任意不重不漏的分块证明分子和分母的缩放不变量，以及固定掩码下的方向导数。[原仓接口](integration/Combine.lean) 将 FA2 前向、FA2/3/4 合并的输出与 LSE 对接上游规格。FA2 前向空行的 LSE 为正无穷，合并空行的 LSE 为负无穷。FA3 只有一片时保留旧值。`splitRestore` 对每个键有唯一分片的情况证明合并恢复整行，允许空片和全掩码片。
 - [反向适配](integration/Backward.lean) 的 `parallel` 将 FA2 主核和 dQ 转换核串起来。清零后，只要键分片表覆盖整行且缩放非零，任意分片的 dQ 合并都还原 Σⱼ dSᵢⱼ Kⱼ，dK、dV 按上游每个查询头的坐标展开。另检查 FA3 补齐行的零和正无穷、可选信号量清零、FA4 可选 dLSE 的扣减，以及三个版本在相同中间值上的 dQ 转置和缩放。
 - 以上没有推出设备 QK、softmax、PV、dQ、dK、dV 全部机器指令的正确性，也没有推出任意输入的误差界、无竞争或无死锁。
