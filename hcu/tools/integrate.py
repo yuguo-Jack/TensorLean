@@ -49,6 +49,7 @@ def main():
             "CuTe.flash_attention_4.src.flash_attn.cute.flash_fwd_combine",
             "CUDA.deepgemm.src.deep_gemm.include.deep_gemm.impls.sm90_bf16_gemm",
             "CUDA.deepgemm.src.deep_gemm.include.deep_gemm.impls.sm100_bf16_gemm",
+            "CUDA.deepgemm.src.deep_gemm.include.deep_gemm.impls.smxx_layout",
         ],
         cwd=specs,
         check=True,
@@ -98,6 +99,10 @@ def main():
     )
     masked = (HCU / "integration/Masked.lean").read_text(encoding="utf8")
     elaborate(masked, ["Hcu.Masked.NV.comparison", "Hcu.Masked.NV.tailMismatch"], specs)
+    layout = (HCU / "integration/Layout.lean").read_text(encoding="utf8")
+    elaborate(
+        layout, ["Hcu.Layout.NV." + n for n in ("packed", "both", "transposed")], specs
+    )
     numeric = (HCU / "integration/Accumulation.lean").read_text(encoding="utf8")
     elaborate(numeric, ["Hcu.Accumulation.rounded"])
     # Check both the general refinement and its application to the shipped
