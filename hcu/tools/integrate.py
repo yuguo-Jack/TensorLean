@@ -38,12 +38,28 @@ def main():
     sys.path.insert(0, str(HCU))
     from hcu_verify.pipeline import ALLOWED
 
-    def elaborate(source, required):
+    specs = HCU.parent / "specs"
+    if (specs / "lean-toolchain").read_text().strip() != versions[0]:
+        raise SystemExit("specs toolchain mismatch")
+    subprocess.run(
+        [
+            "lake",
+            "build",
+            "CUDA.flash_attention_3.src.hopper.flash_fwd_combine_kernel",
+            "CuTe.flash_attention_4.src.flash_attn.cute.flash_fwd_combine",
+            "CUDA.deepgemm.src.deep_gemm.include.deep_gemm.impls.sm90_bf16_gemm",
+            "CUDA.deepgemm.src.deep_gemm.include.deep_gemm.impls.sm100_bf16_gemm",
+        ],
+        cwd=specs,
+        check=True,
+    )
+
+    def elaborate(source, required, project=UPSTREAM):
         proc = subprocess.run(
             ["lake", "env", "lean", "--stdin"],
             input=source,
             encoding="utf8",
-            cwd=UPSTREAM,
+            cwd=project,
             env=env,
             capture_output=True,
         )
@@ -61,13 +77,27 @@ def main():
                 raise RuntimeError(f"unapproved axioms for {name}: {deps}")
 
     attention = (HCU / "integration/Attention.lean").read_text(encoding="utf8")
+    combine = (HCU / "integration/Combine.lean").read_text(encoding="utf8")
+    marker = "-- Insert the checked Attention.lean definitions after imports when elaborating."
+    if combine.count(marker) != 1:
+        raise RuntimeError("missing combine integration marker")
     elaborate(
-        attention,
+        combine.replace(marker, attention),
         [
             "Hcu.Attention." + name
-            for name in ("equivalent", "empty", "backward", "queryKey")
+            for name in (
+                "equivalent",
+                "empty",
+                "backward",
+                "queryKey",
+                "combine3",
+                "combine4",
+            )
         ],
+        specs,
     )
+    masked = (HCU / "integration/Masked.lean").read_text(encoding="utf8")
+    elaborate(masked, ["Hcu.Masked.NV.comparison", "Hcu.Masked.NV.tailMismatch"], specs)
     numeric = (HCU / "integration/Accumulation.lean").read_text(encoding="utf8")
     elaborate(numeric, ["Hcu.Accumulation.rounded"])
     # Check both the general refinement and its application to the shipped

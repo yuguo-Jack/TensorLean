@@ -15,13 +15,14 @@ from .wave import Group, compile_rows, OBJECT, TEXT
 
 def grid_source(case, grid, tiles):
     m, n, k, v, w = case
-    return f"""import Hcu.Check.MaskedGrid
+    return f"""import Hcu.Check.MaskedMemory
 open Hcu.Masked.Grid
 set_option maxRecDepth 8192
 set_option maxHeartbeats 10000000
 def shape : Shape := ⟨{m}, {n // 256}, {k // 128}, {v}, {w}, {grid}⟩
 def jobs : List Tile := {tiles}
-theorem result : Valid shape jobs := certify (by decide +kernel)
+theorem result : Hcu.Masked.Memory.Safe shape jobs :=
+  Hcu.Masked.Memory.certify (by decide +kernel) (by decide +kernel)
 #print axioms result
 """
 
