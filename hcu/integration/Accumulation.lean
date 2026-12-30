@@ -103,12 +103,13 @@ def Trace (f c : ℕ → K) (n : ℕ) (rel tiny : K) : Prop :=
     |c (k+1) - (c k + group f 16 k)| ≤
       rel * (|c k| + group (fun i => |f i|) 16 k) + tiny
 
-theorem traceError (f c : ℕ → K) (n : ℕ) (rel tiny : K)
-    (r : 0 ≤ rel) (t : 0 ≤ tiny) (run : Trace f c n rel tiny) :
+theorem traceCast (f c : ℕ → K) (n : ℕ) (rel tiny : K)
+    (r : 0 ≤ rel) (t : 0 ≤ tiny) (run : Trace f c n rel tiny)
+    (y : K) (store : |y - c n| ≤ rel16 * |c n| + floor16) :
     let S := partialSum (fun i => |f i|) 16 n
     let E := growth n rel tiny S
     let exact := partialSum f 16 n
-    |FloatFormat.bf16.round (c n) - exact| ≤
+    |y - exact| ≤
       E + (rel16 * (|exact| + E) + floor16) := by
   intro S E exact
   let m := fun i => |f i|
@@ -135,11 +136,20 @@ theorem traceError (f c : ℕ → K) (n : ℕ) (rel tiny : K)
     have tr := abs_add_le exact (c n - exact)
     rw [add_sub_cancel] at tr
     exact tr.trans (add_le_add le_rfl err)
-  have cast := ErrorBound.abs_roundTo_sub_le FloatFormat.bf16.p FloatFormat.bf16.emin (c n)
   have b : (0 : K) ≤ rel16 := (zpow_pos (by norm_num) _).le
   rw [add_comm E]
   exact (abs_sub_le _ (c n) _).trans (add_le_add
-    (cast.trans (add_le_add (mul_le_mul_of_nonneg_left sz b) le_rfl)) err)
+    (store.trans (add_le_add (mul_le_mul_of_nonneg_left sz b) le_rfl)) err)
+
+theorem traceError (f c : ℕ → K) (n : ℕ) (rel tiny : K)
+    (r : 0 ≤ rel) (t : 0 ≤ tiny) (run : Trace f c n rel tiny) :
+    let S := partialSum (fun i => |f i|) 16 n
+    let E := growth n rel tiny S
+    let exact := partialSum f 16 n
+    |FloatFormat.bf16.round (c n) - exact| ≤
+      E + (rel16 * (|exact| + E) + floor16) :=
+  traceCast f c n rel tiny r t run _
+    (ErrorBound.abs_roundTo_sub_le FloatFormat.bf16.p FloatFormat.bf16.emin (c n))
 
 #print axioms traceError
 

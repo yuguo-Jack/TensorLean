@@ -113,6 +113,16 @@ def main():
     if args.upstream:
         call(sys.executable, "-X", "utf8", "tools/inventory.py")
         call(sys.executable, "-X", "utf8", "tools/integrate.py")
+        if args.deepgemm:
+            bounds = target / "bounds"
+            call(
+                sys.executable,
+                "-X",
+                "utf8",
+                "examples/masked/grid_bounds.py",
+                "--out",
+                str(bounds),
+            )
     # The same generated statement may import different definitions after
     # an upgrade. Bind the receipt to the source of the checker as well.
     roots = ("Hcu", "hcu_verify", "tools") + (("integration",) if args.upstream else ())
@@ -128,6 +138,8 @@ def main():
             ROOT / "examples/mmac" / ("arithmetic." + ext)
             for ext in ("py", "cpp", "sh")
         )
+    if args.deepgemm and args.upstream:
+        sources.append(ROOT / "examples/masked/grid_bounds.py")
     manifest = {
         path.relative_to(ROOT).as_posix(): sha256(path.read_bytes()).hexdigest()
         for path in sources
@@ -142,6 +154,11 @@ def main():
         receipt["cancellation"] = numeric
         receipt["mmac_fp32"] = single
         receipt["protocol"] = protocol()
+        if args.upstream:
+            receipt["grid_bounds"] = {
+                name: sha256((bounds / name).read_bytes()).hexdigest()
+                for name in ("GridBounds.lean", "grid-bounds.txt")
+            }
     dest = target / "acceptance.json"
     dest.write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf8")
     print("PASS: independent replay of", list(results), "Receipt:", dest)

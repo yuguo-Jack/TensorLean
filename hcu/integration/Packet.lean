@@ -252,8 +252,8 @@ def TraceBudget (ws : List Nat) (u : RawValues) : Prop :=
     ∀ (perm : Equiv.Perm (Fin a.k)) (c : ℕ → ℝ) (rel tiny : ℝ),
       0 ≤ rel → 0 ≤ tiny →
       Trace (products a (decode u) perm g i j) c (8*a.shape.depth) rel tiny →
-      (let y := FloatFormat.bf16.round (c (8*a.shape.depth))
-       let B := traceBudget a (decode u) g i j rel tiny
+      ∀ y, |y - c (8*a.shape.depth)| ≤ rel16 * |c (8*a.shape.depth)| + floor16 →
+      (let B := traceBudget a (decode u) g i j rel tiny
        |y - sm90 a (decode u) g i j| ≤ B ∧ |y - sm100 a (decode u) g i j| ≤ B)
 
 theorem finiteTrace {ws jobs} (done : Gfx.check ws a jobs = true)
@@ -264,7 +264,7 @@ theorem finiteTrace {ws jobs} (done : Gfx.check ws a jobs = true)
     have runs : ¬(i.val ≥ a.shape.m ∨ i.val/64 ≥ (valid a.shape g+63)/64) := by omega
     rw [(out g i j g.isLt i.isLt j.isLt).1]
     simp only [Gfx.expected,classify,ite_eq_right runs,ite_eq_left active]
-  intro perm c rel tiny r t tr
+  intro perm c rel tiny r t tr y store
   let v := decode u
   have full : 16*(8*a.shape.depth) = a.k := by unfold Gfx.Input.k; omega
   have mag : partialSum (fun l => |products a v perm g i j l|) 16 (8*a.shape.depth) =
@@ -277,13 +277,193 @@ theorem finiteTrace {ws jobs} (done : Gfx.check ws a jobs = true)
     simp_rw [eq]
     exact Equiv.sum_comp perm (fun k => |v.a g i k * v.b g j k|)
   obtain ⟨left,right⟩ := outputs a v perm g i j _ _ full active
-  have h := traceError (products a v perm g i j) c _ rel tiny r t tr
+  have h := traceCast (products a v perm g i j) c _ rel tiny r t tr y store
   dsimp only at h ⊢
   rw [mag,total a v perm g i j _ _ full] at h
   rw [left,right,and_self,total a v perm g i j _ _ full]
   exact h
 
 #print axioms finiteTrace
+
+-- Decode a finite FP32 word. BF16 is embedded by concatenating 16
+-- zero low bits. Signed zeros coincide in the real-valued error bound.
+def exp32 (w : ℕ) := w / 8388608 % 256
+def mant32 (w : ℕ) := w % 8388608 + if exp32 w = 0 then 0 else 8388608
+def unit32 (e : ℕ) : ℝ := 2 ^ ((max 1 e : ℕ) - (150 : ℤ))
+def word32 (w : ℕ) := (if w < 2147483648 then (1:ℝ) else -1) *
+    (mant32 w : ℝ) * unit32 (exp32 w)
+def stored (w : ℕ) := epilogue w * 65536
+
+-- Reject nonfinite inputs and values that round to a BF16 infinity,
+-- including the midpoint that rounds up from the largest finite BF16.
+def SafeCast (w : ℕ) := w < 4294967296 ∧ w%2147483648 < 0x7f7f8000
+
+def aligned (w : ℕ) := mant32 (stored w) *
+    (if max 1 (exp32 (stored w)) = max 1 (exp32 w) then 1 else 2)
+
+theorem alignedBound {w} (ok : SafeCast w) :
+    stored w < 4294967296 ∧ exp32 (stored w) < 255 ∧
+    (stored w < 2147483648 ↔ w < 2147483648) ∧
+    (max 1 (exp32 (stored w)) = max 1 (exp32 w) ∨
+      max 1 (exp32 (stored w)) = max 1 (exp32 w) + 1) ∧
+    aligned w ≤ mant32 w + 32768 ∧ mant32 w ≤ aligned w + 32768 := by
+  unfold SafeCast at ok
+  have close : stored w ≤ w + 32768 ∧ w ≤ stored w + 32768 := by
+    unfold stored epilogue
+    rw [Nat.mod_eq_of_lt (by omega : w + w/65536%2 + 32767 < 2^32)]
+    omega
+  have sign : (stored w < 2147483648 ↔ w < 2147483648) ∧
+      (stored w)%2147483648 ≤ w%2147483648 + 32768 ∧
+      w%2147483648 ≤ (stored w)%2147483648 + 32768 := by
+    have top : stored w / 2147483648 = w / 2147483648 := by
+      unfold stored epilogue
+      rw [Nat.mod_eq_of_lt (by omega : w + w/65536%2 + 32767 < 2^32)]
+      rcases (show w / 2147483648 = 0 ∨ w / 2147483648 = 1 by omega) with h|h <;> omega
+    omega
+  have splitWord (z : ℕ) : z%2147483648 = z%8388608 + 8388608 * exp32 z := by
+    exact @Nat.mod_mul 8388608 256 z
+  have b := splitWord w
+  have a := splitWord (stored w)
+  have lo : exp32 w ≤ exp32 (stored w) := by
+    have m : w/8388608 ≤ stored w/8388608 := by
+      unfold stored epilogue
+      rw [Nat.mod_eq_of_lt (by omega : w + w/65536%2 + 32767 < 2^32)]
+      have : w / 8388608 * 128 ≤ (w + w / 65536 % 2 + 32767) / 65536 := by omega
+      omega
+    have d (z : ℕ) : z/8388608 = exp32 z + 256*(z/2147483648) := by
+      unfold exp32
+      rw [show z/2147483648 = z/8388608/256 by rw [Nat.div_div_eq_div_mul]]
+      exact (Nat.mod_add_div _ _).symm
+    rw [d w,d (stored w)] at m
+    omega
+  have hi : exp32 (stored w) ≤ exp32 w + 1 := by omega
+  have carry : exp32 w < exp32 (stored w) → stored w%8388608 = 0 := by
+    intro bigger
+    have multiple : stored w % 65536 = 0 := by simp [stored]
+    have : stored w % 8388608 < 65536 := by omega
+    rwa [← Nat.mod_mod_of_dvd _ (show 65536 ∣ 8388608 by decide), Nat.mod_eq_of_lt this] at multiple
+  refine ⟨by omega,by omega,sign.1,by omega,?_⟩
+  unfold aligned mant32
+  split_ifs <;> omega
+
+theorem storedBound {w} (ok : SafeCast w) :
+    |word32 (stored w) - word32 w| ≤ rel16 * |word32 w| + floor16 := by
+  obtain ⟨_,_,sgn,inc,up,down⟩ := alignedBound ok
+  let u := unit32 (exp32 w)
+  let sign : ℝ := if w < 2147483648 then 1 else -1
+  have pos : 0 ≤ u := (zpow_pos (by norm_num) _).le
+  have absSign : |sign| = 1 := by unfold sign; split <;> simp
+  have eq : word32 (stored w) = sign * (aligned w : ℝ) * u := by
+    unfold word32 aligned
+    rw [if_congr sgn rfl rfl]
+    change sign * _ * _ = _
+    rcases inc with same|step
+    · rw [ite_eq_left same]
+      simp only [unit32,u,same,mul_one]
+    · rw [ite_eq_right (by omega)]
+      simp only [unit32,u,step,Nat.cast_add,Nat.cast_one,Nat.cast_mul,Nat.cast_ofNat]
+      rw [show (↑(max 1 (exp32 w)) : ℤ) + 1 - 150 = ↑(max 1 (exp32 w)) - 150 + 1 by omega,
+        zpow_add₀ (by norm_num : (2:ℝ) ≠ 0),zpow_one]
+      ring
+  have delta : |(aligned w : ℝ) - mant32 w| ≤ 32768 := by
+    rw [abs_le]
+    constructor
+    · rw [neg_le_sub_iff_le_add]
+      exact_mod_cast down
+    · rw [sub_le_iff_le_add']
+      exact_mod_cast up
+  rw [eq]
+  change |sign * (aligned w : ℝ) * u - sign * (mant32 w : ℝ) * u| ≤
+    rel16 * |sign * (mant32 w : ℝ) * u| + floor16
+  rw [← sub_mul,← mul_sub,abs_mul,abs_mul,absSign,one_mul,abs_of_nonneg pos,
+    abs_mul,abs_mul,absSign,one_mul,abs_of_nonneg pos,abs_of_nonneg (Nat.cast_nonneg (mant32 w) : (0:ℝ) ≤ _)]
+  apply (mul_le_mul_of_nonneg_right delta pos).trans
+  have rp : (0:ℝ) ≤ rel16 := (zpow_pos (by norm_num) _).le
+  have fp : (0:ℝ) ≤ floor16 := (zpow_pos (by norm_num) _).le
+  by_cases zero : exp32 w = 0
+  · apply le_add_of_nonneg_of_le (mul_nonneg rp (mul_nonneg (Nat.cast_nonneg _) pos))
+    norm_num [u,unit32,zero,floor16,FloatFormat.bf16,FloatFormat.emin,FloatFormat.p]
+  · have lo : (8388608:ℝ) ≤ mant32 w := by
+      exact_mod_cast (show 8388608 ≤ mant32 w by simp [mant32,zero])
+    apply le_add_of_le_of_nonneg _ fp
+    rw [← mul_assoc]
+    apply mul_le_mul_of_nonneg_right _ pos
+    exact le_trans (by norm_num [rel16,FloatFormat.bf16,FloatFormat.p] :
+      (32768:ℝ) ≤ rel16 * 8388608) (mul_le_mul_of_nonneg_left lo rp)
+
+#print axioms storedBound
+
+-- The same 4x4 groups used by Gfx.fragment. The inverse puts the
+-- low and high slab (k mod 32 = 0 or 4) in consecutive MMACs.
+def inverseSlot (t : ℕ) := 32*(t/32) + 16*(t%8/4) + 4*(t%32/8) + t%4
+
+set_option maxHeartbeats 2400000 in
+theorem localOrder : ∀ t : Fin 128,
+    logicalK t < 128 ∧ inverseSlot t < 128 ∧
+    inverseSlot (logicalK t) = t ∧ logicalK (inverseSlot t) = t := by decide +kernel
+
+def permute (f : ℕ → ℕ) (h : ∀ t : Fin 128, f t < 128) (t : Fin a.k) : Fin a.k :=
+  ⟨128*(t.val/128) + f (t.val%128), by
+    have bd := h ⟨t.val%128,by omega⟩
+    have ht := t.isLt
+    simp only at bd
+    unfold Gfx.Input.k at *
+    omega⟩
+
+theorem back {f g : ℕ → ℕ} (hf : ∀ t : Fin 128, f t < 128) (hg : ∀ t : Fin 128, g t < 128)
+    (inv : ∀ t : Fin 128, g (f t) = t) (t : Fin a.k) :
+    permute a g hg (permute a f hf t) = t := by
+  have bd := hf ⟨t.val%128,by omega⟩
+  have eq := inv ⟨t.val%128,by omega⟩
+  simp only at bd eq
+  apply Fin.ext
+  simp only [permute,Nat.mul_add_mod,Nat.mod_eq_of_lt bd,eq]
+  omega
+
+def machineOrder : Equiv.Perm (Fin a.k) where
+  toFun := permute a logicalK (fun i => (localOrder i).1)
+  invFun := permute a inverseSlot (fun i => (localOrder i).2.1)
+  left_inv := back a _ _ (fun i => (localOrder i).2.2.1)
+  right_inv := back a _ _ (fun i => (localOrder i).2.2.2)
+
+theorem physicalSlot (k t : ℕ) (hk : k%32 = 0 ∨ k%32 = 4)
+    (ht : t < 16) (bound : Gfx.ordinal k + t < a.k) :
+    (machineOrder a ⟨Gfx.ordinal k+t,bound⟩).val = k + 8*(t/4) + t%4 := by
+  obtain ⟨slot,small⟩ := Gfx.appended k t hk ht
+  have eq : (Gfx.ordinal k+t)/128 = Gfx.ordinal k/128 ∧
+      (Gfx.ordinal k+t)%128 = Gfx.ordinal k%128+t := by omega
+  change 128*((Gfx.ordinal k+t)/128) + logicalK ((Gfx.ordinal k+t)%128) = _
+  rw [eq.1,eq.2,slot]
+
+#print axioms physicalSlot
+
+-- Numeric endpoint for the actual epilogue. Supply raw accumulator
+-- snapshots, not an already rounded result or an error on that result.
+def WordBudget (ws : List Nat) (u : RawValues) : Prop :=
+  ∃ mem, Gfx.launch ws a = .ok mem ∧ Gfx.scheduled ws a mem ∧
+    Gfx.cell a mem g i j = some (.dots (Gfx.location a g i (j/8*8)) a.k) ∧
+    ∀ (acc : ℕ → BitVec 32) (rel tiny : ℝ),
+      0 ≤ rel → 0 ≤ tiny →
+      (∀ k ≤ 8*a.shape.depth, exp32 (acc k).toNat < 255) →
+      Trace (products a (decode u) (machineOrder a) g i j)
+        (fun k => word32 (acc k).toNat) (8*a.shape.depth) rel tiny →
+      (let w := (acc (8*a.shape.depth)).toNat
+       let y := word32 (stored w)
+       let B := traceBudget a (decode u) g i j rel tiny
+       SafeCast w → epilogue w < 65536 ∧ exp32 (stored w) < 255 ∧
+       |y - sm90 a (decode u) g i j| ≤ B ∧ |y - sm100 a (decode u) g i j| ≤ B)
+
+theorem finiteWord {ws jobs} (done : Gfx.check ws a jobs = true)
+    (u : RawValues) (active : i.val < valid a.shape g) : WordBudget a g i j ws u := by
+  obtain ⟨m,run,sched,cell,h⟩ := finiteTrace a g i j done u active
+  refine ⟨m,run,sched,cell,?_⟩
+  intro acc rel tiny r t _finite tr w y B safe
+  obtain ⟨lt,exp,_⟩ := alignedBound safe
+  unfold stored at lt
+  exact ⟨by omega,exp,h (machineOrder a) _ rel tiny r t tr y (storedBound safe)⟩
+
+#print axioms finiteWord
+
 
 end Hcu.Masked.Packet
 end

@@ -197,6 +197,9 @@ def main():
                 "inactive",
                 "finiteEight",
                 "finiteTrace",
+                "storedBound",
+                "physicalSlot",
+                "finiteWord",
                 "edgeCases",
             )
         ],

@@ -99,7 +99,9 @@ Y[64*g+i] ← X[64*g+((i+1) mod 64)]
 
 `|Cₖ₊₁ − (Cₖ + Pₖ)| ≤ r (|Cₖ| + Mₖ) + a`。
 
-取 a = 2⁻¹⁴⁹，r = 2⁻²⁴ 有 54 组超界，r = 2⁻²³ 在该样本集未发现超界。尚需海光给出适用范围和常数，包括非正规数、溢出及舍入模式。新定理 `traceError` 和 `finiteTrace` 未预设这两个常数，允许任意满足局部关系的轨迹。对通过检查的 9 次启动，`grid_bounds.py` 同时验证实际写回包的起点和长度、所有允许调度以及在上述条件下两份上游规格的误差界。将硬件轨迹与已解码乘积逐步对应、初值为零及最终 BF16 最近偶数舍入仍是适用前提。
+取 a = 2⁻¹⁴⁹，r = 2⁻²⁴ 有 54 组超界，r = 2⁻²³ 在该样本集未发现超界。尚需海光给出适用范围和常数，包括非正规数、溢出及舍入模式。新定理 `traceError` 和 `finiteTrace` 未预设这两个常数，允许任意满足局部关系的轨迹。对通过检查的 9 次启动，`grid_bounds.py` 同时验证实际写回包的起点和长度、所有允许调度以及在上述条件下两份上游规格的误差界。
+
+`finiteWord` 进一步使用实际的 32 位累加器序列。`machineOrder` 给出 K 排列和逆，`physicalSlot` 把每条 MMAC 的槽 t 映到 k + 8⌊t/4⌋ + t mod 4。写回时用 `epilogue` 对原始字加偏置、取高半字，补 16 个零位还原其值。`storedBound` 直接证明这个操作的数值误差界，处理正负号、次正规数和指数进位。要求每步累加器有限，最后一个字的绝对值编码小于 0x7f7f8000，避免舍入到无穷大。硬件轨迹与已解码乘积的对应、初值为零和每步误差界仍为硬件条件。
 
 [上游误差接口](integration/Accumulation.lean) 复用 sumFold_error 和 BF16 最近偶数舍入界。若每步残差有相对界 r 与绝对界 a，初值为零，S 是各步贡献绝对值上界之和，则 n 步累加误差上界为 `((1+r)^n−1) S + n (1+r)^n a`，最后另加写回舍入误差。需要额外证明每步残差、实际分组、有限值及无溢出，不会从这些数据直接指定 r 或 a。
 
@@ -236,7 +238,7 @@ python tools/integrate.py
 python examples/masked/grid_bounds.py --out hygon_tmp/numeric-nine
 ```
 
-[实例生成器](examples/masked/grid_bounds.py) 从仓库公开的设备对象和汇编重建任务列表。它把输入、任务列表和程序机器字直接带入 `finiteEight`，在上游规格环境重放。输出的 `GridBounds.lean` 中，`Prefetch.result` 和 `SmallM.result` 用 `native_decide` 验证大规模闭合计算。分组误差公式、`attachBudget` 以及两个 `checkBound` 的推导不依赖原生计算。公理清单写在 `grid-bounds.txt`。
+[实例生成器](examples/masked/grid_bounds.py) 从仓库公开的设备对象和汇编重建任务列表。它把输入、任务列表和程序机器字直接带入 `finiteWord`、`finiteTrace` 和对照模型 `finiteEight`，在上游规格环境重放。输出的 `GridBounds.lean` 中，`Prefetch.result` 和 `SmallM.result` 用 `native_decide` 验证大规模闭合计算。分组误差公式、`attachBudget` 以及两个 `checkBound` 的推导不依赖原生计算。公理清单写在 `grid-bounds.txt`。
 
 对无效行，`inactive` 把实际包解释为清零或原值。已调度尾行与上游规格相差 `|D|`，未调度行相差零。不能把尾行差异归入舍入误差。运行 `python tools/integrate.py` 会在上游的规格环境把上述定义和分组定理一起送入 Lean，并检查公理依赖。
 
