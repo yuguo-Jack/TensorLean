@@ -478,14 +478,14 @@ def certificate(fixture):
 
 def with_words(root, fixture):
     """Check the private code in memory only. No vendor words in the archive."""
-    from . import machine
+    from . import control_archive, machine, synchrony
     import subprocess
 
     data = archive()
     require(project(root, fixture) == data, "fresh projection differs")
     projection, _ = proof(data, fixture)
     lines = [
-        "import Hcu.Check.Raw",
+        "import Hcu.Check.Synchrony",
         "open Hcu.Attention",
         "set_option maxRecDepth 65536",
         "set_option maxHeartbeats 80000000",
@@ -500,21 +500,38 @@ def with_words(root, fixture):
     claims = []
     goals = []
     terms = []
+    controls = control_archive.archive()
+    conditions = {}
     pattern = "h0"
     for i, key in enumerate(sorted(data)):
         size = fixture["functions"][key]["instructions"]
         text = (root / f"main-{key}.asm").read_text()
         program = []
-        for line in bind(text, key, size):
+        rows = bind(text, key, size)
+        labels, conditions[key] = synchrony.schedule(rows, edges(rows))
+        require(
+            control_archive.extract(rows) == controls[key],
+            "private control flow mismatch",
+        )
+        _, _, cut = control_archive.compress(controls[key], size)
+        require(
+            list(map(tuple, cut)) == conditions[key]["guards"], "branch cut mismatch"
+        )
+        require(all(0 <= d < 65536 for _, d in labels), "oversized region")
+        compact = [(k << 16) + d for k, d in labels]
+        lines.append(
+            f"def labels{i} : Sync.Labels := (#{compact} : Array Nat).map (fun x => (x/65536,x%65536))"
+        )
+        for line in rows:
             first, *hi = words(line)
             require(len(hi) <= 1, "unsupported row width")
             program.append(first + ((hi[0] + 1) << 32 if hi else 0))
         bf = "true" if data[key]["dtype"] == "bf16" else "false"
         lines.append(f"def code{i} : Raw.Code := #{program}")
         params = f"code{i} {bf} program{i} paths{i}"
-        goals.append("Raw.bound " + params)
-        claims.append("Raw.Checked " + params)
-        terms.append(f"Raw.certify h{i}")
+        goals.append(f"(Raw.bound {params} && Sync.accepts code{i} labels{i})")
+        claims.append(f"(Raw.Checked {params} ∧ Sync.Checked code{i} labels{i})")
+        terms.append(f"⟨Raw.certify h{i}.1,Sync.certify h{i}.2⟩")
         if i:
             pattern = f"⟨{pattern},h{i}⟩"
     combined = " ∧\n    ".join(claims)
@@ -546,8 +563,9 @@ def with_words(root, fixture):
         source=sha256(src.encode()).hexdigest(),
         soundness_axioms=clean,
         closed_instance_axioms=closed,
+        synchrony=conditions,
         scope="private row boundaries, branch targets, all MMAC sites and projected LDS waits, FMA, EXP2, SUB, MUL and packing words",
-        requires="DTK row split and projected CFG dataflow; native evaluation trusts compiler and runtime",
+        requires="finite paths sharing selected branch decisions for barrier agreement, DTK row split and projected CFG dataflow; native evaluation trusts compiler and runtime",
     )
 
 
@@ -556,5 +574,10 @@ if __name__ == "__main__":
     cli.add_argument("root", type=Path, help="private directory with main-*.asm")
     args = cli.parse_args()
     fixture = json.loads(DATA.with_name("attention.json").read_bytes())
-    print(with_words(args.root, fixture))
+    private = with_words(args.root, fixture)
+    print(
+        "critical guards",
+        sum(len(r["guards"]) for r in private.pop("synchrony").values()),
+    )
+    print(private)
     print(certificate(fixture)[1])

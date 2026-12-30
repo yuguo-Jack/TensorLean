@@ -101,6 +101,30 @@ theorem result :
 #print axioms result
 """)
 
+    def test_silent_rank_and_outcomes(self):
+        from hcu_verify.synchrony import classify
+
+        self.assertEqual(
+            classify(["cond", "pass", "s_barrier", "s_endpgm"], [[1, 2], [2], [3], []]),
+            [(3, 2), (3, 1), (3, 0), (0, 0)],
+        )
+        with self.assertRaises(ValueError):
+            classify(["back"], [[0]])
+        check_lean("""import Hcu.Check.Synchrony
+open Hcu.Attention.Sync
+def g : Graph := #[.edge 1 2,.edge 2 2,.barrier 3,.halt]
+def l : Labels := #[(3,2),(3,1),(3,0),(0,0)]
+theorem result :
+    Agreement g l ∧
+    ok (g.set! 0 (.edge 1 3)) l = false ∧
+    ok (g.set! 1 (.edge 1 1)) l = false ∧
+    ok (g.set! 1 (.edge 2 5)) l = false ∧
+    ok g (l.set! 1 (3,2)) = false ∧
+    ok (g.set! 0 (.edge 1 3)) (l.set! 0 (1,0)) = true := by
+  exact ⟨agreement (valid (by decide +kernel)), by decide +kernel⟩
+#print axioms result
+""")
+
     def test_exchange(self):
         evidence = exchange.archived()["evidence"]
         evidence["matrix"] = "bad"

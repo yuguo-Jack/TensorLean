@@ -6,7 +6,7 @@
 
 [复现入口](README.md)覆盖三个受限程序、公开 DeepGEMM 两种内核、实机 FlashAttention 和布局、同步探针。先区分三类结论。实测记录只说明特定二进制和输入的表现。公开 DeepGEMM 的九次启动分别用 Python 和 Lean 执行所有工作组。Lean 自行译码 ELF 指令字，执行后才与外部任务表比对。只有完成了某一层的证明才在该层记为通过。
 
-离线运行 `python tools/accept.py --deepgemm --attention`，准备好上游后可加 `--upstream`。已通过 71 个测试方法和 copy33、pingpong、tile、deepgemm、dispatch、attention 的独立重放。故障注入与指令变体不重复计入。离线只需受版本控制的输入。全新 Git 归档和完整工作树均已复验。上游检查额外构建适配定理，本次核对 56 条 `#print axioms` 回执，依赖只含 `propext`、`Classical.choice`、`Quot.sound` 的子集。
+离线运行 `python tools/accept.py --deepgemm --attention`，准备好上游后可加 `--upstream`。已通过 72 个测试方法和 copy33、pingpong、tile、deepgemm、dispatch、attention 的独立重放。故障注入与指令变体不重复计入。离线只需受版本控制的输入。全新 Git 归档和完整工作树均已复验。上游检查额外构建适配定理，本次核对 56 条 `#print axioms` 回执，依赖只含 `propext`、`Classical.choice`、`Quot.sound` 的子集。
 
 原仓 `lean/`、`specs/` 的默认 `lake build` 在本机通过，分别完成 4,019 和 2,690 个构建任务。`proofs/tools/verify.py` 的静态检查通过。另重编译了 FA2.flash_bwd_dot_do_o_kernel.d091f5de45.Goal。尚未逐一重编译全部上游证明。[PARITY.md](PARITY.md) 将 36 类入口逐一关联到相关定理。关联可以只复用数学等式，表格末列列出仍缺的 HCU 证据。不能按这 36 类计算整核通过率。
 
@@ -230,6 +230,7 @@ E = (F − 1) S + n F 2⁻¹⁵⁰
 - [寄存器定理](Hcu/Check/Attention.lean) 使用 `decide +kernel` 检查每条链。若未完成的请求构成按发射顺序的后缀，且后发读取数至少等于 lgkmcnt 上限，则使用 B 时该次 LDS 读取已完成。对每个 lane 的四个输出分量，证明按寄存器更新后的末值是入口累加器加上 64 或 128 个理想乘积。输入快照、未破坏的依赖边、满波参与、提取器以及跨循环初值仍需外部依据。链长没有给出张量地址双射，也没有证明所有静态路径都在实机发生。
 - 可选的[原始字检查](Hcu/Check/Raw.lean) 在私有环境里把实际函数体逐行读入 Lean。检查 SOPP 目标、MMAC 集合双向覆盖、精度、四个寄存器操作数、DS 读寄存器、步长和等待值，重算等待之前后发的 DS 请求数。核对 FMA、EXP2、SUB、MUL 与打包的指令字。每条普通读取链的全局偏移为 0、64，头维度 128 时还有 128、192。配对的 LDS 偏移每组加 4096。转置链每步增加 2048 或 4096。这里的字节步长和寄存器号不能独自保证基址的运行时值不变。该模式信任 DTK 行宽、依赖图提取与 `native_decide` 的编译器，和公开投影的内核证明分开报告。
 - [归约轴](Hcu/Check/Axis.lean) 将第 i 次 MMAC 中第 t 项映到归约坐标。普通链使用 `32*(i/2)+4*(i%2)+8*(t/4)+t%4`，转置链使用 `16*(t%4)+4*i+t/4`。已证明这两种排列均不重不漏。[寄存器到原仓规格](integration/Matrix.lean) 的 `oneStripe` 从每项的输入值推导整条链的实数点积。`qk`、`pv`、`dP` 和 `grads` 把多个动态片段接到张量公式，允许零填充。条件包括逐项张量来源、分片覆盖、正确的归一化或缩放。尚未从真实主核的全局地址、循环与执行掩码自动证明这些条件。
+- [屏障一致性](Hcu/Check/Synchrony.lean) 从 12 个主核的 697 条分支（647 条有条件）与 316 条屏障出发。每个非关键分支的两条后继必须具有相同标签，且沿每条省略的边严格降低秩。Lean 证明同一入口出发、所保留的分支结果序列相同的任意两条有限完整路径具有完全相同的屏障序列。剩下 127 个保守选取的条件位置，含 83 个 SCC、24 个 VCC、20 个 EXEC。验收目录的 `attention/summary.json` 按函数体哈希、从零开始的指令序号列出 `control.guards`，例如 dense 前向保留 52、483、506、666。公开版本检查控制图投影，私有版本同时检查完整的逐指令图。这里未假设所有分支都一致，也尚未证明保留位置的实际谓词相同和循环必然退出。
 - [非线性指令](Hcu/Check/Flow.lean) 按控制流反向追踪转置读取所配对的 A 输入。每个 MMAC 都检查两个寄存器各两个半字，覆盖 304 个概率分量与 288 个梯度分量。对任意给定的浮点操作函数，重放打包 FMA、指数、减法、乘法和转换的寄存器读写顺序。设 p 为 exp2(score × gain + bias)，则两条路径的输入分别为 convert(p) 和 convert((dP − delta) × p)。[FA2 对接](integration/Flow.lean) 在可见元素、已给定正确缩放和行修正量的理想实数模型下还原上游 P、dS。遮罩位置的规格给出零，硬件是否正确置零仍需沿 EXEC 和地址证明。
 - [交换探针](examples/attention/gather.hip) 在 8 个 EXEC 掩码、64 个 XOR、4 种低两位和两种第 8 位下比较 262,144 次结果。观测符合取地址位 7 到 2 选择源 lane、非活跃源读零、非活跃目的保持旧值。另对 `ds_read_m32x16_b16_alt` 核对 65,536 个半字。输出 lane 为 l、分量为 j 时，来源 lane 为 `16*(l/16)+(l%16)/4+4*(j%4)`，分量为 `2*(l%4)+j/4`，除法取整。[Lean](Hcu/Check/Exchange.lean) 证明此候选映射的正反两个方向，实测只覆盖编码偏移 0、1024 和满波 XOR 变址。硬件通则仍为假设。
 - [在线算法](integration/Attention.lean) 对任意不重不漏的分块证明分子和分母的缩放不变量，以及固定掩码下的方向导数。[原仓接口](integration/Combine.lean) 将 FA2 前向、FA2/3/4 合并的输出与 LSE 对接上游规格。FA2 前向空行的 LSE 为正无穷，合并空行的 LSE 为负无穷。FA3 只有一片时保留旧值。`splitRestore` 对每个键有唯一分片的情况证明合并恢复整行，允许空片和全掩码片。
