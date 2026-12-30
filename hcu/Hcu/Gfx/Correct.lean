@@ -35,7 +35,7 @@ def conforms (a : Input) (jobs : List Tile) (m : Memory) : Bool :=
   decide (m.jobs = jobs) && gridOK a.shape m.jobs &&
   (a.n == 256 || a.n == 512) && a.k ≤ 4096 &&
   m.mmacs == jobs.length*4*a.k && m.barriers == jobs.length*(a.shape.depth+1) &&
-  complete a m
+  complete a m && Order.audit a.shape.grid m.barriers m.rounds
 
 def check (ws : List Nat) (a : Input) (jobs : List Tile) : Bool :=
   match launch ws a with
@@ -73,6 +73,7 @@ theorem coverage (a : Input) (m : Memory) (ok : complete a m = true)
 def Correct (ws : List Nat) (a : Input) (jobs : List Tile) : Prop :=
   ∃ m, launch ws a = .ok m ∧ m.jobs = jobs ∧
     m.mmacs = jobs.length*4*a.k ∧ m.barriers = jobs.length*(a.shape.depth+1) ∧
+    Order.Safe a.shape.grid m.barriers m.rounds ∧
     Masked.Memory.Safe a.shape jobs ∧ SmallDot.Exact a.shape jobs ∧
     ∀ e r c, e < 2 → r < a.shape.m → c < a.n →
       cell a m e r c = some (expected a e r c) ∧
@@ -85,9 +86,9 @@ theorem certify {ws a jobs} (done : check ws a jobs = true) : Correct ws a jobs 
   | ok m =>
     rw [run] at done
     simp only [conforms,Bool.and_eq_true,Bool.or_eq_true,decide_eq_true_eq,beq_iff_eq] at done
-    obtain ⟨⟨⟨⟨⟨⟨eq,grid⟩,width⟩,bound⟩,mm⟩,bar⟩,all⟩ := done
+    obtain ⟨⟨⟨⟨⟨⟨⟨eq,grid⟩,width⟩,bound⟩,mm⟩,bar⟩,all⟩,audit⟩ := done
     rw [eq] at grid
-    refine ⟨m,run,eq,mm,bar,Masked.Memory.certify grid width,SmallDot.exactDot grid bound,?_⟩
+    refine ⟨m,run,eq,mm,bar,Order.certify audit,Masked.Memory.certify grid width,SmallDot.exactDot grid bound,?_⟩
     intro e r c he hr hc
     have h := coverage a m all e r c he hr hc
     refine ⟨h,?_⟩

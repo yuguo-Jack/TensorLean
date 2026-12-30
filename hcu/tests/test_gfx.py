@@ -10,6 +10,27 @@ from hcu_verify.pipeline import check_lean
 
 
 class GfxTests(unittest.TestCase):
+    def test_wave_schedule(self):
+        check_lean("""import Hcu.Gfx.Order
+open Hcu.Gfx.Order
+def atBarrier (rd wr out : Nat) : Round :=
+  ⟨0,some 8, [⟨0,some 8,rd,wr,out⟩, ⟨1,some 8,1,2,128⟩,
+              ⟨2,some 8,1,4,256⟩, ⟨3,some 8,1,8,512⟩]⟩
+def halt : Round := ⟨0,none,(List.range 4).map (fun l => ⟨l,none,0,0,0⟩)⟩
+def ok := atBarrier 1 16 64
+theorem result :
+    audit 1 1 [ok,halt] = true ∧
+    audit 1 1 [atBarrier 2 16 64,halt] = false ∧
+    audit 1 1 [atBarrier 1 4 64,halt] = false ∧
+    audit 1 1 [atBarrier 1 16 128,halt] = false ∧
+    audit 1 2 [ok,ok,halt] = false ∧
+    audit 1 1 [halt,ok] = false ∧
+    audit 1 0 [ok] = false ∧
+    audit 1 1 [{ok with pc := some 12},halt] = false ∧
+    audit 2 1 [ok,halt,halt] = false := by decide +kernel
+#print axioms result
+""")
+
     def test_decoder(self):
         check_lean("""import Hcu.Gfx.Decode
 open Hcu.Gfx

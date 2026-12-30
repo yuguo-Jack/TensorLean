@@ -51,6 +51,7 @@ def group (a : Input) (code : Code) (bid : Nat) (mem : Memory) : Result Memory :
   let depth := a.shape.depth
   for _ in [:1+16*(depth+1)] do
     let mut stop := none
+    let mut spans : List Order.Span := []
     for id in [:4] do
       let (w,next,hit) ← segment a code waves[id]! m
       if id != 0 && stop != hit then throw "divergent barrier"
@@ -59,7 +60,9 @@ def group (a : Input) (code : Code) (bid : Nat) (mem : Memory) : Result Memory :
       waves := waves.set! id w
       let read := if hit.isSome then footprint (Epoch.phase depth g).2.1 else 0
       unless m.localReads == read do throw s!"LDS reads phase {g}"
-      m := {m with localReads := 0}
+      spans := ⟨id,hit,m.localReads,m.localWrites,m.localOutput⟩ :: spans
+      m := {m with localReads := 0,localWrites := 0,localOutput := 0}
+    m := {m with rounds := ⟨bid,stop,spans.reverse⟩ :: m.rounds}
     let some pc := stop | do
       unless g == 0 && m.tile.isNone && m.writes == 0 && m.published == 0 do
         throw "incomplete tile at exit"
@@ -88,7 +91,7 @@ def launch (words : List Nat) (a : Input) : Result Memory := do
     match group a code bid mem with
     | .error err => throw s!"CTA {bid}: {err}"
     | .ok m => mem := m
-  return {mem with jobs := mem.jobs.reverse}
+  return {mem with jobs := mem.jobs.reverse,rounds := mem.rounds.reverse}
 
 def observed (words : List Nat) (a : Input) : Result (List Grid.Tile × Nat × Nat) := do
   let m ← launch words a

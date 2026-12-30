@@ -1,3 +1,4 @@
+import Hcu.Gfx.Order
 import Hcu.Gfx.Product
 import Hcu.Check.Store
 
@@ -16,6 +17,9 @@ structure Memory where
   writes : Nat := 0
   reads : Nat := 0
   localReads : Nat := 0
+  localWrites : Nat := 0
+  localOutput : Nat := 0
+  rounds : List Order.Round := []
   machineStores : Array Packet
   tile : Option (Nat × Nat × Nat) := none
   jobs : List Grid.Tile := []
@@ -39,7 +43,7 @@ def publish (m : Memory) (addr : Nat) (v : Vec) : Result Memory := do
   let t := addr/16
   unless addr%16 == 0 && t < 2048 && v.size == 4 do throw "DS write bounds"
   if m.writes.testBit t || m.reads.testBit t then throw "DS write conflict"
-  return {m with writes := m.writes ||| (1 <<< t), lds := m.lds.set! t v}
+  return {m with localWrites := m.localWrites ||| (1 <<< t), writes := m.writes ||| (1 <<< t), lds := m.lds.set! t v}
 
 def consume (m : Memory) (addr : Nat) : Result (Memory × Vec) := do
   let t := addr/16
@@ -91,7 +95,7 @@ def commit (a : Input) (m : Memory) (addr : Nat) (v : Vec)
   unless pc == atPC && reg == Store.start j &&
     (r%64,c%256) == dst wave (j/2) (j%2) lane 0 do throw "wrong output owner"
   let packet ← pack v
-  return {m with machineStores := m.machineStores.set! (p/8) packet,tile := some tile}
+  return {m with localOutput := m.localOutput ||| (1 <<< (p/8)), machineStores := m.machineStores.set! (p/8) packet,tile := some tile}
 
 def operands (w : Wave) (reg : Nat) : Result (Array Vec) := do
   w.readV reg 4

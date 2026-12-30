@@ -6,7 +6,7 @@
 
 [复现入口](README.md)覆盖三个受限程序、公开 DeepGEMM 两种内核、实机 FlashAttention 和布局、同步探针。先区分三类结论。实测记录只说明特定二进制和输入的表现。公开 DeepGEMM 的九次启动分别用 Python 和 Lean 执行所有工作组。Lean 自行译码 ELF 指令字，执行后才与外部任务表比对。只有完成了某一层的证明才在该层记为通过。
 
-离线运行 `python tools/accept.py --deepgemm --attention`，准备好上游后可加 `--upstream`。已通过 69 个测试方法和 copy33、pingpong、tile、deepgemm、dispatch、attention 的独立重放。故障注入与指令变体不重复计入。离线只需受版本控制的输入。全新 Git 归档和完整工作树均已复验。上游检查额外构建适配定理，本次核对 49 条 `#print axioms` 回执，依赖只含 `propext`、`Classical.choice`、`Quot.sound` 的子集。
+离线运行 `python tools/accept.py --deepgemm --attention`，准备好上游后可加 `--upstream`。已通过 70 个测试方法和 copy33、pingpong、tile、deepgemm、dispatch、attention 的独立重放。故障注入与指令变体不重复计入。离线只需受版本控制的输入。全新 Git 归档和完整工作树均已复验。上游检查额外构建适配定理，本次核对 49 条 `#print axioms` 回执，依赖只含 `propext`、`Classical.choice`、`Quot.sound` 的子集。
 
 原仓 `lean/`、`specs/` 的默认 `lake build` 在本机通过，分别完成 4,019 和 2,690 个构建任务。`proofs/tools/verify.py` 的静态检查通过。另重编译了 FA2.flash_bwd_dot_do_o_kernel.d091f5de45.Goal。尚未逐一重编译全部上游证明。[PARITY.md](PARITY.md) 将 36 类入口逐一关联到相关定理。关联可以只复用数学等式，表格末列列出仍缺的 HCU 证据。不能按这 36 类计算整核通过率。
 
@@ -163,6 +163,7 @@ col  = 128(j mod 2) + 32w + 8⌊l/16⌋ + 2i + d
 
 1. [译码](Hcu/Gfx/Decode.lean) 检查每条指令宽度、立即数、分支落点。静态定理对 prefetch 的 1,295 条与 small_m 的 1,284 条分别用 `decide +kernel` 重放。
 2. [执行器](Hcu/Gfx/Engine.lean) 从每个 CTA 的四个 wave 入口执行到屏障或退出。未完成的请求限制寄存器读取，同一阶段必须读完已发布槽位、写入无冲突的新槽位，所有 wave 到达同一 PC。未定义的操作、越界和耗尽步数均失败。
+   [同步证明](Hcu/Gfx/Order.lean) 记录每个 wave 实际读写的 16 字节包集合和停止位置。所有 CTA 的最后一轮都退出，此前每轮四个 wave 到达同一个屏障。同阶段写集合两两不交，所有读与所有写不交，跨阶段和 CTA 的全局输出包也不重叠。`reorder` 证明对任意固定的包值按任意排列提交结果相同。`swapWaves` 还证明阶段内任意提交前缀都不改变本轮读取的值。这只分析上述执行的访问集合，尚未证明任意微架构调度都会生成同一批访问。
 3. [片段](Hcu/Gfx/Product.lean) 逐 lane 核对 A、B 的专家号、行列、K 和累加器来源。第 t 个乘积取自 k + 8⌊t/4⌋ + t mod 4。定理 `appended` 将它与逻辑 K 排列对齐，`previous` 排除跳过或重复追加。写回跟踪每个 BF16 包的源和地址。
 4. [输出定理](Hcu/Gfx/Correct.lean) 对每次具体启动给出存在的成功执行、任务表、MMAC 与屏障计数、内存性质，并对每个专家、合法行列和任意符号整数输入证明舍入前点积、补零或保持旧值。它没有证明任意浮点输入的位级误差。
 5. [规格适配](integration/Masked.lean) 的 `decoded` 从 `Gfx.Correct` 得到与 SM90、SM100 在指定元素一致的充要条件，已调度的无效行需要该点积为零。`decodedActive` 进一步证明有效行的小整数点积在 FP32 运算树中精确且 TensorLean 的 BF16 舍入结果相等，前提是操作数绝对值至多 3、K 至多 4096 且树覆盖每个乘积一次。

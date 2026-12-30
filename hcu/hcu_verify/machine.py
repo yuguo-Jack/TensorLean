@@ -147,6 +147,12 @@ def certify(image, entry, launches, small):
         source=sha256(proof.encode()).hexdigest(),
         code=sha256(data).hexdigest(),
         launches=len(launches),
+        workgroups=sum(r["grid"] for r in launches),
+        wave_segments=4
+        * sum(
+            r["grid"] + len(r["tiles"]) * (1 + r["shape"][2] // 128) for r in launches
+        ),
+        concurrency="observed wave footprints: unique global packet writers, independent LDS spans and common exit",
         soundness_axioms=sound,
         closed_instance_axioms=closed,
         evaluation="Lean native_decide; trusts the compiler and runtime",
