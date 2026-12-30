@@ -264,6 +264,45 @@ theorem result :
 #print axioms result
 """)
 
+    def test_dense_grid_high_carry_and_second_tile(self):
+        check_lean("""import Hcu.Check.Address
+open Hcu.Attention.Output Hcu.Attention.Address
+def last : Site := ⟨0,1,3,255,7,1⟩
+def base := 2^32 - 128
+theorem result :
+    canonical .dv 127 1 63 = last ∧
+    canonical .dk 127 1 63 = {last with ver := 2} ∧
+    canonical .dq 127 1 63 = {last with ver := 1} ∧
+    canonical .out 127 1 63 = {last with ver := 0, x := 1} ∧
+    addr .dv base last 112 = base+32766 ∧
+    addr .dk base {last with ver := 0} 112 = base+16382 ∧
+    addPair (2^32-1) 1 = 2^32 ∧
+    addPair (2^64-1) 1 = 0 ∧
+    ¬ Regions (fun _ => base) := by
+  refine ⟨by decide +kernel, by decide +kernel, by decide +kernel,
+    by decide +kernel, by decide +kernel, by decide +kernel,
+    by decide +kernel, by decide +kernel, ?_⟩
+  intro h
+  have z := h.2 .out .dk (by decide)
+  dsimp only at z
+  omega
+#print axioms result
+""")
+
+    def test_dense_address_register_replacement(self):
+        check_lean("""import Hcu.Check.Address
+open Hcu.Attention.Address
+def addr : Hit := ⟨890,5,expected .dq 0⟩
+def wrongHigh : Hit := {addr with terms := (addr.terms.1,(expected .dq 1).2)}
+def lostCarry : Hit := {addr with terms := (addr.terms.1,.lit 0)}
+theorem result :
+    check 2 addr = true ∧ check 2 wrongHigh = false ∧
+    check 2 {addr with pc := 944} = false ∧ check 2 lostCarry = false ∧
+    check 2 {addr with addr := 4} = false ∧ accepts #[] 2 = false := by
+  decide +kernel
+#print axioms result
+""")
+
     def test_packed_stores(self):
         check_lean("""import Hcu.Check.Pack
 open Hcu.Attention Hcu.Attention.Pack

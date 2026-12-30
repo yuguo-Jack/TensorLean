@@ -116,6 +116,7 @@ def observe(symbols, lib):
     out = (ctypes.c_uint * 48)()
     callback.begin_probe.argtypes = [ctypes.POINTER(ctypes.c_char_p)]
     callback.end_probe.argtypes = [ctypes.POINTER(ctypes.c_uint)]
+    callback.output_layout.restype = ctypes.c_uint
     if callback.begin_probe(names):
         raise RuntimeError("cannot start launch observer")
     try:
@@ -126,6 +127,10 @@ def observe(symbols, lib):
             raise RuntimeError("cannot finish launch observer")
     if any(r["violations"] for r in result["checks"].values()):
         raise ValueError("numeric mismatch")
+    observed = callback.output_layout()
+    if observed != 0xFFFF:
+        raise ValueError(f"unexpected dense output layout flags {observed:04x}")
+    print("all four output fields: row=128, head=64, aligned, separate, no wrap")
     return [list(out[12 * i : 12 * i + 12]) for i in range(4)]
 
 

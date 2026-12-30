@@ -239,7 +239,7 @@ def source(fixture):
     keys = densekeys(fixture)
     require(set(keys) == records.keys(), "wrong dense kernels")
     lines = [
-        "import Hcu.Check.Placement",
+        "import Hcu.Check.Output",
         "open Hcu.Attention",
         "open Hcu.Attention.Dense",
         "set_option maxRecDepth 16384",
@@ -285,6 +285,8 @@ def source(fixture):
             proofs.append(f"{lemma} h{len(checks)}")
             checks.append(chk)
             claims.append(goal)
+    claims.append("Output.Complete dense0 dense1 dense2 512")
+    proofs.append("Output.certify h0 h1 h2 h4")
     goal = " ∧\n    ".join(claims)
     lines.extend(
         [
@@ -324,6 +326,6 @@ def certificate(fixture):
         proof=sha256(src.encode()).hexdigest(),
         soundness_axioms=sound,
         closed_instance_axioms=closed,
-        scope="Dense Lq=Lk=128: termination and exact per-wave barrier/MMAC order and possible store PC lists with logical 64x64 placement plus work-group progress in the scalar control projection for arbitrary unselected decisions",
-        requires="public scalar projection, non-varlen ABI, full entry EXEC, LGKM wait semantics, full-wave tile bases and lane offset formula for memory interpretation, compiler and runtime for closed evaluation",
+        scope="Dense Lq=Lk=128: termination and exact per-wave barrier/MMAC order and possible store PC lists with unique byte ownership across all four output grids under the projected address formula plus work-group progress in the scalar control projection for arbitrary unselected decisions",
+        requires="public scalar projection, non-varlen ABI, full entry EXEC, LGKM wait semantics, SGPR head bases, row stride of 128 elements, lane formula, enabled lanes and disjoint nonwrapping buffers for memory interpretation, compiler and runtime for closed evaluation",
     )

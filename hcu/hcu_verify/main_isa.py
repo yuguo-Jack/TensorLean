@@ -492,7 +492,7 @@ def with_words(root, fixture):
     lines = [
         "import Hcu.Check.Exec",
         "import Hcu.Check.Pack",
-        "import Hcu.Check.Placement",
+        "import Hcu.Check.Address",
         "open Hcu.Attention.Dense",
         "open Hcu.Attention",
         "set_option maxRecDepth 65536",
@@ -547,19 +547,39 @@ def with_words(root, fixture):
             routes = payload.routes(rows)
             require(routes == pairs[key], "different epilogue register sources")
             lines.append(payload.decl(ix, routes))
+            # The three epilogue cuts are straight-line slices, except for
+            # the optional LSE path. All paths rejoin at instruction 876.
+            parents = edges(rows)
+            first, last = [(779, 919), (1071, 1345), (822, 969)][ix]
+            for j in range(first + 1, last):
+                if ix == 0 and 801 <= j <= 876:
+                    require(
+                        all(800 <= a < j for a in parents[j])
+                        and not (dense.decode(rows[j])[0] & {2, 3, 9, 11})
+                        and not (set(instr(rows[j])[1]) & {43, 44}),
+                        "LSE path clobbers a live output register or leaves the slice",
+                    )
+                else:
+                    require(parents[j] == [j - 1], "extra entry into address slice")
             params = f"code{i} dense{ix} routes{ix}"
             lines.append(f"def live{i} : Array Nat := #{live}")
             ok = f"Dense.protectedFlow code{i} dense{ix} live{i}"
             shape = f"Placement.shape code{i} {ix}"
             mask = f"code{i} {str(ix == 0).lower()}"
+            address = f"code{i} {ix}"
+            # Flip a high-word source or pair selection in a copy of the
+            # private words, after binding the original to its digest.
+            pc, bit = [(898, 1), (1274, 512), (824, 60 << 8)][ix]
+            mutated = f"(code{i}.set! {pc} (code{i}[{pc}]! ^^^ {bit})) {ix}"
+            rejected = f"(!Address.accepts {mutated})"
             goals.append(
-                f"({pair} && ({ok} && ({shape} && (Exec.accepts {mask} && Pack.accepts {params}))))"
+                f"({pair} && ({ok} && ({shape} && (Exec.accepts {mask} && (Pack.accepts {params} && (Address.accepts {address} && {rejected}))))))"
             )
             claims.append(
-                f"(({checked}) ∧ {ok} = true ∧ {shape} = true ∧ Exec.Full {mask} ∧ Pack.Checked {params})"
+                f"(({checked}) ∧ {ok} = true ∧ {shape} = true ∧ Exec.Full {mask} ∧ Pack.Checked {params} ∧ Address.Bound {address} ∧ {rejected} = true)"
             )
             terms.append(
-                f"⟨⟨Raw.certify h{i}.1.1,Sync.certify h{i}.1.2⟩,h{i}.2.1,h{i}.2.2.1,Exec.certify h{i}.2.2.2.1,Pack.certify h{i}.2.2.2.2⟩"
+                f"⟨⟨Raw.certify h{i}.1.1,Sync.certify h{i}.1.2⟩,h{i}.2.1,h{i}.2.2.1,Exec.certify h{i}.2.2.2.1,Pack.certify h{i}.2.2.2.2.1,Address.bound h{i}.2.2.2.2.2.1,h{i}.2.2.2.2.2.2⟩"
             )
         else:
             goals.append(f"({pair})")
@@ -599,8 +619,10 @@ def with_words(root, fixture):
         synchrony=conditions,
         dense_liveness=list(dense_keys),
         packed_stores=sum(map(len, pairs.values())),
-        scope="private row boundaries, branch targets, all MMAC sites and projected LDS waits, FMA, EXP2, SUB, MUL and packing words, dense scalar registers, liveness masks, EXEC restoration, tile index operations and BF16 conversion through store operands",
-        requires="finite paths sharing selected branch decisions for barrier agreement, DTK row split and projected CFG dataflow; native evaluation trusts compiler and runtime",
+        address_stores=sum(len(routes) for routes in pairs.values()),
+        address_negative_checks=3,
+        scope="private row boundaries, branch targets, all MMAC sites and projected LDS waits, FMA, EXP2, SUB, MUL and packing words, dense scalar registers, liveness masks, EXEC restoration, symbolic scalar and vector epilogue addresses with carry, tile index operations and BF16 conversion through store operands",
+        requires="finite paths sharing selected branch decisions for barrier agreement, DTK row split, projected CFG dataflow, epilogue live-ins, preserved LSE interval; native evaluation trusts compiler and runtime",
     )
 
 

@@ -11,6 +11,11 @@ namespace {
 std::string wanted[4];
 std::mutex lock;
 unsigned observed[4][12]{};
+struct Tensor {
+    uint64_t ptr, row, head;
+};
+Tensor outputs[4]{};
+
 template <typename T> T read_field(const void *arg, unsigned offset) {
     T value;
     std::memcpy(&value, static_cast<const unsigned char *>(arg) + offset, sizeof(T));
@@ -39,12 +44,28 @@ void observe(uint32_t domain, uint32_t id, const void *payload, void *) {
         row[9] = read_field<uint64_t>(arg,0x138) == 0;
         row[10] = read_field<uint64_t>(arg,0x148) == 0;
         row[11] = read_field<uint64_t>(arg,0x158) == 0;
+        auto tensor = [arg](unsigned ptr, unsigned row, unsigned head) {
+            return Tensor{read_field<uint64_t>(arg,ptr),
+                          read_field<uint64_t>(arg,row),
+                          read_field<uint64_t>(arg,head)};
+        };
+        if (i == 0) outputs[0] = tensor(0x70, 0x88, 0x90);
+        if (i == 2) {
+            outputs[1] = tensor(0x290, 0x2f0, 0x308);
+            outputs[2] = tensor(0x298, 0x2f8, 0x310);
+        }
+        if (i == 3) outputs[3] = tensor(0x288, 0x2e8, 0x300);
     }
 }
 }
 
 extern "C" int begin_probe(const char *const *symbols) {
-    for (unsigned i = 0; i < 4; i++) wanted[i] = symbols[i];
+    {
+        std::lock_guard<std::mutex> guard(lock);
+        std::memset(observed, 0, sizeof(observed));
+        std::memset(outputs, 0, sizeof(outputs));
+        for (unsigned i = 0; i < 4; i++) wanted[i] = symbols[i];
+    }
     return roctracer_enable_op_callback(ACTIVITY_DOMAIN_HIP_API,
         HIP_API_ID_hipLaunchKernel, observe, nullptr);
 }
@@ -54,4 +75,25 @@ extern "C" int end_probe(unsigned *out) {
     std::lock_guard<std::mutex> guard(lock);
     std::memcpy(out, observed, sizeof(observed));
     return status;
+}
+
+// Return only predicates on addresses, never device addresses. Call after
+// end_probe and only for the pinned non-varlen [128,2,64] BF16 dispatch.
+extern "C" unsigned output_layout() {
+    std::lock_guard<std::mutex> guard(lock);
+    unsigned flags = 0;
+    for (unsigned i = 0; i < 4; ++i) {
+        const auto &t = outputs[i];
+        if (t.row == 128) flags |= 1u << i;
+        if (t.head == 64) flags |= 1u << (4+i);
+        if (!t.ptr || t.ptr % 4 || t.ptr > UINT64_MAX - 32767) continue;
+        flags |= 1u << (8+i);
+        bool separate = true;
+        for (unsigned j = 0; j < i; ++j) {
+            auto p = outputs[j].ptr;
+            if ((p < t.ptr ? t.ptr - p : p - t.ptr) < 32768) separate = false;
+        }
+        if (separate) flags |= 1u << (12+i);
+    }
+    return flags;
 }

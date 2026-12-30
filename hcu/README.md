@@ -245,7 +245,7 @@ python -B examples/protocol/check.py hygon_tmp/protocol
 
 ## FlashAttention 的实测与重放
 
-离线执行 `python tools/accept.py --attention`。仓库的[实测摘要](tests/attention.json)包含 6 组输入规格、4 路误差统计、24 次启动对应的函数摘要和反向 dO·O 局部配对。检查器重算各路元素数，核对误差记录、特化与读写顺序，再生成和重放 `Dot.lean`。[主核数据](tests/attention_main.json) 记录 12 个前向、dQ、dK/dV 函数的指令依赖，生成 `Main.lean`。[控制流投影](tests/attention_sync.json) 另生成 `Synchrony.lean`，按函数体列出仍需证明组内一致的条件分支。[dense 标量投影](tests/attention_dense.json) 生成 `Dense.lean`，对长度 128 的前向、dK/dV 和 dQ 检查退出、每次 MMAC 和屏障顺序，任意 wave 交错在该事件模型中的进展，以及[给定基址公式的块内写回唯一性](Hcu/Check/Placement.lean)。[写回数据投影](tests/attention_pairs.json) 生成 `Payload.lean`，核对 56 个主输出存储对应的高低半字。私有模式还检查[EXEC 恢复](Hcu/Check/Exec.lean)、转换和打包所用的指令字及寄存器是否被覆盖。用 `hcu_verify.main_isa` 将私有环境的实际指令与这些依赖比对，要求相同版本的库和 DTK。与原始采集生成的证明和归约报告逐字节相同。该路径信任已导出的配对和统计，无法从摘要重新执行设备指令或重算逐元素误差。
+离线执行 `python tools/accept.py --attention`。仓库的[实测摘要](tests/attention.json)包含 6 组输入规格、4 路误差统计、24 次启动对应的函数摘要和反向 dO·O 局部配对。检查器重算各路元素数，核对误差记录、特化与读写顺序，再生成和重放 `Dot.lean`。[主核数据](tests/attention_main.json) 记录 12 个前向、dQ、dK/dV 函数的指令依赖，生成 `Main.lean`。[控制流投影](tests/attention_sync.json) 另生成 `Synchrony.lean`，按函数体列出仍需证明组内一致的条件分支。[dense 标量投影](tests/attention_dense.json) 生成 `Dense.lean`，对长度 128 的前向、dK/dV 和 dQ 检查退出、每次 MMAC 和屏障顺序，任意 wave 交错在该事件模型中的进展，以及[给定入口寄存器、布局及互不重叠前提下的全网格逐字节唯一性](Hcu/Check/Output.lean)。[写回数据投影](tests/attention_pairs.json) 生成 `Payload.lean`，核对 56 个主输出存储对应的高低半字。私有模式还从[三个尾段重建每条主输出的 64 位地址表达式](Hcu/Check/Address.lean)，核对[EXEC 恢复](Hcu/Check/Exec.lean)、转换和打包所用的指令字及寄存器是否被覆盖。用 `hcu_verify.main_isa` 将私有环境的实际指令与这些依赖比对，要求相同版本的库和 DTK。与原始采集生成的证明和归约报告逐字节相同。该路径信任已导出的配对和统计，无法从摘要重新执行设备指令或重算逐元素误差。
 
 上游数学接口用 `python tools/integrate.py` 检查。实机部分还需要 gfx938 对应的 HIP PyTorch、FlashAttention 和 hipprof。实测版本见[验收记录](STATUS.md)。仓库没有分发厂商运行库。以下命令从安装环境采集六组前反向结果，检查实际分派的入口并提取用于逐条检查的反汇编。首次运行前确认空闲卡，选择一个空的记录目录。
 
@@ -258,7 +258,7 @@ HIP_VISIBLE_DEVICES=-1 python -B ../../examples/attention/inspect_dispatch.py --
 cd ../..
 ```
 
-另可从 `hcu/` 复核第一组 dense 的[启动记录](tests/attention_launch.json)。需要 DTK 的 roctracer 头文件和库、g++、Python msgpack。前两步在不使用设备的情况下检查扩展摘要、ELF 符号、参数及工作组描述符，并构建观察器。第三步按上述设备检查流程重新选空卡后运行。它只在当前进程的测试期间注册回调，按四个已核对的符号筛选调用，记录网格、长度和三个指针是否为空。无需导出参数块或地址。
+另可从 `hcu/` 复核第一组 dense 的[启动记录](tests/attention_launch.json)。需要 DTK 的 roctracer 头文件和库、g++、Python msgpack。前两步在不使用设备的情况下检查扩展摘要、ELF 符号、参数及工作组描述符，并构建观察器。第三步按上述设备检查流程重新选空卡后运行。它只在当前进程的测试期间注册回调，按四个已核对的符号筛选调用，记录网格、长度和三个指针是否为空。同时检查四个输出地址字段均四字节对齐、32 KiB 内不回绕、区间互不相交，且行、头步长分别是 128、64 个元素。字段检查失败就退出。只输出核对结果，地址和参数块不会写入文件。
 
 ```sh
 HIP_VISIBLE_DEVICES=-1 python -B examples/attention/abi.py --metadata-only
