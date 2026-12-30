@@ -1,19 +1,21 @@
 # HCU-TensorLean · gfx938
 
-从 DTK 导出的设备 ELF 出发，检查 Copy、双 wave LDS 和 BF16 MMAC 三种受限程序。另有[海光公开版 DeepGEMM 复现入口](#复现海光公开版-deepgemm)。先看[验收记录](STATUS.md)，了解哪些结论由 Lean 检查，哪些只是特定硬件的观测。
+从 DTK 导出的设备 ELF 出发，检查 Copy、双 wave LDS 和 BF16 MMAC，重放[海光公开版 DeepGEMM](#复现海光公开版-deepgemm) 的两个内核，验证 [FlashAttention 的实测与归约](#flashattention-的实测与重放)。[NV 对照表](PARITY.md) 按上游入口列出进度。先看[验收记录](STATUS.md)，了解哪些结论由 Lean 检查，哪些只是特定硬件的观测。
 
 **从干净仓库开始。** 所有命令以仓库的 `hcu/` 目录为工作目录，明确写出 `cd hcu` 的片段从仓库根目录开始。`hygon_tmp/` 只保存生成文件，已由 Git 忽略。离线测试所需输入都在 `tests/`，带卡命令的输入由对应构建脚本生成。
 
 ## 一条命令复查本版
 
-在本目录执行，需要 Python 3.10+、requirements.txt 中的两个库和仓库指定的 Lean 工具链。检查器不会运行输入对象。
+从空目录执行以下命令。已在 `hcu/` 下可直接跳过前两行。需要 Python 3.10+、requirements.txt 中的两个库和仓库指定的 Lean 工具链。检查器不会运行输入对象。
 
 ```sh
+git clone --branch hcu/gfx938 https://github.com/yuguo-Jack/TensorLean.git
+cd TensorLean/hcu
 python -m pip install -r requirements.txt
-python tools/accept.py --deepgemm
+python tools/accept.py --deepgemm --attention
 ```
 
-命令在全新目录写出 `acceptance.json`。只有构建、测试、三个小程序和选中的 DeepGEMM 独立重放都成功才写收据。省略 `--deepgemm` 可只跑基础套件。给定 `--out` 时路径必须尚不存在。已准备好原仓依赖和 proofs 子模块时，加 `--upstream` 检查原仓版本、三个 KernelSpec 实例和有条件的累加误差界。离线通过不代表完成设备实测。
+命令在全新目录写出 `acceptance.json`。只有构建、测试、三个小程序和所选的独立重放都成功才写收据。`--deepgemm` 和 `--attention` 可以单独启用。两者都省略时运行基础套件。给定 `--out` 时路径必须尚不存在。已准备好原仓依赖和 proofs 子模块时，加 `--upstream` 检查原仓版本、KernelSpec、DeepGEMM 和 Attention 适配定理与有条件的累加误差界。离线通过不代表完成设备实测。
 
 | 入口 | 结论 | 检查位置 |
 |---|---|---|
@@ -21,6 +23,8 @@ python tools/accept.py --deepgemm
 | pingpong | 按机器字解出全 wave 路径，检查循环、屏障顺序和槽来源 | [PingPong](Hcu/Check/PingPong.lean) |
 | tile | 32×32 输出的唯一写者、读写范围、理想整数点积及写回反证 | [Tile](Hcu/Check/Tile.lean) |
 | masked prefetch | 真实预取内核的八组离线重放、条件性整核证书 | [Reduction](Hcu/Check/Reduction.lean) 和 [MaskedLoop](Hcu/Check/MaskedLoop.lean) |
+| masked small_m | 分派记录、一个形状和不同的等待协议 | [分派检查](hcu_verify/dispatch.py) |
+| FlashAttention | 实测分派、反向归约和在线 softmax 数学 | [蝶形归约](Hcu/Check/Butterfly.lean) 和 [合并](integration/Combine.lean) |
 
 自带夹具可这样拆开检查。生成的十六进制夹具只供离线读取，禁止将变异程序提交设备。
 
@@ -84,6 +88,8 @@ lake -d ../lean exe cache get Mathlib.Tactic Mathlib.Data.Int.Log
 python tools/integrate.py
 ```
 
+[完整对照](PARITY.md)按算子列出数学结论和仍缺的设备证据。分片、调度、稀疏列表、分页 MQA、低比特分组缩放的证明边界见[对应说明](STATUS.md#对照其他-nv-规格)。
+
 [适配定理](integration/CopySpec.lean) 使用上游真实的 `Spec.Tensor`、`Spec.KernelSpec` 和 `@[kernel]`。X、原始 Y 都是长度为 cap 的张量。`f_math` 从头定义应保留或复制的元素。工具还将该通用定理实例化到测试镜像的 Copy33 机器字。`tools/inventory.py` 按 Git 树及 gitlink 查版本漂移，输出 `hygon_tmp/nv-inventory.json`。上游完整构建另见[原仓说明](../README.md)。
 
 ## 在设备上复现
@@ -129,7 +135,7 @@ python -m hcu_verify.numerics hygon_tmp/tile/scan.csv
 
 ## 复现海光公开版 DeepGEMM
 
-上游选取 [HYGON-AI/deepgemm-das 固定提交的内核文件](https://github.com/HYGON-AI/deepgemm-das/blob/36a6ce44f6f6738c853e6e56ae12300fef2f46ea/csrc/arch/gfx936_gfx938_shared/m_grouped_bf16_gemm_nt_masked/bm64_bn256_bk128_prefetch.inc.cuh)。完整文件的 Git blob 为 `193379fed55563c9972ac758c66dc00dd456e966`。选用 `grouped_bf16_gemm_nt_masked_bm64_bn256_bk128_prefetch_kernel`，两个专家、分组掩码、打包 B、4 个 wave64、32 KiB LDS 和两级预取。在 Python 侧绕过 PyTorch 主机封装，独立生成 HIP 设备翻译单元。硬件记录来自直接加载该对象。框架分派、其他内核及任意 M/N/K 均超出本证书范围。
+上游选取 [HYGON-AI/deepgemm-das 固定提交的内核文件](https://github.com/HYGON-AI/deepgemm-das/blob/36a6ce44f6f6738c853e6e56ae12300fef2f46ea/csrc/arch/gfx936_gfx938_shared/m_grouped_bf16_gemm_nt_masked/bm64_bn256_bk128_prefetch.inc.cuh)。完整文件的 Git blob 为 `193379fed55563c9972ac758c66dc00dd456e966`。选用 `grouped_bf16_gemm_nt_masked_bm64_bn256_bk128_prefetch_kernel`，两个专家、分组掩码、打包 B、4 个 wave64、32 KiB LDS 和两级预取。第一条路径绕过 PyTorch 主机封装，独立生成 HIP 设备翻译单元，直接加载该对象。第二条路径用公开 C++ 分派同时检查它和同目录的 small_m。两者的证据分别生成，支持的形状见各自报告。
 
 ### 无 GPU，无 DTK
 
@@ -169,3 +175,91 @@ python tools/deepgemm.py collected --inputs hygon_tmp/masked
 ```
 
 上面两种重放都会独立执行两次分析。若需要分别保存和验证证据，使用 `python -m hcu_verify.whole check hygon_tmp/masked hygon_tmp/run1`，第二次将 `check` 改为 `replay`。入口名已固定。前两批使用 128 个工作组，第三批用一个工作组反复取任务，覆盖跨专家切换。手动指定的工作组数与框架实际选择无关。输入、写回区、保护字、整核模型和反例见[验收记录](STATUS.md)。
+
+### 两个内核的分派和独立重放
+
+在同一 [dispatch.inc.cuh](https://github.com/HYGON-AI/deepgemm-das/blob/36a6ce44f6f6738c853e6e56ae12300fef2f46ea/csrc/arch/gfx936_gfx938_shared/m_grouped_bf16_gemm_nt_masked/dispatch.inc.cuh) 中，模式 2000 根据 `expected_m_per_group` 选择内核。对相同的 M=129、N=512、K=640、有效行 129 和 67，提示值 64 选 `small_m`，65 选 `prefetch`。2001、2002 分别强制选前者和后者。[测试](examples/masked/dispatch_probe.py) 从 C++ 入口发起四次调用，用实际 HIP 事件检查分派。完整符号名中的前缀均为 `grouped_bf16_gemm_nt_masked_bm64_bn256_bk128_`，后缀分别为 `small_m_kernel` 和 `prefetch_kernel`。
+
+`python tools/accept.py --deepgemm` 已含这个检查。要单独重放，在本目录执行以下命令，使用新目录名。
+
+```sh
+lake build Hcu
+python -m hcu_verify.dispatch hygon_tmp/new-dispatch
+```
+
+要从头重建，先在有网络的机器执行第一行，或加 `--source` 指向完整预取头文件并在其旁边放置另外两个原文件。将新生成的三个头文件按相同路径放到 Linux。示例使用 DTK、带 HIP 的 PyTorch 和 hipprof。扩展只为调用上游 C++ 分派增加 Python 绑定并替换两个 CUDA 头文件路径。这里未调用上游整包的 Python 自动调优。每次启动前都要按[设备检查要求](#在设备上复现)确认空闲卡，旧记录请单独保留。
+
+```sh
+python examples/masked/prepare.py --dispatcher
+source /opt/dtk/env.sh
+bash examples/masked/extension.sh
+cd hygon_tmp/masked
+mkdir -p profiles
+HIP_VISIBLE_DEVICES=${IDLE_DEVICE:?} hipprof -d ./profiles -o ./dispatch --output-type 0 --hip-trace python -B ../../examples/masked/dispatch_probe.py
+cd ../..
+```
+
+把 `hcu_masked_dispatch.so`、`launches.json`、`dispatch.json` 从这个目录同步至本地同一相对路径。在已经构建 Hcu 的机器执行以下命令。它核对归档与实际设备对象的关系、调用顺序和结果，重做一次检查。动态库只按字节读取。
+
+```sh
+python -m hcu_verify.dispatch hygon_tmp/new-choice --inputs hygon_tmp/masked
+```
+
+### 用真实内核区分舍入模型
+
+离线只需在本目录执行 `python -m hcu_verify.round_bounds`。它读取 [1,024 列原始 BF16 位串](tests/deepgemm/rounds.json)，逐列比较 6 个候选模型，并用有理数重算 [Lean 给出的误差界](integration/Accumulation.lean)。`accept.py --deepgemm` 会把这份比较放进验收文件的 `cancellation` 字段。
+
+重新采集需要上一步刚编译的相同 Torch 扩展，工具会检查其完整摘要。先检查卡，再在有 DTK 的 Linux 环境执行。若本地做分析，仅需同步新生成的 `rounds.json`。
+
+```sh
+cd hygon_tmp/masked
+HIP_VISIBLE_DEVICES=${IDLE_DEVICE:?} python -B ../../examples/masked/round_probe.py
+cd ../..
+python -m hcu_verify.round_bounds hygon_tmp/masked/rounds.json
+```
+
+探针将同一组消去样本分别交给模式 2001 和 2002。每个专家的 A 各行均为全一向量，便于验证所有有效行逐位一致后仅存一行。两内核或同行间不一致、输入及保护区改变、尾部政策不符时停止。这个实验考察累加与写回，不能用来验证任意 A 行地址。
+
+## 布局与同步实验
+
+不接卡可执行 `python examples/protocol/check.py --archived`。它校验[已提交的设备代码、反汇编和日志](tests/protocol/)，检查直接写入 LDS、DS 屏障、B 的部分等待和 small_m 描述符对照。六种模式各四轮。离线验收 `--deepgemm` 会把校验结果写入收据的 `protocol` 字段。重新上卡需编译主机程序。
+
+以下命令在带 DTK 的 Linux 环境中执行。编译时屏蔽设备。两条实际运行命令各自需要复查空卡。若本地运行检查器，将相应目录按相同路径同步回来。
+
+```sh
+source /opt/dtk/env.sh
+mkdir -p hygon_tmp/layout
+HIP_VISIBLE_DEVICES=-1 hipcc -std=c++17 --offload-arch=gfx938 -O3 examples/layout/layout.hip -o hygon_tmp/layout/probe
+HIP_VISIBLE_DEVICES=${IDLE_DEVICE:?} hygon_tmp/layout/probe > hygon_tmp/layout/run.txt
+python -m hcu_verify.layout hygon_tmp/layout/run.txt
+
+bash examples/protocol/build.sh
+HIP_VISIBLE_DEVICES=${IDLE_DEVICE:?} hygon_tmp/protocol/probe > hygon_tmp/protocol/run.txt
+python -B examples/protocol/check.py hygon_tmp/protocol
+```
+
+## FlashAttention 的实测与重放
+
+离线执行 `python tools/accept.py --attention`。仓库的[实测摘要](tests/attention.json)包含 6 组输入规格、4 路误差统计、24 次启动对应的函数摘要和反向 dO·O 局部配对。检查器重算各路元素数，核对误差记录、特化与读写顺序，再生成和重放 `Dot.lean`。与原始采集生成的证明和归约报告逐字节相同。该路径信任已导出的配对和统计，无法从摘要重新执行设备指令或重算逐元素误差。
+
+上游数学接口用 `python tools/integrate.py` 检查。实机部分还需要 gfx938 对应的 HIP PyTorch、FlashAttention 和 hipprof。实测版本见[验收记录](STATUS.md)。仓库没有分发厂商运行库。以下命令从安装环境采集六组前反向结果，检查实际分派的入口并提取用于逐条检查的反汇编。首次运行前确认空闲卡，选择一个空的记录目录。
+
+```sh
+source /opt/dtk/env.sh
+mkdir -p hygon_tmp/fa1/tmp
+cd hygon_tmp/fa1
+HIP_VISIBLE_DEVICES=${IDLE_DEVICE:?} hipprof -d ./tmp -o ./dispatch --output-type 0 --hip-trace python -B ../../examples/attention/probe.py
+HIP_VISIBLE_DEVICES=-1 python -B ../../examples/attention/inspect_dispatch.py
+cd ../..
+```
+
+把 `observations.json`、`dispatch.json`、`objects.json`、`dot-*.asm` 同步回本地的 `hygon_tmp/fa1/`。构建完成后，`attention` 核对观测和分派，`dot` 从指令中追踪加载、局部乘加与跨 lane 归约的配对关系，`export` 将这次运行的摘要写入新文件。不同启动的原始记录散列通常不同。
+
+```sh
+lake build Hcu
+python -m hcu_verify.attention check hygon_tmp/fa1 hygon_tmp/fa1/bound
+python -m hcu_verify.attention replay hygon_tmp/fa1 hygon_tmp/fa1/bound
+python -m hcu_verify.dot check hygon_tmp/fa1 hygon_tmp/fa1/linked
+python -m hcu_verify.dot replay hygon_tmp/fa1 hygon_tmp/fa1/linked
+python -m hcu_verify.attention_archive export hygon_tmp/fa1/public.json --from-run hygon_tmp/fa1
+```

@@ -10,11 +10,11 @@
   <a href="https://huggingface.co/datasets/gxyang/TensorLean"><b>Hugging Face</b></a>
 </p>
 
-**HCU / gfx938** · [构建与重放](hcu/README.md) · [验收记录和证明范围](hcu/STATUS.md) · [Lean 后端](hcu/Hcu)
+**HCU / gfx938** · [构建与重放](hcu/README.md) · [验收记录和证明范围](hcu/STATUS.md) · [NV 逐项对照](hcu/PARITY.md) · [Lean 后端](hcu/Hcu)
 
 ---
 
-**HCU backend (gfx938)** · [Build, verify and replay a Copy kernel](hcu/README.md) · [Evidence and remaining coverage](hcu/STATUS.md). The original PTX backend and its pinned proofs remain available below.
+**HCU backend (gfx938)** · [Replay the DeepGEMM kernels and run the HCU checks](hcu/README.md) · [Evidence and remaining coverage](hcu/STATUS.md). The original PTX backend and its pinned proofs remain available below.
 
 TensorLean is the first framework for formally verifying production GPU kernels. Developers write a kernel's tensor-level specification, and TensorLean proves that the kernel's PTX code is data-race free, terminates, and is functionally correct against the specification within floating-point tolerance, on every input that satisfies the specification's preconditions and in every execution.
 
