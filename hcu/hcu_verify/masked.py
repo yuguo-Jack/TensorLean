@@ -17,6 +17,8 @@ CASES = (
     (128, 256, 384, 128, 0),
     (129, 512, 640, 129, 67),
     (96, 256, 4096, 79, 17),
+    (127, 512, 256, 127, 113),
+    (191, 256, 512, 159, 190),
 )
 
 
@@ -36,7 +38,9 @@ def check_run(log, digest, entry, ids, expected_grid=128):
     )
     insist(launch and launch[1] == entry, "wrong entry or launch geometry")
     insist(
-        int(launch[2]) == expected_grid and expected_grid % 2 == 0, "unexpected grid"
+        int(launch[2]) == expected_grid
+        and (expected_grid == 1 if tuple(ids) == (6, 7) else expected_grid % 2 == 0),
+        "unexpected grid",
     )
     result = []
     for case, line in zip(ids, lines[3:]):

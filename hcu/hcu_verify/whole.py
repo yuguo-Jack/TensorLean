@@ -1,0 +1,162 @@
+"""Entry-to-exit address and term replay plus a Lean proof over compressed jobs."""
+
+import argparse
+from collections import Counter
+from hashlib import sha256
+import json
+from pathlib import Path
+
+from .capture import require
+from .masked import CASES, check_run
+from .pipeline import encode, check_lean, save, compare
+from .reduction import verify
+from .wave import Group, compile_rows, OBJECT, TEXT
+
+
+def grid_source(case, grid, tiles):
+    m, n, k, v, w = case
+    return f"""import Hcu.Check.MaskedGrid
+open Hcu.Masked.Grid
+set_option maxRecDepth 8192
+set_option maxHeartbeats 10000000
+def shape : Shape := ⟨{m}, {n // 256}, {k // 128}, {v}, {w}, {grid}⟩
+def jobs : List Tile := {tiles}
+theorem result : Valid shape jobs := certify (by decide +kernel)
+#print axioms result
+"""
+
+
+def trace(code, case, grid):
+    m, n, k, left, right = case
+    require(
+        n in (256, 512)
+        and 0 < k <= 4096
+        and k % 128 == 0
+        and 0 <= left <= m
+        and 0 <= right <= m
+        and 0 < m <= 256
+        and 0 < grid <= 128,
+        "unsupported shape",
+    )
+    outputs, pcs, edges = set(), set(), set()
+    jobs = []
+    totals = Counter()
+    for bid in range(grid):
+        group = Group(case, bid, grid, outputs)
+        group.execute(code)
+        pcs.update(group.pcs)
+        edges.update(group.edges)
+        totals.update(group.stats)
+        jobs.extend(group.tiles)
+        require(
+            group.fences
+            == ([0x598] + [0x944] * (k // 128 - 1) + [0x1A4]) * len(group.tiles),
+            "barrier generations",
+        )
+    active = n * (left + right)
+    span = sum(min(m, 64 * ((v + 63) // 64)) for v in (left, right)) * n
+    require(
+        len(outputs) * 8 == span
+        and totals["active"] == active
+        and totals["zero"] == span - active,
+        "incomplete writeback",
+    )
+    require(totals["mmac"] == len(jobs) * 4 * k, "MMAC issue count")
+    return {
+        "shape": list(case),
+        "grid": grid,
+        "stats": dict(totals),
+        "untouched": 2 * m * n - span,
+        "tiles": jobs,
+        "pcs": sorted(pcs),
+        "edges": sorted(edges),
+    }
+
+
+def run(image, asm, entry, logs, directory, replay=False):
+    code, info = compile_rows(image, asm, entry)
+    require(replay or not directory.exists(), "new output directory required")
+    records = [
+        check_run(log, OBJECT, entry, ids, grid)
+        for log, ids, grid in zip(
+            logs, [range(4), range(4, 6), range(6, 8)], [128, 128, 1], strict=True
+        )
+    ]
+    require(len({row[0] for row in records}) == 1, "driver changed")
+    loop = verify(directory / "slice", image, asm, entry, replay=replay, loop=True)
+    files = {
+        f"{name}.txt": log.encode()
+        for name, log in zip(("base", "holdout", "persistent"), logs)
+    }
+    covered = set()
+    summary = []
+    for idx, case in enumerate(CASES):
+        grid = 128 if idx < 6 else 1
+        result = trace(code, case, grid)
+        source = grid_source(case, grid, result["tiles"])
+        axioms = check_lean(source)
+        files[f"Grid{idx}.lean"] = source.encode()
+        files[f"Trace{idx}.json"] = encode(result)
+        covered.update(result["pcs"])
+        summary.append(
+            {
+                "case": idx,
+                "grid": grid,
+                "jobs": len(result["tiles"]),
+                "proof": sha256(source.encode()).hexdigest(),
+                "axioms": axioms,
+                "untouched": result["untouched"],
+                **result["stats"],
+            }
+        )
+        print("case", idx, "checked", len(result["pcs"]), "PCs", flush=True)
+    report = {
+        "status": "full_trace_conditional_grid",
+        "scope": "eight concrete shapes, four full waves, ideal product terms plus symbolic BF16 epilogue",
+        "object": info["sha256"],
+        "operand_text": TEXT,
+        "entry": entry,
+        "probe": records[0][0],
+        "loop_proof": loop["proof_sha256"],
+        "cases": summary,
+        "visited": len(covered),
+        "unvisited": [hex(p) for p in sorted(code.keys() - covered)],
+        "requires": loop["requires"]
+        + [
+            "trusted Python disassembly projection, instruction semantics and compression to tile jobs",
+            "representative aligned virtual bases and kernarg ABI including gridDim.x at byte 64",
+            "descriptor interpretation and direct-to-LDS mapping m0 + 16*lane",
+            "publication of preceding DS stores at workgroup barrier even without lgkmcnt(0)",
+            "host synchronization commits disjoint global stores",
+            "the trace verifies term provenance, not floating-point roundoff or runtime dispatch",
+        ],
+    }
+    files["report.json"] = encode(report)
+    if replay:
+        compare(directory, files)
+    else:
+        save(directory, files)
+    return report
+
+
+def main():
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("action", choices=["check", "replay"])
+    cli.add_argument("inputs", type=Path)
+    cli.add_argument("run", type=Path)
+    cli.add_argument("--entry", required=True)
+    args = cli.parse_args()
+    d = args.inputs
+    report = run(
+        (d / "kernel.co").read_bytes(),
+        (d / "kernel.asm").read_text(),
+        args.entry,
+        [(d / f"{name}.txt").read_text() for name in ("base", "holdout", "persistent")],
+        args.run,
+        replay=args.action == "replay",
+    )
+    print(json.dumps(report, indent=2))
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,94 @@
+import unittest
+
+from hcu_verify import Unsupported
+from hcu_verify.pipeline import check_lean
+from hcu_verify.whole import grid_source
+from hcu_verify.wave import A, B, OUT, FULL, Group, Wave, Dot, alu
+
+CASE = (65, 256, 128, 1, 65)
+TILES = [(0, 0, 0, 0, 0), (1, 0, 0, 0, 1), (1, 1, 0, 0, 2)]
+
+
+class WholeTests(unittest.TestCase):
+    def setUp(self):
+        self.g = Group(CASE, 0, 1, set())
+        self.w = Wave(self.g, 0)
+
+    def test_valid_and_mutated_grid(self):
+        proof = grid_source(CASE, 1, TILES)
+        check_lean(proof)
+        preamble = proof.split("theorem result")[0]
+        invalid = [
+            TILES[1:],
+            TILES + TILES[:1],
+            TILES[:2] + [(1, 1, 0, 0, 3)],
+            TILES + [(0, 1, 0, 0, 3)],
+            TILES[:2] + [(1, 1, 0, 1, 2)],
+        ]
+        claims = " ∧ ".join(f"gridOK shape {tiles} = false" for tiles in invalid)
+        check_lean(
+            preamble
+            + f"theorem result : {claims} := by decide +kernel\n#print axioms result\n"
+        )
+
+    def test_store_value_flow(self):
+        def output(j):
+            value = Dot(0, 0, j, (1 << 128) - 1)
+            biased = alu("v_add3_u32", [value, alu("v_bfe_u32", [value, 16, 1]), 32767])
+            return alu("v_lshrrev_b32", [16, biased])
+
+        vec = [
+            alu("v_perm_b32", [output(i + 1), output(i), 0x05040100])
+            for i in range(0, 8, 2)
+        ]
+        with self.assertRaises(Unsupported):
+            self.g.store(OUT, vec[::-1], 0, 0)
+        with self.assertRaises(Unsupported):
+            self.g.store(OUT, vec, 0, 1)
+        with self.assertRaises(Unsupported):
+            self.g.store(OUT + 512, vec, 0, 1)
+        with self.assertRaises(Unsupported):
+            self.g.store(OUT + 64 * 512, [(0, 0)] * 4, 0, 0)
+        self.g.store(OUT, vec, 0, 0)
+        with self.assertRaises(Unsupported):
+            self.g.store(OUT, vec, 0, 0)
+
+    def test_lds_and_register_readiness(self):
+        self.g.write_lds(0, self.g.fetch(A, A))
+        with self.assertRaises(Unsupported):
+            self.g.read_lds(0)
+        with self.assertRaises(Unsupported):
+            self.g.write_lds(0, [0] * 4)
+        self.w.v[2] = [0] * 64
+        self.w.issue(self.w.vm, "v", 2, 1)
+        self.w.issue(self.w.vm, "v", 3, 1)
+        with self.assertRaises(Unsupported):
+            self.w.vec("v2")
+        self.w.wait(self.w.vm, 1)
+        self.assertEqual(self.w.vec("v2"), [0] * 64)
+        with self.assertRaises(Unsupported):
+            self.w.vec("v3")
+
+    def test_mmac_provenance(self):
+        for d, base in ((4, A), (6, B)):
+            for i in range(2):
+                self.w.v[d + i] = [
+                    (base, 0, lane % 16, 8 * (lane // 16) + 2 * i) for lane in range(64)
+                ]
+        for i in range(4):
+            self.w.v[i] = [0] * 64
+        args = ["v[0:3]", "v[4:5]", "v[6:7]", "v[0:3]"]
+        self.w.mmac(args)
+        self.assertEqual(self.w.v[2][17], Dot(0, 1, 9, 0x0f0f0f0f))
+        with self.assertRaises(Unsupported):
+            self.w.mmac(args)
+        self.w.s["exec"] = FULL - 1
+        with self.assertRaises(Unsupported):
+            self.w.mmac(args)
+
+    def test_saveexec(self):
+        self.w.put("s[2:3]", 0x8000000000000001)
+        self.w.salu("s_and_saveexec_b64", ["s[4:5]", "s[2:3]"])
+        self.assertEqual(self.w.lanes(), [0, 63])
+        self.w.salu("s_or_b64", ["exec", "exec", "s[4:5]"])
+        self.assertEqual(self.w.s["exec"], FULL)

@@ -65,6 +65,8 @@ def check_lean(source):
     proc = subprocess.run(["lake", "env", "lean", "--stdin"], input=source,
                           cwd=ROOT, capture_output=True, encoding="utf8", timeout=120)
     match = re.fullmatch(r"'result' depends on axioms: \[([^\]]*)\]", proc.stdout.strip())
+    if not proc.returncode and proc.stdout.strip() == "'result' does not depend on any axioms":
+        return []
     if proc.returncode or not match:
         raise Invalid("Lean failed or unexpected diagnostics: " + (proc.stdout + proc.stderr)[:900])
     axioms = set(filter(None, match.group(1).split(", ")))

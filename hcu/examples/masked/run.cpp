@@ -34,12 +34,14 @@ struct Shape { int m,n,k,active0,active1; };
 // a full block, tails in different experts, and reuse of the first LDS slot.
 constexpr Shape cases[] = {{64,256,128,0,64}, {65,256,128,1,65},
     {64,512,256,63,32}, {128,256,384,128,0},
-    {129,512,640,129,67}, {96,256,4096,79,17}};
+    {129,512,640,129,67}, {96,256,4096,79,17},
+    {127,512,256,127,113}, {191,256,512,159,190}};
 
 int main(int argc, char **argv) {
     if (argc != 4 || !getenv("HIP_VISIBLE_DEVICES")) return 2;
     const bool holdout = std::strcmp(argv[3], "holdout") == 0;
-    if (!holdout && std::strcmp(argv[3], "base")) return 2;
+    const bool persistent = std::strcmp(argv[3], "persistent") == 0;
+    if (!persistent && !holdout && std::strcmp(argv[3], "base")) return 2;
     std::ifstream stream(argv[1], std::ios::binary);
     std::vector<char> data((std::istreambuf_iterator<char>(stream)), {});
     if (data.size() < 64 || stream.bad()) return 2;
@@ -50,13 +52,16 @@ int main(int argc, char **argv) {
     hipDeviceProp_t prop{};
     HIP(hipGetDeviceProperties(&prop, 0));
     if (std::strncmp(prop.gcnArchName, "gfx938", 6)) return 2;
-    int grid = 2*prop.multiProcessorCount;
+    // Exercise grid-stride updates within and across experts in a single CTA.
+    int grid = persistent ? 1 : 2*prop.multiProcessorCount;
     hipModule_t module;
     hipFunction_t func;
     HIP(hipModuleLoadData(&module, data.data()));
     HIP(hipModuleGetFunction(&func, module, argv[2]));
     printf("entry=%s grid=%d block=256 dynamic_lds=32768\n", argv[2],grid);
-    for (int id=holdout ? 4 : 0; id<(holdout ? 6 : 4); ++id) {
+    const int begin = persistent ? 6 : (holdout ? 4 : 0);
+    const int end = persistent ? 8 : (holdout ? 6 : 4);
+    for (int id=begin; id<end; ++id) {
         auto [m,n,k,l0,l1]=cases[id];
         int e=2, tiles=n/256, zero=0;
         int mask[]={l0,l1}, checkMask[2];
