@@ -94,6 +94,8 @@ def main():
                 "queryKey",
                 "combine3",
                 "combine4",
+                "lse3",
+                "lse4",
             )
         ],
         specs,

@@ -63,11 +63,8 @@ def online (z : Fin n → WithBot ℝ) (v : Fin n → ℝ) :
   | [] => ⟨0,0,0⟩
   | (s,m)::xs => combine (block z v s m) (online z v xs)
 
-theorem equivalent (z : Spec.Tensor (WithBot ℝ) [n]) (v : Fin n → ℝ)
-    (xs : List (Finset (Fin n) × ℝ)) (all : Tiling xs univ) :
-    (online z v xs).num / (online z v xs).den =
-    ∑ j, (Spec.Tensor.softmax z : Spec.Tensor ℝ [n]) j * v j := by
-  have inv {ys : List (Finset (Fin n) × ℝ)} {s : Finset (Fin n)} (h : Tiling ys s) :
+theorem invariant (z : Fin n → WithBot ℝ) (v : Fin n → ℝ)
+    {ys : List (Finset (Fin n) × ℝ)} {s : Finset (Fin n)} (h : Tiling ys s) :
       ∃ m, online z v ys = block z v s m := by
     induction h with
     | nil => exact ⟨0, by simp [online,block]⟩
@@ -75,7 +72,34 @@ theorem equivalent (z : Spec.Tensor (WithBot ℝ) [n]) (v : Fin n → ℝ)
       obtain ⟨m,hm⟩ := ih
       rw [online, hm, merge _ _ _ _ _ _ dis]
       exact ⟨_,rfl⟩
-  obtain ⟨m,hm⟩ := inv all
+
+def finishLSE (a : State) : WithBot ℝ :=
+  if a.den = 0 then ⊥ else ↑(Real.log a.den + a.shift)
+
+theorem lse (z : Fin n → WithBot ℝ) (v : Fin n → ℝ)
+    (xs : List (Finset (Fin n) × ℝ)) (all : Tiling xs univ) :
+    let keep := univ.filter (fun i => z i ≠ ⊥)
+    finishLSE (online z v xs) = if keep.Nonempty then
+      ↑(Real.log (∑ i ∈ keep, Real.exp (WithBot.unbotD 0 (z i)))) else ⊥ := by
+  intro keep
+  obtain ⟨m,hm⟩ := invariant z v all
+  have e : (∑ i, weight (z i)) = ∑ i ∈ keep, Real.exp (WithBot.unbotD 0 (z i)) := by
+    unfold keep
+    rw [Finset.sum_filter]
+    exact Finset.sum_congr rfl (by intro i _; unfold weight; split <;> simp_all)
+  rw [hm]
+  simp only [finishLSE,block,← Finset.sum_mul,e]
+  by_cases h : keep.Nonempty
+  · have pos := Finset.sum_pos (fun i (_ : i ∈ keep) => Real.exp_pos (WithBot.unbotD 0 (z i))) h
+    rw [ite_eq_left h, ite_eq_right (mul_pos pos (Real.exp_pos (-m))).ne',Real.log_mul pos.ne'
+      (Real.exp_pos _).ne', Real.log_exp, add_assoc, neg_add_cancel, add_zero]
+  · simp [Finset.not_nonempty_iff_eq_empty.mp h]
+
+theorem equivalent (z : Spec.Tensor (WithBot ℝ) [n]) (v : Fin n → ℝ)
+    (xs : List (Finset (Fin n) × ℝ)) (all : Tiling xs univ) :
+    (online z v xs).num / (online z v xs).den =
+    ∑ j, (Spec.Tensor.softmax z : Spec.Tensor ℝ [n]) j * v j := by
+  obtain ⟨m,hm⟩ := invariant z v all
   rw [hm,upstream]
   simp only [block]
   have num : (∑ j, weight (z j) * Real.exp (-m) * v j) =

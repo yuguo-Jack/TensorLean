@@ -37,6 +37,34 @@ theorem combine4 (input : FlashAttentionForwardCombine_In ℝ B H D q splits)
   intro z v result
   exact (equivalent z v xs all).symm
 
+
+set_option maxHeartbeats 1200000 in
+theorem lse3 (state : FlashAttnFwdCombine_State ℝ B H D q)
+    (input : FlashAttnFwdCombine_In ℝ B H D q splits)
+    (b : Fin B) (i : Fin (q b)) (h : Fin H)
+    (xs : List (Finset (Fin (splits b)) × ℝ)) (all : Tiling xs Finset.univ) :
+    let z := fun s => input.softmax_lseaccum b s h i
+    let result := (FlashAttnFwdCombine_spec B H D q splits).f_machine state input
+    result.softmax_lse b h i =
+      if 1 < splits b then finishLSE (online z (fun _ => 0) xs)
+      else state.softmax_lse b h i := by
+  intro z result
+  rw [lse z (fun _ => 0) xs all]
+  rfl
+
+set_option maxHeartbeats 1200000 in
+theorem lse4 (input : FlashAttentionForwardCombine_In ℝ B H D q splits)
+    (b : Fin B) (i : Fin (q b)) (h : Fin H)
+    (xs : List (Finset (Fin (splits b)) × ℝ)) (all : Tiling xs Finset.univ) :
+    let z := fun s => input.mLSE_partial b s h i
+    let result := (FlashAttentionForwardCombine_spec B H D q splits).f_math () input
+    result.mLSE b h i = finishLSE (online z (fun _ => 0) xs) := by
+  intro z result
+  rw [lse z (fun _ => 0) xs all]
+  rfl
+
 end Hcu.Attention
+#print axioms Hcu.Attention.lse3
+#print axioms Hcu.Attention.lse4
 #print axioms Hcu.Attention.combine3
 #print axioms Hcu.Attention.combine4
