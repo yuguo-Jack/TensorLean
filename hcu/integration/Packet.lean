@@ -1,0 +1,247 @@
+import Hcu.Gfx.Correct
+import CUDA.deepgemm.src.deep_gemm.include.deep_gemm.impls.sm90_bf16_gemm
+import CUDA.deepgemm.src.deep_gemm.include.deep_gemm.impls.sm100_bf16_gemm
+-- Insert the checked Accumulation.lean definitions here.
+
+noncomputable section
+namespace Hcu.Masked.Packet
+open Spec Spec.Numerics Grid Hcu.Accumulation
+open CUDA.deepgemm.src.deep_gemm.include.deep_gemm.common.types
+open CUDA.deepgemm.src.deep_gemm.include.deep_gemm.impls.sm90_bf16_gemm
+open CUDA.deepgemm.src.deep_gemm.include.deep_gemm.impls.sm100_bf16_gemm
+
+-- Inputs denote decoded finite BF16 values. The theorem also works for
+-- arbitrary real-valued sources in the unbounded-exponent rounding model.
+structure Values where
+  a : ℕ → ℕ → ℕ → ℝ
+  b : ℕ → ℕ → ℕ → ℝ
+  old : ℕ → ℕ → ℕ → ℝ
+
+variable (a : Gfx.Input) (x : Values)
+
+def operands : MGroupedMaskedIn ℝ a.shape.m a.n a.k 2 where
+  a := fun g i k => x.a g i k
+  b := fun g j k => x.b g j k
+  masked_m := fun g => valid a.shape g
+  block_m := 64
+
+def prior : Tensor ℝ [2,a.shape.m,a.n] := fun g i j => x.old g i j
+
+def sm90 := (sm90_bf16_gemm_impl_spec (𝕜:=ℝ) .mGroupedMasked a.shape.m a.n
+    a.k 2 (fun _ => 0) false).f_machine (prior a x) (operands a x)
+
+def sm100 := (sm100_bf16_gemm_impl_spec (𝕜:=ℝ) .mGroupedMasked a.shape.m a.n
+    a.k 2 (fun _ => 0) false).f_machine (prior a x) ⟨operands a x,.identity⟩
+
+-- No identification between the physical product order and logical K is
+-- made here. Each output may use any permutation of the entire K axis.
+def products (order : Equiv.Perm (Fin a.k)) (g i j k : ℕ) : ℝ :=
+  if h : k < a.k then
+    let l := order ⟨k,h⟩
+    x.a g i l * x.b g j l
+  else 0
+
+def budget (f : ℕ → ℝ) (width n : ℕ) :=
+  let E := growth n rel32 floor32 (∑ k ∈ Finset.range n, |group f width k|)
+  E + (rel16 * (|partialSum f width n| + E) + floor16)
+
+-- Decode the location and length from the actual packet. The value of an
+-- unwritten row is the prior destination, not a rounded dot.
+def result (order : Equiv.Perm (Fin a.k)) (width g i j : ℕ) : Gfx.Packet → ℝ
+  | .keep => x.old g i j
+  | .zero => 0
+  | .dots first n =>
+    let q := first + j%8
+    let f := products a x order (q/a.n/a.shape.m) (q/a.n%a.shape.m) (q%a.n)
+    FloatFormat.bf16.round (grouped f width (n/width))
+
+variable (order : Equiv.Perm (Fin a.k)) (g : Fin 2) (i : Fin a.shape.m) (j : Fin a.n)
+    (width n : ℕ)
+
+theorem total (full : width*n = a.k) :
+    partialSum (products a x order g i j) width n =
+      ∑ k : Fin a.k, x.a g i k * x.b g j k := by
+  unfold partialSum
+  rw [full,← Fin.sum_univ_eq_sum_range]
+  have eq (k : Fin a.k) :
+      products a x order g i j k = x.a g i (order k) * x.b g j (order k) := by
+    simp [products,k.isLt]
+  simp_rw [eq]
+  exact Equiv.sum_comp order (fun k => x.a g i k * x.b g j k)
+
+theorem outputs (full : width*n = a.k) (active : i.val < valid a.shape g) :
+    sm90 a x g i j = partialSum (products a x order g i j) width n ∧
+    sm100 a x g i j = partialSum (products a x order g i j) width n := by
+  rw [total a x order g i j width n full]
+  let dot := ∑ k : Fin a.k, x.a g i k * x.b g j k
+  change (if decide (i.val/64*64 < valid a.shape g) then dot else x.old g i j) = _ ∧
+    (if decide (i.val/64*64 < valid a.shape g) then 1*dot else x.old g i j) = _
+  have h : i.val/64*64 < valid a.shape g := by omega
+  simp [h,dot]
+
+theorem activePacket (positive : 0 < width) (full : width*n = a.k)
+    (active : i.val < valid a.shape g) :
+    result a x order width g i j (Gfx.expected a g i j) =
+      FloatFormat.bf16.round (grouped (products a x order g i j) width n) := by
+  have q : Gfx.location a g i (j/8*8)+j%8 = (g.val*a.shape.m+i.val)*a.n+j.val := by
+    unfold Gfx.location
+    rw [Nat.add_assoc,Nat.div_add_mod' j.val 8]
+  have quot {u v d : Nat} (lt : v < d) : (u*d+v)/d = u := by
+    rw [Nat.add_comm,Nat.add_mul_div_right _ _ (by omega : 0 < d),
+      Nat.div_eq_of_lt lt,Nat.zero_add]
+  have rem {u v d : Nat} (lt : v < d) : (u*d+v)%d = v := by
+    rw [Nat.add_comm,Nat.add_mul_mod_self_right,Nat.mod_eq_of_lt lt]
+  have hi := i.isLt
+  have runs : ¬(i.val ≥ a.shape.m ∨ i.val/64 ≥ (valid a.shape g+63)/64) := by omega
+  have depth : a.k/width = n := by rw [← full,Nat.mul_div_cancel_left _ positive]
+  simp only [Gfx.expected,classify,ite_eq_right runs,ite_eq_left active,result,q,
+    quot j.isLt,quot i.isLt,rem j.isLt,rem i.isLt,depth]
+
+theorem decodedError {ws jobs} (exec : Gfx.Correct ws a jobs)
+    (positive : 0 < width) (full : width*n = a.k) (active : i.val < valid a.shape g) :
+    ∃ mem, Gfx.launch ws a = .ok mem ∧ ∃ packet, Gfx.cell a mem g i j = some packet ∧
+      (let y := result a x order width g i j packet
+       let B := budget (products a x order g i j) width n
+       |y - sm90 a x g i j| ≤ B ∧ |y - sm100 a x g i j| ≤ B) := by
+  obtain ⟨mem,done,_,_,_,_,_,_,out⟩ := exec
+  refine ⟨mem,done,_,(out g i j g.isLt i.isLt j.isLt).1,?_⟩
+  dsimp only
+  obtain ⟨u,v⟩ := outputs a x order g i j width n full active
+  rw [activePacket a x order g i j width n positive full active,u,v,and_self]
+  exact groupedError _ _ _
+
+theorem eight {ws jobs} (exec : Gfx.Correct ws a jobs) (active : i.val < valid a.shape g) :
+    ∃ mem, Gfx.launch ws a = .ok mem ∧ ∃ packet, Gfx.cell a mem g i j = some packet ∧
+      (let y := result a x order 8 g i j packet
+       let B := budget (products a x order g i j) 8 (16*a.shape.depth)
+       |y - sm90 a x g i j| ≤ B ∧ |y - sm100 a x g i j| ≤ B) :=
+  decodedError a x order g i j 8 (16*a.shape.depth) exec (by decide)
+    (by unfold Gfx.Input.k; omega) active
+
+-- The error on a masked row is not a rounding error. On a scheduled
+-- tail the machine writes zero, whereas both upstream specifications
+-- compute the dot. On an unscheduled row all three preserve old.
+theorem inactive {ws jobs} (exec : Gfx.Correct ws a jobs)
+    (masked : valid a.shape g ≤ i.val) :
+    ∃ mem, Gfx.launch ws a = .ok mem ∧ ∃ packet, Gfx.cell a mem g i j = some packet ∧
+      (let y := result a x order width g i j packet
+       let dot := ∑ k : Fin a.k, x.a g i k * x.b g j k
+       let scheduled := i.val/64*64 < valid a.shape g
+       y = (if scheduled then 0 else x.old g i j) ∧
+       |y - sm90 a x g i j| = (if scheduled then |dot| else 0) ∧
+       |y - sm100 a x g i j| = (if scheduled then |dot| else 0)) := by
+  obtain ⟨mem,done,_,_,_,_,_,_,out⟩ := exec
+  refine ⟨mem,done,_,(out g i j g.isLt i.isLt j.isLt).1,?_⟩
+  dsimp only
+  let dot := ∑ k : Fin a.k, x.a g i k * x.b g j k
+  let ref := if i.val/64*64 < valid a.shape g then dot else x.old g i j
+  have u : sm90 a x g i j = ref := by
+    change (if decide (i.val/64*64 < valid a.shape g) then dot else x.old g i j) = _
+    simp [ref]
+  have v : sm100 a x g i j = ref := by
+    change (if decide (i.val/64*64 < valid a.shape g) then 1*dot else x.old g i j) = _
+    simp [ref]
+  rw [u,v]
+  have hi := i.isLt
+  by_cases h : i.val/64*64 < valid a.shape g
+  · have runs : ¬(i.val ≥ a.shape.m ∨ i.val/64 ≥ (valid a.shape g+63)/64) := by omega
+    simp [Gfx.expected,classify,runs,not_lt.mpr masked,result,h,ref,dot]
+  · have skip : i.val ≥ a.shape.m ∨ i.val/64 ≥ (valid a.shape g+63)/64 := by omega
+    simp [Gfx.expected,classify,skip,result,h,ref]
+
+-- Eliminate the unknown product permutation from the right hand side.
+-- This is less sharp for cancellation, but needs no physical slot order.
+def uniform (n : ℕ) :=
+  let D := ∑ k : Fin a.k, x.a g i k * x.b g j k
+  let M := ∑ k : Fin a.k, |x.a g i k * x.b g j k|
+  let E := growth n rel32 floor32 M
+  E + (rel16 * (|D| + E) + floor16)
+
+theorem domination (full : width*n = a.k) :
+    budget (products a x order g i j) width n ≤ uniform a x g i j n := by
+  let f := products a x order g i j
+  let m := fun l => |f l|
+  have mag (steps : ℕ) :
+      (∑ k ∈ Finset.range steps, |group f width k|) ≤ partialSum m width steps := by
+    induction steps with
+    | zero => simp [partialSum]
+    | succ t ih =>
+      rw [Finset.sum_range_succ,← sub_add_cancel (partialSum m width (t+1))
+        (partialSum m width t),partialSum_step,add_comm (group m width t)]
+      exact add_le_add ih (Finset.abs_sum_le_sum_abs _ _)
+  have eqm : partialSum m width n = ∑ k : Fin a.k, |x.a g i k * x.b g j k| := by
+    unfold partialSum
+    rw [full,← Fin.sum_univ_eq_sum_range]
+    have eq (k : Fin a.k) : m k = |x.a g i (order k) * x.b g j (order k)| := by
+      simp [m,f,products,k.isLt]
+    simp_rw [eq]
+    exact Equiv.sum_comp order (fun k => |x.a g i k * x.b g j k|)
+  have h := mag n
+  rw [eqm] at h
+  have r : (0 : ℝ) ≤ rel32 := (zpow_pos (by norm_num) _).le
+  have b : (0 : ℝ) ≤ rel16 := (zpow_pos (by norm_num) _).le
+  have gain : 0 ≤ (1+(rel32 : ℝ))^n - 1 :=
+    sub_nonneg.mpr (one_le_pow₀ (le_add_of_nonneg_right r))
+  have eg := add_le_add (mul_le_mul_of_nonneg_left h gain)
+    (le_refl ((n : ℝ)*(1+rel32)^n*floor32))
+  unfold budget uniform
+  rw [total a x order g i j width n full]
+  exact add_le_add eg (add_le_add (mul_le_mul_of_nonneg_left (add_le_add le_rfl eg) b) le_rfl)
+
+-- A BitVec with exponent 255 cannot enter this finite-input theorem.
+-- Decode both signed zeros to zero, and keep every subnormal.
+def exponent (w : BitVec 16) := w.toNat/128%256
+abbrev FiniteWord := { w : BitVec 16 // exponent w < 255 }
+
+def bf (w : FiniteWord) : ℝ :=
+  let exp := exponent w.val
+  let frac : ℝ := (w.val.toNat % 128 : ℕ)
+  let sign : ℝ := if w.val.toNat < 32768 then 1 else -1
+  sign * (if exp = 0 then frac else 128+frac) * (2 : ℝ)^((max 1 exp : ℕ) - (134 : ℤ))
+
+theorem edgeCases :
+    bf ⟨0,by decide⟩ = 0 ∧ bf ⟨0x8000,by decide⟩ = 0 ∧
+    bf ⟨1,by decide⟩ = (2 : ℝ)^(-133 : ℤ) ∧
+    bf ⟨0x3f80,by decide⟩ = 1 ∧ bf ⟨0xc000,by decide⟩ = -2 ∧
+    bf ⟨0x7f7f,by decide⟩ = 255 * (2 : ℝ)^(120 : ℤ) ∧
+    ¬ exponent 0x7f80 < 255 ∧ ¬ exponent 0xffff < 255 := by
+  norm_num [bf,exponent,BitVec.toNat_ofNat]
+
+structure RawValues where
+  a : ℕ → ℕ → ℕ → FiniteWord
+  b : ℕ → ℕ → ℕ → FiniteWord
+  old : ℕ → ℕ → ℕ → FiniteWord
+
+def decode (u : RawValues) : Values where
+  a := fun e r k => bf (u.a e r k)
+  b := fun e c k => bf (u.b e c k)
+  old := fun e r c => bf (u.old e r c)
+
+theorem finiteEight {ws jobs} (done : Gfx.check ws a jobs = true)
+    (u : RawValues) (active : i.val < valid a.shape g) :
+    ∃ mem, Gfx.launch ws a = .ok mem ∧ ∃ packet, Gfx.cell a mem g i j = some packet ∧
+      ∀ perm : Equiv.Perm (Fin a.k),
+      (let y := result a (decode u) perm 8 g i j packet
+       let B := uniform a (decode u) g i j (16*a.shape.depth)
+       |y - sm90 a (decode u) g i j| ≤ B ∧ |y - sm100 a (decode u) g i j| ≤ B) := by
+  have exec := Gfx.certify done
+  obtain ⟨mem,run,_,_,_,_,_,_,out⟩ := exec
+  have cell := (out g i j g.isLt i.isLt j.isLt).1
+  refine ⟨mem,run,_,cell,?_⟩
+  intro perm
+  obtain ⟨m,r,p,pk,e⟩ := eight a (decode u) perm g i j (Gfx.certify done) active
+  rw [run] at r
+  cases r
+  rw [cell] at pk
+  cases pk
+  have h := domination a (decode u) perm g i j 8 (16*a.shape.depth)
+    (by unfold Gfx.Input.k; omega)
+  exact ⟨e.1.trans h,e.2.trans h⟩
+
+end Hcu.Masked.Packet
+end
+#print axioms Hcu.Masked.Packet.decodedError
+#print axioms Hcu.Masked.Packet.eight
+#print axioms Hcu.Masked.Packet.inactive
+#print axioms Hcu.Masked.Packet.finiteEight
+#print axioms Hcu.Masked.Packet.edgeCases

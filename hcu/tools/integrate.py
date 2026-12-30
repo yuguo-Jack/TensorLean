@@ -170,9 +170,18 @@ def main():
         layout, ["Hcu.Layout.NV." + n for n in ("packed", "both", "transposed")], specs
     )
     numeric = (HCU / "integration/Accumulation.lean").read_text(encoding="utf8")
+    packet = (HCU / "integration/Packet.lean").read_text(encoding="utf8")
+    marker = "-- Insert the checked Accumulation.lean definitions here."
+    if packet.count(marker) != 1:
+        raise RuntimeError("missing packet integration marker")
     elaborate(
-        numeric,
-        ["Hcu.Accumulation." + n for n in ("rounded", "groupedError", "distinguish")],
+        packet.replace(marker, numeric),
+        ["Hcu.Accumulation." + n for n in ("rounded", "groupedError", "distinguish")]
+        + [
+            "Hcu.Masked.Packet." + n
+            for n in ("decodedError", "eight", "inactive", "finiteEight", "edgeCases")
+        ],
+        specs,
     )
     # Check both the general refinement and its application to the shipped
     # machine words. Source is regenerated from the known fixture, not a run.
