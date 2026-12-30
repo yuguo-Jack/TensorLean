@@ -12,6 +12,8 @@
 
 ---
 
+**HCU backend (gfx938)** · [Build, verify and replay a Copy kernel](hcu/README.md) · [Evidence and remaining coverage](hcu/STATUS.md). The original PTX backend and its pinned proofs remain available below.
+
 TensorLean is the first framework for formally verifying production GPU kernels. Developers write a kernel's tensor-level specification, and TensorLean proves that the kernel's PTX code is data-race free, terminates, and is functionally correct against the specification within floating-point tolerance, on every input that satisfies the specification's preconditions and in every execution.
 
 ## Release
