@@ -213,6 +213,15 @@ E = (F − 1) S + n F 2⁻¹⁵⁰
 
 [从输出包到上游误差界](integration/Packet.lean) 把分组定理应用到通过 `Gfx.check` 的执行。它读取真实写回包的起始位置和 K 长度，用 `first + j%8` 还原专家、行、列，不直接拿待证的输出下标当输入。对任意整除 K 的正组宽，`decodedError` 同时给出与 SM90、SM100 单位缩放规格的上述误差界。组宽为 8 时，`finiteEight` 解码有限 BF16 位串，包括正负零和次正规数，排除指数 255。用 `Σ|AₖBₖ|` 代替 S 可以得到较宽但与物理顺序无关的界。该定理在同一执行与写回包上量化所有 K 排列。它没有证明芯片一定每 8 项只舍入一次。
 
+要对实际机器字应用这个定理，在已检出上游子模块的仓库中进入 `hcu`，执行下列两条命令。第二条命令重建 8 个 prefetch 和 1 个 small_m 实例，输出目录须是新目录。
+
+```sh
+python tools/integrate.py
+python examples/masked/grid_bounds.py --out hygon_tmp/numeric-nine
+```
+
+[实例生成器](examples/masked/grid_bounds.py) 从仓库公开的设备对象和汇编重建任务列表。它把输入、任务列表和程序机器字直接带入 `finiteEight`，在上游规格环境重放。输出的 `GridBounds.lean` 中，`Prefetch.result` 和 `SmallM.result` 用 `native_decide` 验证大规模闭合计算。分组误差公式、`attachBudget` 以及两个 `checkBound` 的推导不依赖原生计算。公理清单写在 `grid-bounds.txt`。
+
 对无效行，`inactive` 把实际包解释为清零或原值。已调度尾行与上游规格相差 `|D|`，未调度行相差零。不能把尾行差异归入舍入误差。运行 `python tools/integrate.py` 会在上游的规格环境把上述定义和分组定理一起送入 Lean，并检查公理依赖。
 
 [有理数检查器](hcu_verify/round_bounds.py) 取宽度 8、n=80。252 列偏离精确点积，0 列越过该界。定理从已解码输入出发，要求组内精确相加后才做指定舍入。应用于设备还要求没有溢出、非有限值、额外截断或不同的次正规数处理。不能据此确定唯一微架构。
