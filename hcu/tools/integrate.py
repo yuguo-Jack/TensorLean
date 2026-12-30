@@ -21,6 +21,11 @@ def main():
             "build",
             "Spec.SpecDefinition",
             "Spec.Attribute",
+            "Spec.TensorOps.Reduction",
+            "Mathlib.Analysis.SpecialFunctions.ExpDeriv",
+            "Mathlib.Analysis.Calculus.Deriv.Inv",
+            "Mathlib.Tactic.FieldSimp",
+            "Mathlib.Tactic.Ring",
             "Reconstruct.Numerics.Fold",
             "Reconstruct.Numerics.StandardModel",
             "Spec.Numerics.FloatFormat",
@@ -46,13 +51,23 @@ def main():
         if proc.stderr:
             print(proc.stderr, file=sys.stderr, end="")
         proc.check_returncode()
-        groups = re.findall(r"^'([^']+)' depends on axioms: \[([^\]]*)\]$", proc.stdout, re.M)
+        groups = re.findall(
+            r"^'([^']+)' depends on axioms: \[([^\]]*)\]$", proc.stdout, re.M
+        )
         if {name for name, _ in groups} != set(required):
             raise RuntimeError("missing or unexpected #print axioms response")
         for name, deps in groups:
             if not set(filter(None, deps.split(", "))) <= ALLOWED:
                 raise RuntimeError(f"unapproved axioms for {name}: {deps}")
 
+    attention = (HCU / "integration/Attention.lean").read_text(encoding="utf8")
+    elaborate(
+        attention,
+        [
+            "Hcu.Attention." + name
+            for name in ("equivalent", "empty", "backward", "queryKey")
+        ],
+    )
     numeric = (HCU / "integration/Accumulation.lean").read_text(encoding="utf8")
     elaborate(numeric, ["Hcu.Accumulation.rounded"])
     # Check both the general refinement and its application to the shipped
