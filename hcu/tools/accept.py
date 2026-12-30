@@ -1,0 +1,56 @@
+"""Build, test, regenerate and independently replay the three offline profiles."""
+import argparse
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from hcu_verify import kernels, pipeline  # noqa: E402
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--upstream",action="store_true",help="also check the pinned NV inventory and KernelSpec adapters")
+    parser.add_argument("--out",type=Path,help="new evidence directory (default: fresh directory under hygon_tmp)")
+    args = parser.parse_args()
+    if args.out:
+        target = args.out.resolve()
+        target.mkdir(parents=True)
+    else:
+        parent = ROOT / "hygon_tmp"
+        parent.mkdir(exist_ok=True)
+        target = Path(tempfile.mkdtemp(prefix="accept-",dir=parent))
+    def call(*command):
+        subprocess.run(command,cwd=ROOT,check=True)
+    call("lake","build")
+    call(sys.executable,"-X","utf8","-m","unittest","discover","-s","tests","-v")
+    results = {}
+    for name in ("copy33","pingpong","tile"):
+        image = bytes.fromhex((ROOT / "tests" / (name+".hex")).read_text(encoding="ascii"))
+        run = target / name
+        if name == "copy33":
+            against = (image,"copy_words",33,64)
+            pipeline.start(run,*against)
+            report = pipeline.verify(run)
+            again = pipeline.verify(run,against=against)
+        else:
+            report = kernels.verify(run,name,image)
+            again = kernels.verify(run,name,image,replay=True)
+        if report != again or report["status"] != "proved_in_model":
+            raise SystemExit("failed replay: "+name)
+        results[name] = report
+    if args.upstream:
+        call(sys.executable,"-X","utf8","tools/inventory.py")
+        call(sys.executable,"-X","utf8","tools/integrate.py")
+    receipt = {"profiles":results,"upstream_adapters":args.upstream,
+               "scope":"offline only; no device execution or production certification"}
+    dest = target / "acceptance.json"
+    dest.write_text(json.dumps(receipt,indent=2)+"\n",encoding="utf8")
+    print("PASS: three checked profiles, independent replay. Receipt:",dest)
+
+
+if __name__ == "__main__":
+    main()

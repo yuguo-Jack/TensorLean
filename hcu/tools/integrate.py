@@ -41,6 +41,18 @@ theorem copy33_tensorlean {x y : Nat} (layout : Hcu.Copy.Layout 64 x y)
 """
     subprocess.run(["lake", "env", "lean", "--stdin"], input=source, encoding="utf8",
                    cwd=UPSTREAM, env=env, check=True)
+    from hcu_verify.kernels import proof
+    adapters = (HCU / "integration/KernelSpecs.lean").read_text(encoding="utf8")
+    for name, ns in [("tile", "Tile32"), ("pingpong", "PingPong")]:
+        blob = bytes.fromhex((HCU / f"tests/{name}.hex").read_text())
+        ws = capture(blob, name, name)["words"]
+        source = adapters + "\n" + proof(name, ws).split("\n", 1)[1]
+        source += f"""
+#check @Hcu.{ns}.Upstream.refines image result
+#print axioms Hcu.{ns}.Upstream.refines
+"""
+        subprocess.run(["lake", "env", "lean", "--stdin"], input=source, encoding="utf8",
+                       cwd=UPSTREAM, env=env, check=True)
 
 
 if __name__ == "__main__":

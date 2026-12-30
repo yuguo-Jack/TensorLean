@@ -60,7 +60,7 @@ class Row:
         return [after]
 
 
-def parse(text, entry):
+def parse(text, entry, *, limit=4096):
     base = None
     rows = {}
     size = 0
@@ -84,7 +84,7 @@ def parse(text, entry):
             raise Unsupported("unexpected instruction width")
         rows[size] = Row(size, line.split()[0], words)
         size += 4*len(words)
-    if not rows or size > 4096:
+    if not rows or size > limit:
         raise Unsupported("missing function or outside small CFG profile")
     return base, rows
 
