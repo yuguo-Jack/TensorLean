@@ -245,7 +245,7 @@ python -B examples/protocol/check.py hygon_tmp/protocol
 
 ## FlashAttention 的实测与重放
 
-离线执行 `python tools/accept.py --attention`。仓库的[实测摘要](tests/attention.json)包含 6 组输入规格、4 路误差统计、24 次启动对应的函数摘要和反向 dO·O 局部配对。检查器重算各路元素数，核对误差记录、特化与读写顺序，再生成和重放 `Dot.lean`。[主核数据](tests/attention_main.json) 记录 12 个前向、dQ、dK/dV 函数的指令依赖，生成 `Main.lean`。[控制流投影](tests/attention_sync.json) 另生成 `Synchrony.lean`，按函数体列出仍需证明组内一致的条件分支。[dense 标量投影](tests/attention_dense.json) 生成 `Dense.lean`，对长度 128 的前向、dK/dV 和 dQ 检查退出、每次 MMAC 和屏障顺序，任意 wave 交错在该事件模型中的进展，以及[给定基址公式的块内写回唯一性](Hcu/Check/Placement.lean)。私有模式还检查[EXEC 恢复](Hcu/Check/Exec.lean)。用 `hcu_verify.main_isa` 将私有环境的实际指令与这些依赖比对，要求相同版本的库和 DTK。与原始采集生成的证明和归约报告逐字节相同。该路径信任已导出的配对和统计，无法从摘要重新执行设备指令或重算逐元素误差。
+离线执行 `python tools/accept.py --attention`。仓库的[实测摘要](tests/attention.json)包含 6 组输入规格、4 路误差统计、24 次启动对应的函数摘要和反向 dO·O 局部配对。检查器重算各路元素数，核对误差记录、特化与读写顺序，再生成和重放 `Dot.lean`。[主核数据](tests/attention_main.json) 记录 12 个前向、dQ、dK/dV 函数的指令依赖，生成 `Main.lean`。[控制流投影](tests/attention_sync.json) 另生成 `Synchrony.lean`，按函数体列出仍需证明组内一致的条件分支。[dense 标量投影](tests/attention_dense.json) 生成 `Dense.lean`，对长度 128 的前向、dK/dV 和 dQ 检查退出、每次 MMAC 和屏障顺序，任意 wave 交错在该事件模型中的进展，以及[给定基址公式的块内写回唯一性](Hcu/Check/Placement.lean)。[写回数据投影](tests/attention_pairs.json) 生成 `Payload.lean`，核对 56 个主输出存储对应的高低半字。私有模式还检查[EXEC 恢复](Hcu/Check/Exec.lean)、转换和打包所用的指令字及寄存器是否被覆盖。用 `hcu_verify.main_isa` 将私有环境的实际指令与这些依赖比对，要求相同版本的库和 DTK。与原始采集生成的证明和归约报告逐字节相同。该路径信任已导出的配对和统计，无法从摘要重新执行设备指令或重算逐元素误差。
 
 上游数学接口用 `python tools/integrate.py` 检查。实机部分还需要 gfx938 对应的 HIP PyTorch、FlashAttention 和 hipprof。实测版本见[验收记录](STATUS.md)。仓库没有分发厂商运行库。以下命令从安装环境采集六组前反向结果，检查实际分派的入口并提取用于逐条检查的反汇编。首次运行前确认空闲卡，选择一个空的记录目录。
 

@@ -478,11 +478,12 @@ def certificate(fixture):
 
 def with_words(root, fixture):
     """Check the private code in memory only. No vendor words in the archive."""
-    from . import control_archive, dense, machine, synchrony
+    from . import control_archive, dense, machine, payload, synchrony
     import subprocess
 
     data = archive()
     require(project(root, fixture) == data, "fresh projection differs")
+    pairs = payload.archive()
     scalar = dense.archive()
     require(dense.extract(root, fixture) == scalar, "changed scalar control projection")
     slices = dense.programs(scalar, fixture)
@@ -490,6 +491,7 @@ def with_words(root, fixture):
     projection, _ = proof(data, fixture)
     lines = [
         "import Hcu.Check.Exec",
+        "import Hcu.Check.Pack",
         "import Hcu.Check.Placement",
         "open Hcu.Attention.Dense",
         "open Hcu.Attention",
@@ -542,16 +544,22 @@ def with_words(root, fixture):
             active = dense.critical(controls[key], size, dense.EXTRA[ix])
             _, live = dense.trace(rows, active)
             lines.append(dense.decl(ix, slices[ix]))
+            routes = payload.routes(rows)
+            require(routes == pairs[key], "different epilogue register sources")
+            lines.append(payload.decl(ix, routes))
+            params = f"code{i} dense{ix} routes{ix}"
             lines.append(f"def live{i} : Array Nat := #{live}")
             ok = f"Dense.protectedFlow code{i} dense{ix} live{i}"
             shape = f"Placement.shape code{i} {ix}"
             mask = f"code{i} {str(ix == 0).lower()}"
-            goals.append(f"({pair} && ({ok} && ({shape} && Exec.accepts {mask})))")
+            goals.append(
+                f"({pair} && ({ok} && ({shape} && (Exec.accepts {mask} && Pack.accepts {params}))))"
+            )
             claims.append(
-                f"(({checked}) ∧ {ok} = true ∧ {shape} = true ∧ Exec.Full {mask})"
+                f"(({checked}) ∧ {ok} = true ∧ {shape} = true ∧ Exec.Full {mask} ∧ Pack.Checked {params})"
             )
             terms.append(
-                f"⟨⟨Raw.certify h{i}.1.1,Sync.certify h{i}.1.2⟩,h{i}.2.1,h{i}.2.2.1,Exec.certify h{i}.2.2.2⟩"
+                f"⟨⟨Raw.certify h{i}.1.1,Sync.certify h{i}.1.2⟩,h{i}.2.1,h{i}.2.2.1,Exec.certify h{i}.2.2.2.1,Pack.certify h{i}.2.2.2.2⟩"
             )
         else:
             goals.append(f"({pair})")
@@ -590,7 +598,8 @@ def with_words(root, fixture):
         closed_instance_axioms=closed,
         synchrony=conditions,
         dense_liveness=list(dense_keys),
-        scope="private row boundaries, branch targets, all MMAC sites and projected LDS waits, FMA, EXP2, SUB, MUL and packing words, dense scalar registers, liveness masks, EXEC restoration, tile index operations and store operand words",
+        packed_stores=sum(map(len, pairs.values())),
+        scope="private row boundaries, branch targets, all MMAC sites and projected LDS waits, FMA, EXP2, SUB, MUL and packing words, dense scalar registers, liveness masks, EXEC restoration, tile index operations and BF16 conversion through store operands",
         requires="finite paths sharing selected branch decisions for barrier agreement, DTK row split and projected CFG dataflow; native evaluation trusts compiler and runtime",
     )
 

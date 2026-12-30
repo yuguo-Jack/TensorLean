@@ -9,7 +9,7 @@ import json
 from hashlib import sha256
 from pathlib import Path
 
-from . import control_archive, dense, main_isa
+from . import control_archive, dense, main_isa, payload
 from .attention import CASES, FAMILIES, collect, measurements
 from .capture import require
 from .dot import TEXT, analyze, certificate
@@ -119,9 +119,11 @@ def verify(target, replay=False):
     files["Main.lean"], main = main_isa.certificate(data)
     files["Synchrony.lean"], control = control_archive.certificate(data)
     files["Dense.lean"], loops = dense.certificate(data)
+    files["Payload.lean"], packed = payload.certificate(data)
     report = {
         **stats,
         "dense": loops,
+        "payload": packed,
         "main": main,
         "control": control,
         "fixture": DIGEST,

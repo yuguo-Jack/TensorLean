@@ -263,3 +263,22 @@ theorem result :
   exact ⟨certify (by decide +kernel), by decide +kernel⟩
 #print axioms result
 """)
+
+    def test_packed_stores(self):
+        check_lean("""import Hcu.Check.Pack
+open Hcu.Attention Hcu.Attention.Pack
+def r : Route := ⟨4,5,3,1,2,0,6,1,7⟩
+def c : Raw.Code := #[low r,upper r,0x7e100201,join r,Raw.two 0xdc708000 0x7f0508,0xbf810000]
+def p : Dense.Program := #[⟨4,.store 8 5 0⟩]
+theorem result :
+    Checked c p [r] ∧
+    accepts (c.set! 2 0x7e020201) p [r] = false ∧
+    accepts (c.set! 2 0x7e040201) p [r] = false ∧
+    accepts (c.set! 2 0xbf820000) p [r] = false ∧
+    accepts (c.set! 1 (upper r + 2^32)) p [r] = false ∧
+    accepts (c.set! 4 (Raw.two 0xdc708000 0x7f0608)) p [r] = false ∧
+    accepts c p [] = false ∧
+    accepts c p [{r with x := 4}] = false := by
+  exact ⟨certify (by decide +kernel), by decide +kernel⟩
+#print axioms result
+""")
