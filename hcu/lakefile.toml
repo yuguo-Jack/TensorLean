@@ -1,0 +1,7 @@
+name = "HcuTensorLean"
+version = "0.1.0"
+defaultTargets = ["Hcu"]
+
+[[lean_lib]]
+name = "Hcu"
+leanOptions = { autoImplicit = false }
