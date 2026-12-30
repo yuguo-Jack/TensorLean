@@ -7,10 +7,16 @@ import subprocess
 
 from . import Unsupported
 from .capture import capture
-from .pipeline import Invalid, check_lean, compare, encode, save
+from .pipeline import ROOT, Invalid, check_lean, compare, encode, save
 
 
 PROFILES = {
+    "pingpong": ("PingPong", "PingPong", 128, [
+        "0 <= n <= 2^26, X and Y contain 64*n aligned words",
+        "both waves make progress, matching workgroup barriers order participating waves",
+        "zero counter waits retire relevant requests, completed LDS writes visible at release",
+        "latest completed same-address writer supplies each read; no races from outside",
+    ]),
     "tile": ("Tile", "Tile32", 256, [
         "A row-major and B column-major 32x16 and 16x32 BF16, 8-byte aligned",
         "D column-major 32x32 F32, 4-byte aligned",
@@ -48,12 +54,18 @@ def verify(directory, profile, image, *, replay=False):
         compare(directory, files)
     elif directory.exists():
         raise Invalid("run exists; use replay or choose an unused directory")
-    try:
-        axioms = check_lean(source)
-    except Invalid as exc:
-        if "decide" in str(exc) and "false" in str(exc):
-            raise Unsupported("code outside the proved instruction or schedule profile") from exc
-        raise
+    # Do not ask a failing proof tactic to pretty-print a large reduced term.
+    # The fast path may only reject. Every accepted input is checked a second
+    # time by the kernel using the actual theorem above.
+    predicate = "Paths image" if profile == "pingpong" else "lift image = some standard"
+    diagnostic = source.split("theorem result")[0] + f"#eval decide ({predicate})\n"
+    fast = subprocess.run(["lake", "env", "lean", "--stdin"], input=diagnostic,
+                          cwd=ROOT, capture_output=True, encoding="utf8", timeout=30)
+    if fast.returncode or fast.stdout.strip() not in ("true", "false"):
+        raise Invalid("profile check failed: " + (fast.stdout + fast.stderr)[:512])
+    if fast.stdout.strip() == "false":
+        raise Unsupported("code outside the proved instruction or schedule profile")
+    axioms = check_lean(source)
     report = {"profile": spec["profile"], "status": "proved_in_model",
               "object": program["sha256"], "code_bytes": program["size"], "axioms": axioms,
               "proof_sha256": sha256(files["Root.lean"]).hexdigest(),
