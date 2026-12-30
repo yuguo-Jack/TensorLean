@@ -132,3 +132,76 @@ theorem result :
             exchange.check(evidence)
         self.assertEqual(exchange.halfword(1, 0, 4), 9)
         self.assertEqual(exchange.halfword(64, 63, 7), 1023)
+
+    def test_dense_entry_and_universal_control(self):
+        from hcu_verify import dense
+
+        fixture = json.loads(isa.DATA.with_name("attention.json").read_bytes())
+        _, stats = dense.source(fixture)
+        self.assertEqual(
+            [(x["mmac"], len(x["barriers"]), x["free"]) for x in stats.values()],
+            [(64, 17, 11), (256, 32, 7), (192, 25, 6)],
+        )
+        check_lean("""import Hcu.Check.Dense
+open Hcu.Attention.Dense
+def p : Program := #[
+  ⟨0,.arg 28 4 180⟩,⟨1,.ready⟩,⟨2,.alu 13 0 28 128⟩,⟨3,.test 4 6⟩,
+  ⟨4,.fork 5⟩,⟨5,.sync⟩,⟨6,.stop⟩]
+theorem result :
+    Total p 0 7 [(5,false)] ∧
+    check p [(5,false)] 6 (initial 0) = false ∧
+    check (p.set! 1 ⟨1,.go 2⟩) [(5,false)] 7 (initial 0) = false ∧
+    check (p.set! 4 ⟨4,.fork 6⟩) [(5,false)] 7 (initial 0) = false ∧
+    check (p.set! 4 ⟨4,.fork 1⟩) [(5,false)] 7 (initial 0) = false ∧
+    check (p.set! 3 ⟨3,.test 5 6⟩) [(5,false)] 7 (initial 0) = false := by
+  exact ⟨total (by decide +kernel), by decide +kernel⟩
+#print axioms result
+""")
+
+    def test_dense_liveness_and_raw_mutations(self):
+        check_lean("""import Hcu.Check.Dense
+open Hcu.Attention.Dense
+def p : Program := #[⟨1,.alu 6 8 4 129⟩,⟨2,.stop⟩]
+def code : Hcu.Attention.Raw.Code := #[0xbf800000,0x81088104,0xbf810000]
+def facts : Array Nat := #[16,16,0]
+theorem result :
+    protectedFlow code p facts = true ∧
+    protectedFlow code p #[0,0,0] = false ∧
+    protectedFlow (code.set! 0 0xbe840080) p facts = false ∧
+    protectedFlow (code.set! 0 0x7e080501) p facts = false ∧
+    protectedFlow (code.set! 0 0xbf8a0000) p facts = false ∧
+    protectedFlow (code.set! 0 0xbf840001) p facts = false ∧
+    protectedFlow (code.set! 1 0x81088105) p facts = false ∧
+    protectedFlow (code.set! 0 0xffffffff) p facts = false := by decide +kernel
+#print axioms result
+""")
+
+    def test_mismatched_barriers_deadlock(self):
+        check_lean("""import Hcu.Sem.Rendezvous
+open Hcu.Rendezvous
+def stuck : Group := [[(2,false)],[(3,false)]]
+theorem result : ¬ Safe stuck := by
+  intro h
+  rcases h.1 stuck .here with stop | ⟨s, step⟩
+  · have := stop [(2,false)] (by simp [stuck])
+    contradiction
+  · generalize eq : stuck = g at step
+    cases step with
+    | work l r pc w =>
+      cases l with
+      | nil => simp [stuck] at eq
+      | cons head l =>
+        cases l with
+        | nil => simp [stuck] at eq
+        | cons => simp [stuck] at eq
+    | release pc tails ne =>
+      cases s with
+      | nil => contradiction
+      | cons head tail =>
+        cases tail with
+        | nil => simp [stuck] at eq
+        | cons =>
+          simp [stuck] at eq
+          omega
+#print axioms result
+""")

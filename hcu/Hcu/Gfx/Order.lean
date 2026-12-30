@@ -1,4 +1,4 @@
-import Std
+import Hcu.Sem.Rendezvous
 
 namespace Hcu.Gfx.Order
 
@@ -114,26 +114,74 @@ def Sync (r : Round) : Prop :=
   r.spans.Pairwise (Apart Span.writes) ∧
   ∀ s ∈ r.spans, ∀ t ∈ r.spans, ∀ p, s.reads.testBit p = true → t.writes.testBit p = false
 
+-- A wave segment represents the finite work already executed up to its
+-- barrier or halt. Extract the stop of this wave, not just the CTA label.
+def segment (s : Span) : Rendezvous.Trace :=
+  (s.wave,true) :: ((s.stop.toList).map fun pc => (pc,false))
+
+def traceFor (w : Nat) (rs : List Round) : Rendezvous.Trace :=
+  rs.flatMap fun r => (r.spans.filter (fun s => s.wave == w)).flatMap segment
+
+def traces (rs : List Round) : Rendezvous.Group := [0,1,2,3].map (fun w => traceFor w rs)
+
+theorem segmentFor {r} (h : Sync r) {w : Nat} (hw : w ∈ [0,1,2,3]) :
+    ∃ s, r.spans.filter (fun t => t.wave == w) = [s] ∧ s.stop = r.pc := by
+  have keys : (r.spans.filter (fun t => t.wave == w)).map Span.wave = [w] := by
+    change (r.spans.filter ((fun i => i == w) ∘ Span.wave)).map Span.wave = [w]
+    rw [← List.filter_map,h.1]
+    simp only [List.mem_cons,List.not_mem_nil,or_false] at hw
+    rcases hw with rfl|rfl|rfl|rfl <;> rfl
+  cases eq : r.spans.filter (fun t => t.wave == w) with
+  | nil => simp [eq] at keys
+  | cons s rest =>
+    simp [eq] at keys
+    refine ⟨s,by simp [keys],h.2.1 s ?_⟩
+    have mem : s ∈ r.spans.filter (fun t => t.wave == w) := by simp [eq]
+    exact (List.mem_filter.mp mem).1
+
+theorem coherent {rs : List Round} (h : ∀ r ∈ rs, Sync r)
+    {w : Nat} (hw : w ∈ [0,1,2,3]) :
+    Rendezvous.barriers (traceFor w rs) = rs.filterMap Round.pc := by
+  induction rs with
+  | nil => rfl
+  | cons r rs ih =>
+    obtain ⟨s,eq,pc⟩ := segmentFor (h r (by simp)) hw
+    have tail := ih (fun a ha => h a (by simp [ha]))
+    unfold traceFor at *
+    cases e : r.pc <;> simp [eq,segment,pc,e,Rendezvous.barriers,tail]
+
+theorem noStall {rs : List Round} (h : ∀ r ∈ rs, Sync r) :
+    Rendezvous.Safe (traces rs) := by
+  apply Rendezvous.safe
+  refine ⟨rs.filterMap Round.pc,?_⟩
+  intro w hw
+  obtain ⟨i,hi,rfl⟩ := List.mem_map.mp hw
+  exact coherent h hi
+
 def Safe (grid barriers : Nat) (events : List Round) : Prop :=
   events.length = grid+barriers ∧
   (∀ bid, bid < grid → ∃ earlier, stops events bid = none :: earlier ∧
     ∀ pc ∈ earlier, pc.isSome = true) ∧
   (∀ r ∈ events, r.bid < grid ∧ Sync r) ∧
-  (targets events).Pairwise (Apart Span.output)
+  (targets events).Pairwise (Apart Span.output) ∧
+  ∀ bid, bid < grid → Rendezvous.Safe (traces (events.filter fun r => r.bid == bid))
 
 theorem certify {n b es} (ok : audit n b es = true) : Safe n b es := by
   simp only [audit,ready,Bool.and_eq_true,beq_iff_eq,List.all_eq_true,
              List.mem_range,decide_eq_true_eq] at ok
-  refine ⟨ok.1.1.1,?_,?_,pairwise ok.2⟩
+  have synced : ∀ r ∈ es, r.bid < n ∧ Sync r := by
+    intro r hr
+    obtain ⟨lt,⟨⟨⟨waves,pc⟩,one⟩,both⟩⟩ := ok.1.2 r hr
+    exact ⟨lt,waves,pc,pairwise one,fun s hs t ht => apart (both s hs t ht)⟩
+  refine ⟨ok.1.1.1,?_,synced,pairwise ok.2,?_⟩
   · intro bid h
     have last := ok.1.1.2 bid h
     unfold exitOK at last
     split at last
     · exact ⟨_,by assumption,List.all_eq_true.mp last⟩
     · contradiction
-  · intro r hr
-    obtain ⟨lt,⟨⟨⟨waves,pc⟩,one⟩,both⟩⟩ := ok.1.2 r hr
-    exact ⟨lt,waves,pc,pairwise one,fun s hs t ht => apart (both s hs t ht)⟩
+  · intro bid _
+    exact noStall (fun r hr => (synced r (List.mem_filter.mp hr).1).2)
 
 theorem swapWaves {r : Round} (sync : Sync r) (init : Nat → α)
     (v : Span → Nat → α) {ys : List Span} (permutation : r.spans.Perm ys) :

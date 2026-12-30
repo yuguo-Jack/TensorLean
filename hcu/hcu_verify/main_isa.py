@@ -478,14 +478,19 @@ def certificate(fixture):
 
 def with_words(root, fixture):
     """Check the private code in memory only. No vendor words in the archive."""
-    from . import control_archive, machine, synchrony
+    from . import control_archive, dense, machine, synchrony
     import subprocess
 
     data = archive()
     require(project(root, fixture) == data, "fresh projection differs")
+    scalar = dense.archive()
+    require(dense.extract(root, fixture) == scalar, "changed scalar control projection")
+    slices = dense.programs(scalar, fixture)
+    dense_keys = dense.densekeys(fixture)
     projection, _ = proof(data, fixture)
     lines = [
-        "import Hcu.Check.Synchrony",
+        "import Hcu.Check.Dense",
+        "open Hcu.Attention.Dense",
         "open Hcu.Attention",
         "set_option maxRecDepth 65536",
         "set_option maxHeartbeats 80000000",
@@ -529,9 +534,22 @@ def with_words(root, fixture):
         bf = "true" if data[key]["dtype"] == "bf16" else "false"
         lines.append(f"def code{i} : Raw.Code := #{program}")
         params = f"code{i} {bf} program{i} paths{i}"
-        goals.append(f"(Raw.bound {params} && Sync.accepts code{i} labels{i})")
-        claims.append(f"(Raw.Checked {params} ∧ Sync.Checked code{i} labels{i})")
-        terms.append(f"⟨Raw.certify h{i}.1,Sync.certify h{i}.2⟩")
+        pair = f"Raw.bound {params} && Sync.accepts code{i} labels{i}"
+        checked = f"Raw.Checked {params} ∧ Sync.Checked code{i} labels{i}"
+        if key in dense_keys:
+            ix = dense_keys.index(key)
+            active = dense.critical(controls[key], size, dense.EXTRA[ix])
+            _, live = dense.trace(rows, active)
+            lines.append(dense.decl(ix, slices[ix]))
+            lines.append(f"def live{i} : Array Nat := #{live}")
+            ok = f"Dense.protectedFlow code{i} dense{ix} live{i}"
+            goals.append(f"({pair} && {ok})")
+            claims.append(f"(({checked}) ∧ {ok} = true)")
+            terms.append(f"⟨⟨Raw.certify h{i}.1.1,Sync.certify h{i}.1.2⟩,h{i}.2⟩")
+        else:
+            goals.append(f"({pair})")
+            claims.append(f"({checked})")
+            terms.append(f"⟨Raw.certify h{i}.1,Sync.certify h{i}.2⟩")
         if i:
             pattern = f"⟨{pattern},h{i}⟩"
     combined = " ∧\n    ".join(claims)
@@ -564,7 +582,8 @@ def with_words(root, fixture):
         soundness_axioms=clean,
         closed_instance_axioms=closed,
         synchrony=conditions,
-        scope="private row boundaries, branch targets, all MMAC sites and projected LDS waits, FMA, EXP2, SUB, MUL and packing words",
+        dense_liveness=list(dense_keys),
+        scope="private row boundaries, branch targets, all MMAC sites and projected LDS waits, FMA, EXP2, SUB, MUL and packing words, dense scalar registers and liveness masks",
         requires="finite paths sharing selected branch decisions for barrier agreement, DTK row split and projected CFG dataflow; native evaluation trusts compiler and runtime",
     )
 

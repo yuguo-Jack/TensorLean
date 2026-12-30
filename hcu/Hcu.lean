@@ -20,3 +20,4 @@ import Hcu.Gfx.Correct
 import Hcu.Check.Flow
 import Hcu.Check.Raw
 import Hcu.Check.Synchrony
+import Hcu.Check.Dense
