@@ -106,13 +106,13 @@ def generation (a : Input) (choose : Waves) : Parallel.Op Block Memory := fun st
 
 def grid (a : Input) (choose : Blocks) : Result Memory := do
   let s := a.shape
-  unless s.m > 0 && s.m ≤ 256 && (s.panels == 1 || s.panels == 2) &&
+  unless s.m > 0 && s.m ≤ 256 && (s.panels == 1 || s.panels == 2 || s.panels == 16) &&
     s.depth > 0 && s.depth ≤ 32 && s.left ≤ s.m && s.right ≤ s.m &&
     s.grid > 0 && s.grid ≤ 128 do throw "unsupported launch"
   let tasks := (List.range s.grid).map fun bid =>
     Parallel.Task.live (1+16*(s.depth+1)) ({bid,waves := (Array.range 4).map (init bid)} : Block)
   let mut m : Memory := {}
-  let mut dst : Array Packet := Array.replicate (2*s.m*a.n/8) .keep
+  let mut dst : Array Packet := Array.replicate (a.groups*s.m*a.n/8) .keep
   let mut bid := 0
   for result in choose tasks do
     match result with

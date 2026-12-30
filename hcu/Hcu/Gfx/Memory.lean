@@ -32,7 +32,7 @@ structure Memory where
 def fetch (a : Input) (isB : Bool) (addr : Nat) : Result Vec := do
   let ptr := base (if isB then 3 else 2)
   let span := (if isB then a.n else a.shape.m)*a.k
-  unless addr%16 == 0 && ptr ≤ addr && addr+16 ≤ ptr+4*span do
+  unless addr%16 == 0 && ptr ≤ addr && addr+16 ≤ ptr+2*a.groups*span do
     throw s!"global input bounds {addr}"
   let p := (addr-ptr)/2
   let e := p/span
@@ -83,7 +83,7 @@ def pack (v : Vec) : Result Packet := do
 def commit (a : Input) (m : Memory) (addr : Nat) (v : Vec)
     (wave lane pc reg : Nat) : Result Memory := do
   let ptr := base 4
-  unless addr%16 == 0 && ptr ≤ addr && addr+16 ≤ ptr+4*a.shape.m*a.n do
+  unless addr%16 == 0 && ptr ≤ addr && addr+16 ≤ ptr+2*a.groups*a.shape.m*a.n do
     throw s!"store bounds {addr}"
   let p := (addr-ptr)/2
   if m.localOutput.testBit (p/8) then throw "overlapping local packet"

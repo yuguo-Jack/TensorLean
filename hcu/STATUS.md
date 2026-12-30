@@ -2,6 +2,19 @@
 
 基线来自用户 fork 的 `e2e6ccc1` 与证明子仓 `948dc9e9`。首批验证使用 BW1100、wave64、DTK 环境标记 dtk2610、DCC 26.04.0-0 和 Lean 4.34.1。结果只适用于注明的配置和前提。
 
+## 四专家尾块与相邻组写竞争
+
+[BF16 的 #492](../proofs/DeepGEMM/sm100_bf16_gemm_impl/sm100_bcf75f8493/BugDisproof.lean) 和 [#514](../proofs/DeepGEMM/sm90_bf16_gemm_impl/sm90_7b7d46b250/BugDisproof.lean) 都把 D 的 4 个组放在连续内存。M=200、N=K=4096。只按全局长度裁剪时，第一组最后一个块会把第 201 行写到第二组首行。在这两个上游例子的指针下，字节地址为 270073856。即使两次写入的数值恰好相同，也有竞争。
+
+[Spill.lean](Hcu/Gfx/Spill.lean) 的 `alias_if_unclipped` 给出块高 64、128、256 时的反例。接着在 gfx938 的 BF16 prefetch 函数上走另一条验证路径。使用 ELF 函数体从入口执行 128 个工作组。实参为 4 组掩码、每块 256 线程和 32768 字节动态 LDS。前两组执行完整的 `Gfx.Correct`，后两组从实际掩码访存读到零且逐包保持原值。证明覆盖所有允许的调度和输出包互斥。设备数值与 Lean 的符号点积分别验证，所依赖的指令、ABI 和存储模型与双专家版本相同。新增 16 面板的幂二倒数路径也使用约定的指令结果。
+
+|掩码|动态 wave MMAC 数|第二组首元素|设备逐元素核对|
+|---|---:|---|---:|
+|200,0,0,0|1,048,576|原值 0x7fc1|3,276,800|
+|200,200,0,0|2,097,152|来自第二组的 4096 项点积，设备值 0x4600|3,276,800|
+
+从 hcu 目录执行 `python -m hcu_verify.spill --out hygon_tmp/spill-replay`，使用新目录。重建的两个 Lean 定理保留在输出中。`tools/accept.py --deepgemm` 会同时重放[设备记录](tests/deepgemm/spill.txt)。所有公开输入都在仓内。设备复测用 [run.cpp](examples/masked/run.cpp) 和 `bash examples/masked/run.sh spill`，先按原流程构建并确认指定卡空闲。B 全为 1，A 各组分别为 1、2、3、4。输入、掩码、输出前后各 64 行保护区均复查，未观察到错误和非活动区改写。这两例只覆盖上述具体形状和掩码。
+
 ## 本版验收边界
 
 [复现入口](README.md)覆盖三个受限程序、公开 DeepGEMM 两种内核、实机 FlashAttention 和布局、同步探针。先区分三类结论。实测记录只说明特定二进制和输入的表现。公开 DeepGEMM 的九次启动分别用 Python 和 Lean 执行所有工作组。Lean 自行译码 ELF 指令字，执行后才与外部任务表比对。只有完成了某一层的证明才在该层记为通过。

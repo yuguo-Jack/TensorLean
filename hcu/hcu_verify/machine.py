@@ -68,7 +68,7 @@ def source(data, launches, small):
             )
             jobs.append(tuple(job))
         shape = f"⟨{m},{n // 256},{k // 128},{v},{w},{grid}⟩"
-        lines.append(f"def input{idx} : Input := ⟨{shape},{str(bool(small)).lower()}⟩")
+        lines.append(f"def input{idx} : Input := ⟨{shape},{str(bool(small)).lower()},false⟩")
         lines.append(f"def jobs{idx} : List Tile := {jobs}")
         args = f"program input{idx} jobs{idx}"
         checks.append("check " + args)

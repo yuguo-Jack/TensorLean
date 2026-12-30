@@ -52,7 +52,7 @@ theorem protectedRead {n : Nat} (timing : PingPong.Schedule n) {g h r s k t : Na
    PingPong.reuse timing later valid ((sameVector hr hs hk ht).mp alias).1⟩
 
 -- One 32-column permutation per B slab. No finite K enumeration.
-theorem packed {n j k : Nat} (width : n = 256 ∨ n = 512) (col : j < n) :
+theorem packed {n j k : Nat} (width : n = 256 ∨ n = 512 ∨ n = 4096) (col : j < n) :
     unpack n (pack n j k) = (j,k) ∧
     ∀ depth, k < 128*depth → pack n j k < n*(128*depth) := by
   have ord := order.1 ⟨j%32, by omega⟩
@@ -60,7 +60,7 @@ theorem packed {n j k : Nat} (width : n = 256 ∨ n = 512) (col : j < n) :
   have hs := ord.1
   have inv := ord.2
   let q := 32*(j/32) + shuffle (j%32)
-  have qsmall : q < n := by unfold q; rcases width with rfl | rfl <;> omega
+  have qsmall : q < n := by unfold q; rcases width with rfl | rfl | rfl <;> omega
   let u := k/32*(n/16)+q/16
   let y := u*4+k%32/8
   let z := y*16+q%16
@@ -71,11 +71,11 @@ theorem packed {n j k : Nat} (width : n = 256 ∨ n = 512) (col : j < n) :
   have back : p/512 % (n/16)*16 + p/8%16 = q := by
     rw [p512,p8]
     unfold z u
-    rcases width with rfl | rfl <;> omega
+    rcases width with rfl | rfl | rfl <;> omega
   have group : p/512/(n/16) = k/32 := by
     rw [p512]
     unfold u
-    rcases width with rfl | rfl <;> omega
+    rcases width with rfl | rfl | rfl <;> omega
   have small : q%32 = shuffle (j%32) := by unfold q; omega
   have upper : q/32 = j/32 := by unfold q; omega
   change unpack n p = (j,k) ∧ ∀ depth, k < 128*depth → p < n*(128*depth)
@@ -88,7 +88,7 @@ theorem packed {n j k : Nat} (width : n = 256 ∨ n = 512) (col : j < n) :
     omega
   · intro depth hk
     unfold p z y u
-    rcases width with rfl | rfl <;> omega
+    rcases width with rfl | rfl | rfl <;> omega
 
 -- Barrier abstraction. pos w is the number of arrivals of wave w.
 -- No wave may get more than one event ahead of the group release count.
@@ -175,7 +175,7 @@ def Safe (s : Grid.Shape) (ts : List Grid.Tile) : Prop :=
             ∀ t, Step st t → 5*n - mass t < 5*n - mass st
 
 theorem certify {s : Grid.Shape} {ts : List Grid.Tile}
-    (ok : Grid.gridOK s ts = true) (width : 256*s.panels = 256 ∨ 256*s.panels = 512) :
+    (ok : Grid.gridOK s ts = true) (width : 256*s.panels = 256 ∨ 256*s.panels = 512 ∨ 256*s.panels = 4096) :
     Safe s ts := by
   refine ⟨Grid.certify ok,?_,?_,?_,?_⟩
   · intro j k hj hk

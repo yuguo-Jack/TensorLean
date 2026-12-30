@@ -1,0 +1,5 @@
+608cf22bf1080cc17ed832f3add56f4a85a3a53ea00e0ea6b83f4e41f7192c8a  kernel.co
+6dac007b2018270c654dd19efa29390ac5ec9112986af622309389c07b0898d1  probe
+entry=_ZN8deepgemm53grouped_bf16_gemm_nt_masked_bm64_bn256_bk128_prefetch60grouped_bf16_gemm_nt_masked_bm64_bn256_bk128_prefetch_kernelEPK14__hip_bfloat16S3_PS1_PKiiiiiiii grid=128 block=256 dynamic_lds=32768
+rows=200,0,0,0 cells=3276800 D[1,0,0]=7fc1 bad=0 inactive_changed=0 inputs=ok guards=ok
+rows=200,200,0,0 cells=3276800 D[1,0,0]=4600 bad=0 inactive_changed=0 inputs=ok guards=ok

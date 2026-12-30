@@ -75,7 +75,7 @@ def Launch (s : Grid.Shape) (ts : List Grid.Tile) (ps : List Phase) : Prop :=
 theorem launch {s : Grid.Shape} {ts : List Grid.Tile} {ps : List Phase}
     (grid : Grid.gridOK s ts = true) (width : 256*s.panels = 256 ∨ 256*s.panels = 512)
     (ok : accepts s.depth ps = true) : Launch s ts ps :=
-  ⟨Memory.certify grid width,certify ok⟩
+  ⟨Memory.certify grid (width.imp_right Or.inl),certify ok⟩
 
 -- Connect the source and prefetch register recurrence to the measured
 -- physical slots, rather than assuming a ping-pong schedule.

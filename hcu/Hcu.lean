@@ -19,6 +19,7 @@ import Hcu.Check.Store
 import Hcu.Check.Writeback
 import Hcu.Gfx.Decode
 import Hcu.Gfx.Correct
+import Hcu.Gfx.Spill
 import Hcu.Check.Flow
 import Hcu.Check.Raw
 import Hcu.Check.Synchrony

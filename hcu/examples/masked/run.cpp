@@ -37,11 +37,67 @@ constexpr Shape cases[] = {{64,256,128,0,64}, {65,256,128,1,65},
     {129,512,640,129,67}, {96,256,4096,79,17},
     {127,512,256,127,113}, {191,256,512,159,190}};
 
+// #492 / #514, with distinct exact products for every expert. A and D
+// have room for a whole stray tile even after the final expert. A zero
+// B component is unnecessary: the reference is independent of packing.
+static int spill(hipFunction_t func) {
+    int e=4, m=200, n=4096, k=4096, tiles=n/256, zero=0;
+    const size_t guard=64*n;
+    std::vector<B> a((e*m+64)*k, bf(-1)), b(e*n*k, bf(1));
+    std::vector<B> d(e*m*n+2*guard), check;
+    for (int g=0; g<e; ++g)
+        std::fill_n(a.begin()+g*m*k,m*k,bf(g+1));
+    B *da,*db,*base;
+    int *dm;
+    HIP(hipMalloc(&da,2*a.size()));
+    HIP(hipMalloc(&db,2*b.size()));
+    HIP(hipMalloc(&base,2*d.size()));
+    HIP(hipMalloc(&dm,4*sizeof(int)));
+    HIP(hipMemcpy(da,a.data(),2*a.size(),hipMemcpyHostToDevice));
+    HIP(hipMemcpy(db,b.data(),2*b.size(),hipMemcpyHostToDevice));
+    B *out=base+guard;
+    for (int active : {1,2}) {
+        int mask[]={m,active==2 ? m : 0,0,0}, copy[4];
+        void *args[]={&da,&db,&out,&dm,&e,&m,&n,&k,&tiles,&zero,&zero};
+        HIP(hipMemcpy(dm,mask,sizeof mask,hipMemcpyHostToDevice));
+        std::fill(d.begin(),d.end(),0x7fc1);
+        HIP(hipMemcpy(base,d.data(),2*d.size(),hipMemcpyHostToDevice));
+        HIP(hipModuleLaunchKernel(func,128,1,1,256,1,1,32768,nullptr,args,nullptr));
+        HIP(hipDeviceSynchronize());
+        HIP(hipMemcpy(d.data(),base,2*d.size(),hipMemcpyDeviceToHost));
+        HIP(hipMemcpy(copy,dm,sizeof mask,hipMemcpyDeviceToHost));
+        if (std::memcmp(mask,copy,sizeof mask)) return 3;
+        check.resize(a.size());
+        HIP(hipMemcpy(check.data(),da,2*a.size(),hipMemcpyDeviceToHost));
+        if (check!=a) return 3;
+        check.resize(b.size());
+        HIP(hipMemcpy(check.data(),db,2*b.size(),hipMemcpyDeviceToHost));
+        if (check!=b) return 3;
+        for (size_t i=0;i<guard;++i)
+            if (d[i]!=0x7fc1 || d[d.size()-1-i]!=0x7fc1) return 3;
+        int bad=0, changed=0;
+        for (int g=0; g<e; ++g) for (int i=0; i<m*n; ++i) {
+            B got=d[guard+g*m*n+i];
+            if (g<active) bad+=got!=bf((g+1)*k);
+            else changed+=got!=0x7fc1;
+        }
+        printf("rows=200,%d,0,0 cells=%d D[1,0,0]=%04x bad=%d inactive_changed=%d inputs=ok guards=ok\n",
+               mask[1],e*m*n,d[guard+m*n],bad,changed);
+        if (bad || changed) return 1;
+    }
+    HIP(hipFree(da));
+    HIP(hipFree(db));
+    HIP(hipFree(base));
+    HIP(hipFree(dm));
+    return 0;
+}
+
 int main(int argc, char **argv) {
     if (argc != 4 || !getenv("HIP_VISIBLE_DEVICES")) return 2;
     const bool holdout = std::strcmp(argv[3], "holdout") == 0;
     const bool persistent = std::strcmp(argv[3], "persistent") == 0;
-    if (!persistent && !holdout && std::strcmp(argv[3], "base")) return 2;
+    const bool wide = std::strcmp(argv[3], "spill") == 0;
+    if (!wide && !persistent && !holdout && std::strcmp(argv[3], "base")) return 2;
     std::ifstream stream(argv[1], std::ios::binary);
     std::vector<char> data((std::istreambuf_iterator<char>(stream)), {});
     if (data.size() < 64 || stream.bad()) return 2;
@@ -53,12 +109,17 @@ int main(int argc, char **argv) {
     HIP(hipGetDeviceProperties(&prop, 0));
     if (std::strncmp(prop.gcnArchName, "gfx938", 6)) return 2;
     // Exercise grid-stride updates within and across experts in a single CTA.
-    int grid = persistent ? 1 : 2*prop.multiProcessorCount;
+    int grid = wide ? 128 : (persistent ? 1 : 2*prop.multiProcessorCount);
     hipModule_t module;
     hipFunction_t func;
     HIP(hipModuleLoadData(&module, data.data()));
     HIP(hipModuleGetFunction(&func, module, argv[2]));
     printf("entry=%s grid=%d block=256 dynamic_lds=32768\n", argv[2],grid);
+    if (wide) {
+        int result = spill(func);
+        HIP(hipModuleUnload(module));
+        return result;
+    }
     const int begin = persistent ? 6 : (holdout ? 4 : 0);
     const int end = persistent ? 8 : (holdout ? 6 : 4);
     for (int id=begin; id<end; ++id) {

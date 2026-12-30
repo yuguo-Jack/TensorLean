@@ -19,7 +19,7 @@ def lanes (w : Wave) (r lit : Nat) (wide : Bool) : Result Vec := do
       z := z.set! l (.num (x+U*y))
   return z
 
--- Exact bit patterns for the two positive power-of-two panel divisors
+-- Exact bit patterns for the three positive power-of-two panel divisors
 -- admitted by the launch checker. Other inputs cannot use this rule.
 def divALU (o x y : Nat) : Result Nat := do
   match o,x,y with
@@ -31,6 +31,10 @@ def divALU (o x y : Nat) : Result Nat := do
   | 5,0x4f7ffffe,0x3f000000 => return 0x4efffffe
   | 0x10007,0x4f7ffffe,_ => return U-512
   | 0x10007,0x4efffffe,_ => return U/2-256
+  | 0x10006,16,_ => return 0x41800000
+  | 0x10023,0x41800000,_ => return 0x3d800000
+  | 5,0x4f7ffffe,0x3d800000 => return 0x4d7ffffe
+  | 0x10007,0x4d7ffffe,_ => return U/16-32
   | _,_,_ => throw s!"unsupported panel conversion op={o} x={x} y={y}"
 
 def op3 (o l x y z : Nat) : Result Nat := do

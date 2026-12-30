@@ -17,6 +17,11 @@ def bits (v : Int) (m : Nat := U) := (v % (m : Int)).toNat
 structure Input where
   shape : Shape
   small : Bool
+  -- Only the first two masks may be nonempty. The extra two groups
+  -- reproduce both upstream BF16 tail-spill launches.
+  trailingEmpty : Bool
+
+def Input.groups (a : Input) := if a.trailingEmpty then 4 else 2
 
 def Input.n (a : Input) := 256*a.shape.panels
 def Input.k (a : Input) := 128*a.shape.depth
@@ -88,13 +93,14 @@ def inputWord (a : Input) (addr : Nat) : Result Nat := do
   unless addr%4 == 0 do throw "unaligned SGPR load"
   if addr == base 5 then return s.left
   if addr == base 5+4 then return s.right
+  if a.trailingEmpty && (addr == base 5+8 || addr == base 5+12) then return 0
   unless base 1 ≤ addr && addr ≤ base 1+64 do throw "kernarg bounds"
   let off := (addr-base 1)/4
   if off < 8 then
     let ptr := base (2+off/2)
     return if off%2 == 0 then ptr%U else ptr/U
   match off with
-  | 8 => return 2
+  | 8 => return a.groups
   | 9 => return s.m
   | 10 => return a.n
   | 11 => return a.k

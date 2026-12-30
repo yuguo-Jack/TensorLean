@@ -33,7 +33,7 @@ def complete (a : Input) (m : Memory) : Bool :=
 
 def conforms (a : Input) (jobs : List Tile) (m : Memory) : Bool :=
   decide (m.jobs = jobs) && gridOK a.shape m.jobs &&
-  (a.n == 256 || a.n == 512) && a.k ≤ 4096 &&
+  (a.n == 256 || a.n == 512 || a.n == 4096) && a.k ≤ 4096 &&
   m.mmacs == jobs.length*4*a.k && m.barriers == jobs.length*(a.shape.depth+1) &&
   complete a m && Order.audit a.shape.grid m.barriers m.rounds
 
@@ -88,7 +88,8 @@ theorem certify {ws a jobs} (done : check ws a jobs = true) : Correct ws a jobs 
     simp only [conforms,Bool.and_eq_true,Bool.or_eq_true,decide_eq_true_eq,beq_iff_eq] at done
     obtain ⟨⟨⟨⟨⟨⟨⟨eq,grid⟩,width⟩,bound⟩,mm⟩,bar⟩,all⟩,audit⟩ := done
     rw [eq] at grid
-    refine ⟨m,run,allSchedules run,eq,mm,bar,Order.certify audit,Masked.Memory.certify grid width,SmallDot.exactDot grid bound,?_⟩
+    have width' : a.n = 256 ∨ a.n = 512 ∨ a.n = 4096 := or_assoc.mp width
+    refine ⟨m,run,allSchedules run,eq,mm,bar,Order.certify audit,Masked.Memory.certify grid width',SmallDot.exactDot grid bound,?_⟩
     intro e r c he hr hc
     have h := coverage a m all e r c he hr hc
     refine ⟨h,?_⟩
