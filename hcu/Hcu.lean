@@ -7,6 +7,8 @@ import Hcu.Check.MaskedLoop
 import Hcu.Check.MaskedGrid
 import Hcu.Check.MaskedMemory
 import Hcu.Check.Layout
+import Hcu.Check.LayoutGrid
+import Hcu.Check.LayoutISA
 import Hcu.Check.Epoch
 import Hcu.Check.Butterfly
 import Hcu.Check.Exchange

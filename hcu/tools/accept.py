@@ -86,6 +86,9 @@ def main():
         if results["dispatch"] != verify(target / "dispatch", replay=True):
             raise SystemExit("dispatch replay mismatch")
         from examples.mmac import arithmetic
+        from hcu_verify import layout
+
+        layout_result = layout.verify()
 
         numeric = archived()
         capture = arithmetic.archive()
@@ -134,6 +137,7 @@ def main():
             if path.suffix in (".lean", ".py")
         )
     if args.deepgemm:
+        sources.append(ROOT / "examples/layout/layout.hip")
         sources.extend(
             ROOT / "examples/mmac" / ("arithmetic." + ext)
             for ext in ("py", "cpp", "sh")
@@ -153,6 +157,7 @@ def main():
     if args.deepgemm:
         receipt["cancellation"] = numeric
         receipt["mmac_fp32"] = single
+        receipt["layout"] = layout_result
         receipt["protocol"] = protocol()
         if args.upstream:
             receipt["grid_bounds"] = {

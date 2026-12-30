@@ -239,6 +239,8 @@ python -m hcu_verify.round_bounds hygon_tmp/masked/rounds.json
 
 不接卡可执行 `python examples/protocol/check.py --archived`。它校验[已提交的设备代码、反汇编和日志](tests/protocol/)，检查直接写入 LDS、DS 屏障、B 的部分等待和 small_m 描述符对照。六种模式各四轮。离线验收 `--deepgemm` 会把校验结果写入收据的 `protocol` 字段。重新上卡需编译主机程序。
 
+布局探针的离线入口是 `python -m hcu_verify.layout`。它校验 189 组预期日志与实测摘要、两个大索引、三个函数的完整符号字节及 Lean 证明。添加 `--image` 会对比重新编译的三个符号，编译器变化可能导致不匹配。
+
 以下命令在带 DTK 的 Linux 环境中执行。编译时屏蔽设备。两条实际运行命令各自需要复查空卡。若本地运行检查器，将相应目录按相同路径同步回来。
 
 ```sh
@@ -246,7 +248,10 @@ source /opt/dtk/env.sh
 mkdir -p hygon_tmp/layout
 HIP_VISIBLE_DEVICES=-1 hipcc -std=c++17 --offload-arch=gfx938 -O3 examples/layout/layout.hip -o hygon_tmp/layout/probe
 HIP_VISIBLE_DEVICES=${IDLE_DEVICE:?} hygon_tmp/layout/probe > hygon_tmp/layout/run.txt
-python -m hcu_verify.layout hygon_tmp/layout/run.txt
+/opt/dtk/aillvm/bin/llvm-objcopy --dump-section .hip_fatbin=hygon_tmp/layout/obj.bundle hygon_tmp/layout/probe hygon_tmp/layout/inspect
+clang-offload-bundler --type=o --unbundle --targets=hipv4-amdgcn-amd-amdhsa--gfx938 \
+    --input=hygon_tmp/layout/obj.bundle --output=hygon_tmp/layout/probe.co
+python -m hcu_verify.layout hygon_tmp/layout/run.txt --image hygon_tmp/layout/probe.co
 
 bash examples/protocol/build.sh
 HIP_VISIBLE_DEVICES=${IDLE_DEVICE:?} hygon_tmp/protocol/probe > hygon_tmp/protocol/run.txt
