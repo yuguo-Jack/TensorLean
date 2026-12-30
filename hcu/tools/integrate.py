@@ -1,4 +1,5 @@
 """Build the real upstream Spec dependencies and elaborate the HCU adapter."""
+
 import os
 import sys
 from pathlib import Path
@@ -13,10 +14,30 @@ def main():
     if versions[0] != versions[1]:
         raise SystemExit(f"Lean toolchain mismatch: {versions}")
     subprocess.run(["lake", "build", "Hcu"], cwd=HCU, check=True)
-    subprocess.run(["lake", "build", "Spec.SpecDefinition", "Spec.Attribute"],
-                   cwd=UPSTREAM, check=True)
+    subprocess.run(
+        [
+            "lake",
+            "build",
+            "Spec.SpecDefinition",
+            "Spec.Attribute",
+            "Reconstruct.Numerics.Fold",
+            "Reconstruct.Numerics.StandardModel",
+            "Spec.Numerics.FloatFormat",
+        ],
+        cwd=UPSTREAM,
+        check=True,
+    )
     env = os.environ.copy()
     env["LEAN_PATH"] = str(HCU / ".lake/build/lib/lean")
+    numeric = (HCU / "integration/Accumulation.lean").read_text(encoding="utf8")
+    subprocess.run(
+        ["lake", "env", "lean", "--stdin"],
+        input=numeric,
+        encoding="utf8",
+        cwd=UPSTREAM,
+        env=env,
+        check=True,
+    )
     # Check both the general refinement and its application to the shipped
     # machine words. Source is regenerated from the known fixture, not a run.
     sys.path.insert(0, str(HCU))
@@ -39,9 +60,16 @@ theorem copy33_tensorlean {x y : Nat} (layout : Hcu.Copy.Layout 64 x y)
   Hcu.Copy.Upstream.refines result layout m order perm
 #print axioms copy33_tensorlean
 """
-    subprocess.run(["lake", "env", "lean", "--stdin"], input=source, encoding="utf8",
-                   cwd=UPSTREAM, env=env, check=True)
+    subprocess.run(
+        ["lake", "env", "lean", "--stdin"],
+        input=source,
+        encoding="utf8",
+        cwd=UPSTREAM,
+        env=env,
+        check=True,
+    )
     from hcu_verify.kernels import proof
+
     adapters = (HCU / "integration/KernelSpecs.lean").read_text(encoding="utf8")
     for name, ns in [("tile", "Tile32"), ("pingpong", "PingPong")]:
         blob = bytes.fromhex((HCU / f"tests/{name}.hex").read_text())
@@ -51,8 +79,14 @@ theorem copy33_tensorlean {x y : Nat} (layout : Hcu.Copy.Layout 64 x y)
 #check @Hcu.{ns}.Upstream.refines image result
 #print axioms Hcu.{ns}.Upstream.refines
 """
-        subprocess.run(["lake", "env", "lean", "--stdin"], input=source, encoding="utf8",
-                       cwd=UPSTREAM, env=env, check=True)
+        subprocess.run(
+            ["lake", "env", "lean", "--stdin"],
+            input=source,
+            encoding="utf8",
+            cwd=UPSTREAM,
+            env=env,
+            check=True,
+        )
 
 
 if __name__ == "__main__":

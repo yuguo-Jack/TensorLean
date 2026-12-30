@@ -1,4 +1,5 @@
 """Independent record-level diagnostics. No successful diagnostic confers proof status."""
+
 from fractions import Fraction
 
 from . import Unsupported
@@ -21,8 +22,9 @@ def dispatch(program, record):
         need(key in record, f"missing dispatch {key}")
         insist(program[key] == record[key], f"dispatch {key} differs from ELF")
     need(record.get("bytes") is not None, "runtime object copy length unavailable")
-    insist(record["bytes"] >= program["file_offset"] + program["size"],
-           "loaded range truncates code")
+    insist(
+        record["bytes"] >= program["file_offset"] + program["size"], "loaded range truncates code"
+    )
 
 
 def mask(initial, transitions):
@@ -48,9 +50,11 @@ def footprint(stores, capacity, mode="global"):
     need(capacity is not None, "allocation bounds unavailable")
     occupied = {}
     for pc, addr, width in stores:
-        insist(0 < width and 0 <= addr <= capacity-width,
-               f"{pc:#x}: [{addr},{addr+width}) outside {capacity} bytes")
-        for b in range(addr, addr+width):
+        insist(
+            0 < width and 0 <= addr <= capacity - width,
+            f"{pc:#x}: [{addr},{addr + width}) outside {capacity} bytes",
+        )
+        for b in range(addr, addr + width):
             insist(b not in occupied, f"byte {b} written by {occupied.get(b)} and {pc}")
             occupied[b] = pc
 
@@ -60,13 +64,15 @@ def versions(writes, reads, complete=True, visible=True):
     need(complete, "partial counter cannot identify the completed request")
     need(visible, "no inter-wave publication rule")
     for gen, start, end in reads:
-        candidates = [(t, g) for g, t in writes if g%2 == gen%2 and t < start]
+        candidates = [(t, g) for g, t in writes if g % 2 == gen % 2 and t < start]
         need(candidates, f"no known writer before generation {gen}")
         t, source = max(candidates)
         insist(source == gen, f"read {gen} selected stale generation {source} at {t}")
         for other, t in writes:
-            insist(other%2 != gen%2 or not start <= t <= end,
-                   f"read {gen} overlaps overwrite by {other} at {t}")
+            insist(
+                other % 2 != gen % 2 or not start <= t <= end,
+                f"read {gen} overlaps overwrite by {other} at {t}",
+            )
 
 
 def progress(blocked, external):
@@ -84,16 +90,19 @@ def dot(terms, i, j, k, observed, tolerance, local_bounds):
     need(observed is not None, "special value outside finite arithmetic domain")
     total = 0
     for index, (a, b) in enumerate(terms):
-        insist(a[:2] == (i,index) and b[:2] == (index,j),
-               f"D[{i},{j}] k={index}: A{a[:2]}, B{b[:2]}")
-        total += a[2]*b[2]
+        insist(
+            a[:2] == (i, index) and b[:2] == (index, j), f"D[{i},{j}] k={index}: A{a[:2]}, B{b[:2]}"
+        )
+        total += a[2] * b[2]
     error = abs(Fraction(observed) - total)
     insist(error <= tolerance, f"D[{i},{j}] exact error {error} exceeds {tolerance}")
     for index in range(k):
         need(index in local_bounds, f"D[{i},{j}] missing rounding bound at k={index}")
         insist(local_bounds[index] >= 0, f"negative error budget at k={index}")
-    need(sum(local_bounds[index] for index in range(k)) <= tolerance,
-         "composed error budget does not establish tolerance")
+    need(
+        sum(local_bounds[index] for index in range(k)) <= tolerance,
+        "composed error budget does not establish tolerance",
+    )
 
 
 def coverage(rows, recorded, supported, preserved):
@@ -106,8 +115,10 @@ def coverage(rows, recorded, supported, preserved):
         seen.add(pc)
         need(rows[pc].op in supported, f"missing rule for {rows[pc].op} at {pc:#x}")
         edges = rows[pc].edges()
-        insist(pc in recorded and sorted(edges) == sorted(recorded[pc]),
-               f"CFG successors inconsistent at {pc:#x}")
+        insist(
+            pc in recorded and sorted(edges) == sorted(recorded[pc]),
+            f"CFG successors inconsistent at {pc:#x}",
+        )
         todo.extend(edges)
     need(preserved, "loop preservation obligation remains open")
     insist(seen == set(recorded), "extra unreachable instruction records")

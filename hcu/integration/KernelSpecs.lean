@@ -66,7 +66,7 @@ theorem refines {p : List Nat} (ok : Correct p) {n : Nat}
                       else t.atOp true (g.val+1) .readPrev) ∧
       ∀ (w : Fin n) (j : Fin 64), Reads s g.val i.val w.val j.val →
         x w j = (spec n).f_math () x g i := by
-  obtain ⟨s,wr,gate,rd,orig,_⟩ := (ok.2 n valid).2.2.2 g.val i.val g.isLt i.isLt |>.2.2.2.2 t
+  obtain ⟨s,wr,gate,rd,_,orig,_⟩ := (ok.2 n valid).2.2.2 g.val i.val g.isLt i.isLt |>.2.2.2.2 t
   refine ⟨s,wr,gate,rd,?_⟩
   intro w j h
   obtain ⟨a,b⟩ := (orig _ _).mp h

@@ -23,8 +23,10 @@ static float bf(uint16_t x) {
     return f;
 }
 
+#include "scan.hpp"
+
 int main(int argc, char **argv) {
-    if (argc != 2 || !getenv("HIP_VISIBLE_DEVICES")) return 2;
+    if ((argc != 2 && (argc != 3 || std::strcmp(argv[2],"scan"))) || !getenv("HIP_VISIBLE_DEVICES")) return 2;
     std::ifstream stream(argv[1], std::ios::binary);
     std::vector<char> data((std::istreambuf_iterator<char>(stream)), {});
     if (data.size() < 64 || stream.bad()) return 2;
@@ -46,6 +48,14 @@ int main(int argc, char **argv) {
     HIP(hipMalloc(&x, len*2));
     HIP(hipMalloc(&y, len*2));
     HIP(hipMalloc(&base, output.size()*4));
+    if (argc == 3) {
+        int rc=scan(func,x,y,base);
+        HIP(hipFree(x));
+        HIP(hipFree(y));
+        HIP(hipFree(base));
+        HIP(hipModuleUnload(module));
+        return rc;
+    }
     float *d = base+1;
     uint32_t rng = 1789;
     auto random = [&]() {

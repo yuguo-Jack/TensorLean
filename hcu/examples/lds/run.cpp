@@ -24,16 +24,16 @@ int main(int argc, char **argv) {
     hipFunction_t func;
     HIP(hipModuleLoadData(&module, data.data()));
     HIP(hipModuleGetFunction(&func, module, "pingpong"));
-    constexpr unsigned capacity = 64*17;
+    constexpr unsigned capacity = 64*257;
     std::vector<unsigned> input(capacity), output(capacity+2), check(capacity);
     unsigned *x, *base;
     HIP(hipMalloc(&x, input.size()*sizeof(unsigned)));
     HIP(hipMalloc(&base, output.size()*sizeof(unsigned)));
     unsigned *y = base + 1;
-    for (unsigned n : {0u, 1u, 2u, 3u, 4u, 5u, 17u}) {
+    for (unsigned n : {0u, 1u, 2u, 3u, 4u, 5u, 7u, 8u, 9u, 17u, 257u}) {
         for (unsigned seed = 0; seed < 8; ++seed) {
             for (unsigned j = 0; j < capacity; ++j)
-                input[j] = 0x10000000u | (seed << 20) | (n << 12) | j;
+                input[j] = 0x10000000u | (seed << 25) | (n << 15) | j;
             HIP(hipMemcpy(x, input.data(), capacity*sizeof(unsigned), hipMemcpyHostToDevice));
             HIP(hipMemset(base, 0xff, output.size()*sizeof(unsigned)));
             void *args[] = {&x, &y, &n};

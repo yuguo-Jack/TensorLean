@@ -118,3 +118,22 @@ theorem checked {words : List Nat} (h : lift words = some standard) : Correct wo
   · rw [values a b hw hs,r,c]
 
 end Hcu.Tile32
+
+namespace Hcu.Tile32
+
+-- Distinguish a successfully decoded wrong store schedule from an
+-- unsupported operand. The claim refuted here is the profile including
+-- byte displacement and source component, not arbitrary GEMM semantics.
+def badStores (words : List Nat) : Bool :=
+  match lift words with
+  | none => false
+  | some p => decide (p.stores ≠ standard.stores)
+
+theorem refute {words : List Nat} (h : badStores words = true) : ¬ Correct words := by
+  rintro ⟨p,run,stores,_⟩
+  unfold badStores at h
+  rw [run] at h
+  have wrong : p.stores ≠ standard.stores := of_decide_eq_true h
+  exact wrong stores
+
+end Hcu.Tile32

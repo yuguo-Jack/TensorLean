@@ -1,4 +1,5 @@
-"""Create an offline test input from a self-built Copy33 ELF; never execute fixtures."""
+"""Create an offline test input from a self-built ELF; never execute fixtures."""
+
 from hashlib import sha256
 from io import BytesIO
 from pathlib import Path
@@ -18,8 +19,10 @@ def redact(image):
     if section["sh_flags"] & 2 or end > len(image):
         raise ValueError("expected a non-allocated comment")
     for seg in elf.iter_segments():
-        if seg["p_type"] == "PT_LOAD" and seg["p_offset"] < end and (
-            seg["p_offset"] + seg["p_filesz"] > start
+        if (
+            seg["p_type"] == "PT_LOAD"
+            and seg["p_offset"] < end
+            and (seg["p_offset"] + seg["p_filesz"] > start)
         ):
             raise ValueError("comment intersects loadable data")
     return image[:start] + bytes(size) + image[end:]
@@ -29,14 +32,34 @@ def fixture():
     return bytes.fromhex(PATH.read_text(encoding="ascii"))
 
 
+ORIGINALS = {
+    "copy33": ORIGINAL,
+    "tile": "8b5a2fde21a383d45c172d42d8ef1e7a77b4ecc0a08f0641bb3c2587a8f21f0c",
+    "pingpong": "7eb659e5524dcef102031d67221dae572998183bd133fb2fe665e513dd396d37",
+}
+
+
 if __name__ == "__main__":
     if len(sys.argv) == 1:
-        dest = PATH.parent.parent / "hygon_tmp" / "fixture.co"
-        dest.parent.mkdir(exist_ok=True)
-        dest.write_bytes(fixture())
-        print(dest)
+        for name in ORIGINALS:
+            dest = (
+                PATH.parent.parent
+                / "hygon_tmp"
+                / ("fixture.co" if name == "copy33" else "fixture-" + name + ".co")
+            )
+            dest.parent.mkdir(exist_ok=True)
+            data = bytes.fromhex(PATH.with_name(name + ".hex").read_text(encoding="ascii"))
+            if dest.exists() and dest.read_bytes() != data:
+                raise SystemExit(f"refusing to overwrite {dest}")
+            dest.write_bytes(data)
+            print(dest)
     else:
-        original = Path(sys.argv[1]).read_bytes()
-        if sha256(original).hexdigest() != ORIGINAL or redact(original) != fixture():
-            raise SystemExit("object differs from the first capture")
-        print("Original SHA256 and every byte outside .comment verified.")
+        for filename in sys.argv[1:]:
+            original = Path(filename).read_bytes()
+            digest = sha256(original).hexdigest()
+            name = next((k for k, v in ORIGINALS.items() if v == digest), None)
+            if not name or redact(original) != bytes.fromhex(
+                PATH.with_name(name + ".hex").read_text()
+            ):
+                raise SystemExit(f"{filename} differs from the first capture")
+            print(f"{name} original SHA256 and every byte outside .comment verified.")

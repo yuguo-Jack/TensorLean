@@ -224,6 +224,7 @@ def Correct (ws : List Nat) : Prop :=
       slot g lane + 4 ≤ 512 ∧
       ∀ t : Clock ws n, ∃ s : Schedule n, s.write = t.write ∧ s.gate = t.gate ∧
         s.read g = (if g+1 = n then t.atOp true g .readLast else t.atOp true (g+1) .readPrev) ∧
+        s.done g = (if g+1 = n then t.complete g .readLast else t.complete (g+1) .readPrev) ∧
         (∀ w i, Reads s g lane w i ↔ w = g ∧ i = (lane+1)%64) ∧
         ∀ h, g < h → h < n → h%2 = g%2 → s.done g < s.write h
 
@@ -236,7 +237,7 @@ theorem checked (h : Paths ws) : Correct ws := by
   refine ⟨fun c => headers h size hl c hg,eq,small,?_,?_⟩
   · rw [slot_eq _ _ hl]; exact (coverage g lane hl).1
   intro t
-  exact ⟨schedule h t,rfl,rfl,rfl,origin _ hg lane,fun _ lt valid same =>
+  exact ⟨schedule h t,rfl,rfl,rfl,rfl,origin _ hg lane,fun _ lt valid same =>
     reuse _ lt valid same.symm⟩
 
 end Hcu.PingPong
