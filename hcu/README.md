@@ -100,6 +100,7 @@ python tools/integrate.py
 source /opt/dtk/env.sh
 bash examples/copy/build.sh
 bash examples/mmac/build.sh
+bash examples/mmac/build.sh f16
 bash examples/lds/build.sh
 bash examples/tile/build.sh
 bash examples/memory/build.sh
@@ -111,6 +112,7 @@ bash examples/memory/build.sh
 HIP_VISIBLE_DEVICES=${IDLE_DEVICE:?} hygon_tmp/copy/probe hygon_tmp/copy/copy33.co 33 64
 HIP_VISIBLE_DEVICES=${IDLE_DEVICE:?} hygon_tmp/copy/probe hygon_tmp/copy/copy65.co 65 128
 HIP_VISIBLE_DEVICES=${IDLE_DEVICE:?} hygon_tmp/mmac/probe hygon_tmp/mmac/basis.co > hygon_tmp/mmac/pairs.csv
+HIP_VISIBLE_DEVICES=${IDLE_DEVICE:?} hygon_tmp/mmac-f16/probe hygon_tmp/mmac-f16/basis.co > hygon_tmp/mmac-f16/pairs.csv
 HIP_VISIBLE_DEVICES=${IDLE_DEVICE:?} hygon_tmp/lds/probe hygon_tmp/lds/pingpong.co
 HIP_VISIBLE_DEVICES=${IDLE_DEVICE:?} hygon_tmp/tile/probe hygon_tmp/tile/tile.co
 HIP_VISIBLE_DEVICES=${IDLE_DEVICE:?} hygon_tmp/tile/probe hygon_tmp/tile/tile.co scan > hygon_tmp/tile/scan.csv
@@ -122,6 +124,7 @@ HIP_VISIBLE_DEVICES=${IDLE_DEVICE:?} hygon_tmp/memory/probe hygon_tmp/memory/mem
 ```sh
 python -m tests.live hygon_tmp/copy hygon_tmp/checked
 python -m hcu_verify.mmac hygon_tmp/mmac/pairs.csv
+python -m hcu_verify.mmac hygon_tmp/mmac-f16/pairs.csv
 python -m hcu_verify.flow hygon_tmp/lds/pingpong.co hygon_tmp/lds/pingpong.asm --entry pingpong
 python -m hcu_verify.kernels check pingpong hygon_tmp/lds/pingpong.co hygon_tmp/real-lds
 python -m hcu_verify.kernels replay pingpong hygon_tmp/lds/pingpong.co hygon_tmp/real-lds

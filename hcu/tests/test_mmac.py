@@ -31,6 +31,12 @@ class LayoutTest(unittest.TestCase):
             return "\n".join(rows)
 
         self.assertEqual(inspect(segment(2)), (16, 2))
+        fp16 = segment(2).replace("FFD40000", "FFD00000")
+        self.assertEqual(inspect(fp16, "f16"), (16, 2))
+        with self.assertRaises(ValueError):
+            inspect(fp16)
+        with self.assertRaises(ValueError):
+            inspect(segment(2), "f16")
         for n in (0, 1):
             with self.assertRaisesRegex(ValueError, "two explicit"):
                 inspect(segment(n))

@@ -11,7 +11,8 @@ MMAC = (0xffd40000, 0x04020d04)
 NOP = (0xbf800000,)
 
 
-def inspect(assembly):
+def inspect(assembly, precision="bf16"):
+    wanted = {"bf16": MMAC, "f16": (0xffd00000, 0x04020d04)}[precision]
     in_basis = False
     instructions = []
     for line in assembly.splitlines():
@@ -32,9 +33,9 @@ def inspect(assembly):
             if addr != prev + len(raw)*4:
                 raise ValueError(f"gap in disassembly at {addr:#x}")
         instructions.append((addr, words))
-    hits = [i for i, (_, words) in enumerate(instructions) if words == MMAC]
+    hits = [i for i, (_, words) in enumerate(instructions) if words == wanted]
     if len(hits) != 1:
-        raise ValueError("expected one known BF16 MMAC operand form")
+        raise ValueError(f"expected one known {precision} MMAC operand form")
     pos = hits[0]
     pc = instructions[pos][0] - instructions[0][0]
     gap = 0
@@ -47,5 +48,6 @@ def inspect(assembly):
 
 
 if __name__ == "__main__":
-    pc, gap = inspect(Path(sys.argv[1]).read_text(encoding="utf8"))
-    print(f"basis+{pc:#x}: {gap} explicit wait states before BF16 MMAC")
+    precision = sys.argv[2] if len(sys.argv)>2 else "bf16"
+    pc, gap = inspect(Path(sys.argv[1]).read_text(encoding="utf8"), precision)
+    print(f"basis+{pc:#x}: {gap} explicit wait states before {precision} MMAC")
