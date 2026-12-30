@@ -1,3 +1,5 @@
+import Hcu.Check.SmallDot
+import Spec.Numerics.FloatFormat
 import Hcu.Check.MaskedMemory
 import CUDA.deepgemm.src.deep_gemm.include.deep_gemm.impls.sm90_bf16_gemm
 import CUDA.deepgemm.src.deep_gemm.include.deep_gemm.impls.sm100_bf16_gemm
@@ -97,6 +99,95 @@ theorem tailMismatch :
     norm_num
   exact ⟨by decide +kernel,h.1.trans same,h.2.trans same⟩
 
+open Spec.Numerics SmallDot
+
+-- For the tested range the fp32 quantum divides one, including at zero.
+-- Work with TensorLean's explicit ties-to-even definition.
+theorem small32 (a : ℤ) (ha : a.natAbs ≤ 36864) :
+    FloatFormat.fp32.round (a : ℝ) = (a : ℝ) := by
+  let e := max (Int.log 2 |(a : ℝ)|) (-126)
+  have upper : e ≤ 23 := by
+    apply max_le _ (by decide)
+    by_cases h : a = 0
+    · simp [h]
+    have pos : (0 : ℝ) < |(a : ℝ)| := abs_pos.mpr (Int.cast_ne_zero.mpr h)
+    have below : |(a : ℝ)| < (2 : ℝ) ^ (24 : ℤ) := by
+      have b : |a| ≤ (36864 : ℤ) := by rw [abs_le]; omega
+      have c : |(a : ℝ)| ≤ (36864 : ℝ) := by exact_mod_cast b
+      exact c.trans_lt (by norm_num)
+    have lower := Int.zpow_log_le_self (b := 2) (by norm_num) pos
+    rw [Nat.cast_ofNat] at lower
+    by_contra bad
+    exact (not_le.mpr below) ((zpow_le_zpow_right₀ (by norm_num) (by omega)).trans lower)
+  let d := (23-e).toNat
+  let u := (2 : ℝ) ^ (e-23)
+  have hu : u ≠ 0 := (zpow_pos (by norm_num) _).ne'
+  have uq : u = ((2 : ℝ) ^ d)⁻¹ := by
+    unfold u
+    rw [show e-23 = -(d : ℤ) by unfold d; omega, zpow_neg, zpow_natCast]
+  have div : (a : ℝ) / u = ((a * 2^d : ℤ) : ℝ) := by
+    rw [uq,div_inv_eq_mul]
+    push_cast
+    rfl
+  have intRound (v : ℤ) : roundEven (v : ℝ) = v := by
+    simp [roundEven]
+  change u * (roundEven ((a : ℝ) / u) : ℝ) = _
+  rw [div,intRound,← div,mul_div_cancel₀ _ hu]
+
+-- This is an actual floating-point expression tree, including product rounding.
+-- Its topology and leaf order can vary with the MMAC implementation.
+def fpTree (f : ℕ → ℤ) : Tree → ℝ
+  | .zero => 0
+  | .leaf k => FloatFormat.fp32.round (f k : ℝ)
+  | .add l r => FloatFormat.fp32.round (fpTree f l + fpTree f r)
+
+theorem exact32 (f : ℕ → ℤ) (t : Tree) (n : (indices t).length ≤ 4096)
+    (bound : ∀ k ∈ indices t, (f k).natAbs ≤ 9) :
+    fpTree f t = (SmallDot.eval f id t : ℝ) := by
+  have preserves : Preserves id := fun _ _ => rfl
+  induction t with
+  | zero => simp [fpTree,SmallDot.eval]
+  | leaf k =>
+    exact small32 _ ((bound k (by simp [indices])).trans (by decide))
+  | add l r il ir =>
+    have total := (exactTree f preserves (.add l r) n bound).2
+    simp only [indices,List.length_append] at n total
+    simp only [SmallDot.eval,id_eq] at total
+    rw [fpTree,il (by omega) (fun k h => bound k (List.mem_append_left _ h)),
+      ir (by omega) (fun k h => bound k (List.mem_append_right _ h)),← Int.cast_add,
+      small32 _ (by omega)]
+    rfl
+
+theorem tensorWriteback {ts : List Grid.Tile} (ok : Memory.Safe s ts)
+    (n : 128*s.depth ≤ 4096) (active : i.val < valid s e)
+    (bound : ∀ k, k < 128*s.depth → (x.a e i k).natAbs ≤ 3 ∧ (x.b e j k).natAbs ≤ 3)
+    (t : Tree) (perm : (indices t).Perm (List.range (128*s.depth))) :
+    let acc := fpTree (term x e i j) t
+    acc = (Grid.run s ts x e i j : ℝ) ∧ |acc| ≤ 36864 ∧
+      FloatFormat.bf16.round acc = FloatFormat.bf16.round (nv90 s x e i j) ∧
+      FloatFormat.bf16.round acc = FloatFormat.bf16.round (nv100 s x e i j) := by
+  intro acc
+  have len := perm.length_eq
+  rw [List.length_range] at len
+  have closed := exactDot ok.1.1 n x e i j e.isLt i.isLt j.isLt active bound id
+    (fun _ _ => rfl) t perm
+  have eq : acc = (Grid.run s ts x e i j : ℝ) := by
+    unfold acc
+    rw [exact32 _ _ (by omega) _,closed.1]
+    intro k hk
+    obtain ⟨a,b⟩ := bound k (List.mem_range.mp (perm.mem_iff.mp hk))
+    unfold term
+    rw [Int.natAbs_mul]
+    exact Nat.mul_le_mul a b
+  have b : |Grid.run s ts x e i j| ≤ (36864 : ℤ) := by
+    have := closed.2
+    rw [abs_le]
+    omega
+  have same := (comparison s x e i j ok).mpr (fun bad => False.elim (Nat.not_le.mpr active bad))
+  rw [eq,← same.1,← same.2]
+  exact ⟨rfl,by exact_mod_cast b,rfl,rfl⟩
+
 end Hcu.Masked.NV
 #print axioms Hcu.Masked.NV.comparison
 #print axioms Hcu.Masked.NV.tailMismatch
+#print axioms Hcu.Masked.NV.tensorWriteback

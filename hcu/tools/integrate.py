@@ -107,13 +107,17 @@ def main():
     dot = (HCU / "integration/Dot.lean").read_text(encoding="utf8")
     elaborate(dot, ["Hcu.Butterfly.dot"], specs)
     masked = (HCU / "integration/Masked.lean").read_text(encoding="utf8")
-    elaborate(masked, ["Hcu.Masked.NV.comparison", "Hcu.Masked.NV.tailMismatch"], specs)
+    elaborate(
+        masked,
+        ["Hcu.Masked.NV." + n for n in ("comparison", "tailMismatch", "tensorWriteback")],
+        specs,
+    )
     layout = (HCU / "integration/Layout.lean").read_text(encoding="utf8")
     elaborate(
         layout, ["Hcu.Layout.NV." + n for n in ("packed", "both", "transposed")], specs
     )
     numeric = (HCU / "integration/Accumulation.lean").read_text(encoding="utf8")
-    elaborate(numeric, ["Hcu.Accumulation.rounded"])
+    elaborate(numeric, ["Hcu.Accumulation.rounded", "Hcu.Accumulation.groupedError"])
     # Check both the general refinement and its application to the shipped
     # machine words. Source is regenerated from the known fixture, not a run.
     from hcu_verify.analyze import analyze
