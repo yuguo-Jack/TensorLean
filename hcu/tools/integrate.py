@@ -45,6 +45,7 @@ def main():
         [
             "lake",
             "build",
+            "CUDA.flash_attention_2.src.csrc.flash_attn.src.flash_bwd_launch_template",
             "CUDA.flash_attention_3.src.hopper.flash_fwd_combine_kernel",
             "CuTe.flash_attention_4.src.flash_attn.cute.flash_fwd_combine",
             "CUDA.deepgemm.src.deep_gemm.include.deep_gemm.impls.sm90_bf16_gemm",
@@ -97,6 +98,8 @@ def main():
         ],
         specs,
     )
+    dot = (HCU / "integration/Dot.lean").read_text(encoding="utf8")
+    elaborate(dot, ["Hcu.Butterfly.dot"], specs)
     masked = (HCU / "integration/Masked.lean").read_text(encoding="utf8")
     elaborate(masked, ["Hcu.Masked.NV.comparison", "Hcu.Masked.NV.tailMismatch"], specs)
     layout = (HCU / "integration/Layout.lean").read_text(encoding="utf8")

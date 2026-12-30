@@ -8,3 +8,4 @@ import Hcu.Check.MaskedGrid
 import Hcu.Check.MaskedMemory
 import Hcu.Check.Layout
 import Hcu.Check.Epoch
+import Hcu.Check.Butterfly

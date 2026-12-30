@@ -143,21 +143,26 @@ def bind_objects(report, objects):
     }
 
 
+def collect(root):
+    logs = (root / "observations.json").read_bytes()
+    events = (root / "dispatch.json").read_bytes()
+    src = (
+        Path(__file__).resolve().parents[1] / "examples/attention/probe.py"
+    ).read_bytes()
+    report = check(json.loads(logs), json.loads(events)["traceEvents"], src)
+    objects = (root / "objects.json").read_bytes()
+    report["static"] = bind_objects(report, json.loads(objects))
+    report["inputs"] = [sha256(x).hexdigest() for x in (logs, events, objects)]
+    return report
+
+
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("action", choices=["check", "replay"])
     cli.add_argument("inputs", type=Path)
     cli.add_argument("run", type=Path)
     args = cli.parse_args()
-    logs = (args.inputs / "observations.json").read_bytes()
-    events = (args.inputs / "dispatch.json").read_bytes()
-    src = (
-        Path(__file__).resolve().parents[1] / "examples/attention/probe.py"
-    ).read_bytes()
-    report = check(json.loads(logs), json.loads(events)["traceEvents"], src)
-    objects = (args.inputs / "objects.json").read_bytes()
-    report["static"] = bind_objects(report, json.loads(objects))
-    report["inputs"] = [sha256(x).hexdigest() for x in (logs, events, objects)]
+    report = collect(args.inputs)
     files = {"report.json": encode(report)}
     if args.action == "replay":
         compare(args.run, files)

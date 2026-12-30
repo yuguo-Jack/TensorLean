@@ -90,6 +90,8 @@ def summarize(path, symbol, addr, code):
         [DUMP, "-d", "--mcpu=gfx938", "--disassemble-symbols=" + symbol, str(path)],
         text=True,
     )
+    if "dot_do_o" in symbol:
+        Path("dot-" + sha256(code).hexdigest() + ".asm").write_text(asm)
     counts = Counter()
     offsets = set()
     jumps = []
