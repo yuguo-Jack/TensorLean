@@ -1,0 +1,90 @@
+"""Check and independently replay fixed-ABI gfx938 profiles, without using a device."""
+import argparse
+from hashlib import sha256
+import json
+from pathlib import Path
+import subprocess
+
+from . import Unsupported
+from .capture import capture
+from .pipeline import Invalid, check_lean, compare, encode, save
+
+
+PROFILES = {
+    "tile": ("Tile", "Tile32", 256, [
+        "A row-major and B column-major 32x16 and 16x32 BF16, 8-byte aligned",
+        "D column-major 32x32 F32, 4-byte aligned",
+        "full-wave BF16 MMAC interpreted as an ideal integer dot, not an FP theorem",
+        "two independent states before MMAC, three after, zero vector wait completes loads",
+    ]),
+}
+
+
+def proof(profile, words):
+    module, namespace, _, _ = PROFILES[profile]
+    return f"""import Hcu.Check.{module}
+open Hcu.{namespace}
+set_option maxRecDepth 4096
+set_option maxHeartbeats 4000000
+def image : List Nat := {words}
+theorem result : Correct image := checked (by decide +kernel)
+#print axioms result
+"""
+
+
+def verify(directory, profile, image, *, replay=False):
+    """Replay takes the caller's independent profile and object, never a stored script."""
+    _, _, block, assumptions = PROFILES[profile]
+    program = capture(image, profile, profile)
+    spec = {"profile": f"gfx938-{profile}-v1", "entry": profile,
+            "grid": [1, 1, 1], "block": [block, 1, 1],
+            "assumptions": ["v0=threadIdx.x, full EXEC, s[4:5]=kernarg",
+                            "disjoint buffers, stable sources, no address overflow",
+                            "no interference; synchronized successful completion", *assumptions]}
+    source = proof(profile, program["words"])
+    files = {"image.co": image, "spec.json": encode(spec), "manifest.json": encode(program),
+             "Root.lean": source.encode()}
+    if replay:
+        compare(directory, files)
+    elif directory.exists():
+        raise Invalid("run exists; use replay or choose an unused directory")
+    try:
+        axioms = check_lean(source)
+    except Invalid as exc:
+        if "decide" in str(exc) and "false" in str(exc):
+            raise Unsupported("code outside the proved instruction or schedule profile") from exc
+        raise
+    report = {"profile": spec["profile"], "status": "proved_in_model",
+              "object": program["sha256"], "code_bytes": program["size"], "axioms": axioms,
+              "proof_sha256": sha256(files["Root.lean"]).hexdigest(),
+              "scope": assumptions}
+    files["report.json"] = encode(report)
+    if replay:
+        compare(directory, files)
+    else:
+        directory.mkdir(parents=True)
+        save(directory, files)
+    return report
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("action", choices=["check", "replay"])
+    parser.add_argument("profile", choices=PROFILES)
+    parser.add_argument("image", type=Path)
+    parser.add_argument("run", type=Path)
+    args = parser.parse_args()
+    try:
+        print(json.dumps(verify(args.run, args.profile, args.image.read_bytes(),
+                                replay=args.action == "replay"), indent=2))
+        return 0
+    except Unsupported as exc:
+        print(f"unknown: {exc}")
+        return 2
+    except (Invalid, OSError, ValueError, subprocess.TimeoutExpired) as exc:
+        print(f"invalid evidence or tool error: {exc}")
+        return 3
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
