@@ -8,18 +8,18 @@
 |---|---|---:|---:|---|---|
 | DeepGEMM | `pack_fp32_into_ue8m0` | 2 | 2 | [布局定理和独立 HIP 参考实现](integration/Layout.lean) | 真实分派、地址宽度与向量对齐 |
 | DeepGEMM | `sm100_bf16_gemm_impl` | 3 | 1 | [分组掩码、8 组轨迹、写回与尾行反例](integration/Masked.lean) | 其他模式、数值、全部机器指令 |
-| DeepGEMM | `sm100_bmn_bnk_mn_gemm_impl` | 1 | 0 | 尚无对应证明 | 批次轴、向量宽度与累加语义 |
+| DeepGEMM | `sm100_bmn_bnk_mn_gemm_impl` | 1 | 0 | [批次与 K 轴双射重排，原值只加一次](integration/Split.lean) | 物理布局、指令与浮点顺序 |
 | DeepGEMM | `sm100_fp8_fp4_gemm_1d1d_impl` | 3 | 1 | 尚无对应证明 | 低比特编码、缩放分组和舍入误差 |
 | DeepGEMM | `sm100_mqa_logits` | 0 | 1 | 尚无对应证明 | 量化点积、分头权重与边界 |
 | DeepGEMM | `sm100_paged_mqa_logits` | 0 | 1 | 尚无对应证明 | 页表、末页、空上下文与掩码 |
-| DeepGEMM | `sm100_tf32_hc_prenorm_gemm_impl` | 1 | 0 | 尚无对应证明 | TF32 分解、归一化与累加 |
+| DeepGEMM | `sm100_tf32_hc_prenorm_gemm_impl` | 1 | 0 | [不等长 K 分片的点积和平方和还原](integration/Split.lean) | TF32 分解、机器指令与舍入 |
 | DeepGEMM | `sm90_bf16_gemm_impl` | 3 | 1 | [分组掩码、8 组轨迹、写回与尾行反例](integration/Masked.lean) | 其他模式、数值、全部机器指令 |
-| DeepGEMM | `sm90_bmn_bnk_mn_gemm_impl` | 1 | 0 | 尚无对应证明 | 批次轴、向量宽度与累加语义 |
+| DeepGEMM | `sm90_bmn_bnk_mn_gemm_impl` | 1 | 0 | [批次与 K 轴双射重排，原值只加一次](integration/Split.lean) | 物理布局、指令与浮点顺序 |
 | DeepGEMM | `sm90_fp8_gemm_1d1d_impl` | 0 | 1 | 尚无对应证明 | 低比特编码、缩放分组和舍入误差 |
 | DeepGEMM | `sm90_fp8_gemm_1d2d_impl` | 0 | 3 | 尚无对应证明 | 低比特编码、缩放分组和舍入误差 |
 | DeepGEMM | `sm90_fp8_mqa_logits` | 0 | 1 | 尚无对应证明 | 量化点积、分头权重与边界 |
 | DeepGEMM | `sm90_fp8_paged_mqa_logits` | 0 | 1 | 尚无对应证明 | 页表、末页、空上下文与掩码 |
-| DeepGEMM | `sm90_tf32_hc_prenorm_gemm_impl` | 0 | 1 | 尚无对应证明 | TF32 分解、归一化与累加 |
+| DeepGEMM | `sm90_tf32_hc_prenorm_gemm_impl` | 0 | 1 | [不等长 K 分片的点积和平方和还原](integration/Split.lean) | TF32 分解、机器指令与舍入 |
 | DeepGEMM | `transpose_and_pack_fp32_into_ue8m0` | 2 | 2 | [布局定理和独立 HIP 参考实现](integration/Layout.lean) | 真实分派、地址宽度与向量对齐 |
 | DeepGEMM | `transpose_fp32` | 2 | 2 | [布局定理和独立 HIP 参考实现](integration/Layout.lean) | 真实分派、地址宽度与向量对齐 |
 | FA2 | `flash_bwd_convert_dq_kernel` | 4 | 0 | [跨版本 dQ 分片、转置与缩放](integration/Backward.lean) | 实际读写、布局与转换精度 |

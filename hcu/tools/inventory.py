@@ -154,9 +154,9 @@ def evidence(kernel):
     if "fp8" in kernel:
         return None, "", "低比特编码、缩放分组和舍入误差"
     if "prenorm" in kernel:
-        return None, "", "TF32 分解、归一化与累加"
+        return "Split", "不等长 K 分片的点积和平方和还原", "TF32 分解、机器指令与舍入"
     if "bmn" in kernel:
-        return None, "", "批次轴、向量宽度与累加语义"
+        return "Split", "批次与 K 轴双射重排，原值只加一次", "物理布局、指令与浮点顺序"
     if "sparsity" in kernel.lower():
         return None, "", "稀疏掩码、块索引和边界"
     if "preprocess" in kernel.lower():

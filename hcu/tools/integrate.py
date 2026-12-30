@@ -57,6 +57,10 @@ def main():
             "CUDA.deepgemm.src.deep_gemm.include.deep_gemm.impls.sm90_bf16_gemm",
             "CUDA.deepgemm.src.deep_gemm.include.deep_gemm.impls.sm100_bf16_gemm",
             "CUDA.deepgemm.src.deep_gemm.include.deep_gemm.impls.smxx_layout",
+            "CUDA.deepgemm.src.deep_gemm.include.deep_gemm.impls.sm90_bmk_bnk_mn",
+            "CUDA.deepgemm.src.deep_gemm.include.deep_gemm.impls.sm100_bmk_bnk_mn",
+            "CUDA.deepgemm.src.deep_gemm.include.deep_gemm.impls.sm100_tf32_hc_prenorm_gemm",
+            "Mathlib.Tactic.LinearCombination",
         ],
         cwd=specs,
         check=True,
@@ -115,6 +119,8 @@ def main():
         ["Hcu.Backward." + n for n in ("padded", "ragged", "parallel", "post")],
         specs,
     )
+    split = (HCU / "integration/Split.lean").read_text(encoding="utf8")
+    elaborate(split, ["Hcu.Split.batched", "Hcu.Split.prenorm"], specs)
     dot = (HCU / "integration/Dot.lean").read_text(encoding="utf8")
     elaborate(dot, ["Hcu.Butterfly.dot", "Hcu.Butterfly.fromLoads"], specs)
     masked = (HCU / "integration/Masked.lean").read_text(encoding="utf8")
