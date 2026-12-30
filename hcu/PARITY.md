@@ -7,13 +7,13 @@
 | 组 | 上游内核 | Goal | 反例入口 | 已有 HCU 证据 | 仍需补齐 |
 |---|---|---:|---:|---|---|
 | DeepGEMM | `pack_fp32_into_ue8m0` | 2 | 2 | [布局定理和独立 HIP 参考实现](integration/Layout.lean) | 真实分派、地址宽度与向量对齐 |
-| DeepGEMM | `sm100_bf16_gemm_impl` | 3 | 1 | [分组掩码、8 组整核轨迹和尾行反例](integration/Masked.lean) | 其他模式、数值、全部机器指令 |
+| DeepGEMM | `sm100_bf16_gemm_impl` | 3 | 1 | [分组掩码、8 组轨迹、写回与尾行反例](integration/Masked.lean) | 其他模式、数值、全部机器指令 |
 | DeepGEMM | `sm100_bmn_bnk_mn_gemm_impl` | 1 | 0 | 尚无对应证明 | 批次轴、向量宽度与累加语义 |
 | DeepGEMM | `sm100_fp8_fp4_gemm_1d1d_impl` | 3 | 1 | 尚无对应证明 | 低比特编码、缩放分组和舍入误差 |
 | DeepGEMM | `sm100_mqa_logits` | 0 | 1 | 尚无对应证明 | 量化点积、分头权重与边界 |
 | DeepGEMM | `sm100_paged_mqa_logits` | 0 | 1 | 尚无对应证明 | 页表、末页、空上下文与掩码 |
 | DeepGEMM | `sm100_tf32_hc_prenorm_gemm_impl` | 1 | 0 | 尚无对应证明 | TF32 分解、归一化与累加 |
-| DeepGEMM | `sm90_bf16_gemm_impl` | 3 | 1 | [分组掩码、8 组整核轨迹和尾行反例](integration/Masked.lean) | 其他模式、数值、全部机器指令 |
+| DeepGEMM | `sm90_bf16_gemm_impl` | 3 | 1 | [分组掩码、8 组轨迹、写回与尾行反例](integration/Masked.lean) | 其他模式、数值、全部机器指令 |
 | DeepGEMM | `sm90_bmn_bnk_mn_gemm_impl` | 1 | 0 | 尚无对应证明 | 批次轴、向量宽度与累加语义 |
 | DeepGEMM | `sm90_fp8_gemm_1d1d_impl` | 0 | 1 | 尚无对应证明 | 低比特编码、缩放分组和舍入误差 |
 | DeepGEMM | `sm90_fp8_gemm_1d2d_impl` | 0 | 3 | 尚无对应证明 | 低比特编码、缩放分组和舍入误差 |
@@ -22,22 +22,22 @@
 | DeepGEMM | `sm90_tf32_hc_prenorm_gemm_impl` | 0 | 1 | 尚无对应证明 | TF32 分解、归一化与累加 |
 | DeepGEMM | `transpose_and_pack_fp32_into_ue8m0` | 2 | 2 | [布局定理和独立 HIP 参考实现](integration/Layout.lean) | 真实分派、地址宽度与向量对齐 |
 | DeepGEMM | `transpose_fp32` | 2 | 2 | [布局定理和独立 HIP 参考实现](integration/Layout.lean) | 真实分派、地址宽度与向量对齐 |
-| FA2 | `flash_bwd_convert_dq_kernel` | 4 | 0 | 尚无对应证明 | 梯度布局、还原与转换 |
+| FA2 | `flash_bwd_convert_dq_kernel` | 4 | 0 | [跨版本 dQ 分片、转置与缩放](integration/Backward.lean) | 实际读写、布局与转换精度 |
 | FA2 | `flash_bwd_dot_do_o_kernel` | 8 | 1 | [FA2 行点积，三个变体的局部配对和跨 lane 归约](integration/Dot.lean) | 加载地址、缩放、掩码边界与帧条件 |
-| FA2 | `flash_bwd_dq_dk_dv_loop_seqk_parallel_kernel` | 8 | 1 | [复用固定掩码的方向导数](integration/Attention.lean) | 反向全图、归约竞争与精度 |
+| FA2 | `flash_bwd_dq_dk_dv_loop_seqk_parallel_kernel` | 8 | 1 | [FA2 完整分片下的 dQ 重组与 dK/dV 坐标](integration/Backward.lean) | 实际寻址、竞争与精度 |
 | FA2 | `flash_fwd_kernel` | 12 | 4 | [FA2 在线前向、掩码与空行 LSE](integration/Combine.lean) | 实际分派、ISA 和容差 |
 | FA2 | `flash_fwd_splitkv_combine_kernel` | 14 | 1 | [FA2 分片还原、合并与 LSE](integration/Combine.lean) | 分片归属、缓存和机器读写 |
 | FA2 | `flash_fwd_splitkv_kernel` | 8 | 2 | [复用在线 softmax 恒等式](integration/Attention.lean) | 掩码与分片、ISA 和容差 |
-| FA3 | `FlashAttnBwdPostprocessConvertdQ` | 3 | 0 | 尚无对应证明 | 梯度布局、还原与转换 |
-| FA3 | `FlashAttnBwdPreprocess` | 2 | 1 | 尚无对应证明 | 预处理状态更新、掩码与清零 |
+| FA3 | `FlashAttnBwdPostprocessConvertdQ` | 3 | 0 | [跨版本 dQ 分片、转置与缩放](integration/Backward.lean) | 实际读写、布局与转换精度 |
+| FA3 | `FlashAttnBwdPreprocess` | 2 | 1 | [行点积、清零与可选梯度](integration/Backward.lean) | 额外输出、地址与实际清零 |
 | FA3 | `FlashAttnBwdSm90` | 8 | 0 | [复用固定掩码的方向导数](integration/Attention.lean) | 反向全图、归约竞争与精度 |
 | FA3 | `FlashAttnFwdCombine` | 54 | 2 | [直接对接输出与 LSE](integration/Combine.lean) | 分片调度、机器读写和精度 |
 | FA3 | `FlashAttnFwdSm90` | 1 | 2 | [复用在线 softmax 恒等式](integration/Attention.lean) | 掩码与分片、ISA 和容差 |
 | FA3 | `prepare_varlen_num_blocks_kernel` | 12 | 1 | 尚无对应证明 | 变长前缀和、任务分配与终止 |
 | FA4 | `BlockSparsityKernel` | 2 | 0 | 尚无对应证明 | 稀疏掩码、块索引和边界 |
 | FA4 | `CuSeqlensToBlocksKernel` | 4 | 0 | 尚无对应证明 | 变长前缀和、任务分配与终止 |
-| FA4 | `FlashAttentionBackwardPostprocess` | 3 | 0 | 尚无对应证明 | 梯度布局、还原与转换 |
-| FA4 | `FlashAttentionBackwardPreprocess` | 2 | 0 | 尚无对应证明 | 预处理状态更新、掩码与清零 |
+| FA4 | `FlashAttentionBackwardPostprocess` | 3 | 0 | [跨版本 dQ 分片、转置与缩放](integration/Backward.lean) | 实际读写、布局与转换精度 |
+| FA4 | `FlashAttentionBackwardPreprocess` | 2 | 0 | [行点积、清零与可选梯度](integration/Backward.lean) | 额外输出、地址与实际清零 |
 | FA4 | `FlashAttentionBackwardSm90` | 1 | 0 | [复用固定掩码的方向导数](integration/Attention.lean) | 反向全图、归约竞争与精度 |
 | FA4 | `FlashAttentionForwardCombine` | 2 | 0 | [直接对接输出与 LSE](integration/Combine.lean) | 分片调度、机器读写和精度 |
 | FA4 | `FlashAttentionForwardSm90` | 1 | 0 | [复用在线 softmax 恒等式](integration/Attention.lean) | 掩码与分片、ISA 和容差 |

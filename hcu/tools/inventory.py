@@ -113,7 +113,7 @@ def evidence(kernel):
     if kernel in {"sm90_bf16_gemm_impl", "sm100_bf16_gemm_impl"}:
         return (
             "Masked",
-            "分组掩码、8 组整核轨迹和尾行反例",
+            "分组掩码、8 组轨迹、写回与尾行反例",
             "其他模式、数值、全部机器指令",
         )
     if kernel in {
@@ -139,9 +139,10 @@ def evidence(kernel):
     if kernel in {
         "FlashAttnBwdSm90",
         "FlashAttentionBackwardSm90",
-        "flash_bwd_dq_dk_dv_loop_seqk_parallel_kernel",
     }:
         return "Attention", "复用固定掩码的方向导数", "反向全图、归约竞争与精度"
+    if kernel == "flash_bwd_dq_dk_dv_loop_seqk_parallel_kernel":
+        return "Backward", "FA2 完整分片下的 dQ 重组与 dK/dV 坐标", "实际寻址、竞争与精度"
     if kernel == "flash_fwd_kernel":
         return "Combine", "FA2 在线前向、掩码与空行 LSE", "实际分派、ISA 和容差"
     if kernel == "flash_fwd_splitkv_combine_kernel":
@@ -159,9 +160,9 @@ def evidence(kernel):
     if "sparsity" in kernel.lower():
         return None, "", "稀疏掩码、块索引和边界"
     if "preprocess" in kernel.lower():
-        return None, "", "预处理状态更新、掩码与清零"
+        return "Backward", "行点积、清零与可选梯度", "额外输出、地址与实际清零"
     if "convert" in kernel.lower() or "postprocess" in kernel.lower():
-        return None, "", "梯度布局、还原与转换"
+        return "Backward", "跨版本 dQ 分片、转置与缩放", "实际读写、布局与转换精度"
     return None, "", "变长前缀和、任务分配与终止"
 
 

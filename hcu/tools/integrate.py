@@ -48,6 +48,10 @@ def main():
             "build",
             "CUDA.flash_attention_2.src.csrc.flash_attn.src.flash_bwd_launch_template",
             "CUDA.flash_attention_2.src.csrc.flash_attn.src.flash_fwd_launch_template",
+            "CUDA.flash_attention_3.src.hopper.flash_bwd_preprocess_kernel",
+            "CUDA.flash_attention_3.src.hopper.flash_bwd_postprocess_kernel",
+            "CuTe.flash_attention_4.src.flash_attn.cute.flash_bwd_preprocess",
+            "CuTe.flash_attention_4.src.flash_attn.cute.flash_bwd_postprocess",
             "CUDA.flash_attention_3.src.hopper.flash_fwd_combine_kernel",
             "CuTe.flash_attention_4.src.flash_attn.cute.flash_fwd_combine",
             "CUDA.deepgemm.src.deep_gemm.include.deep_gemm.impls.sm90_bf16_gemm",
@@ -103,6 +107,12 @@ def main():
                 "lse4",
             )
         ],
+        specs,
+    )
+    backward = (HCU / "integration/Backward.lean").read_text(encoding="utf8")
+    elaborate(
+        backward,
+        ["Hcu.Backward." + n for n in ("padded", "ragged", "parallel", "post")],
         specs,
     )
     dot = (HCU / "integration/Dot.lean").read_text(encoding="utf8")
