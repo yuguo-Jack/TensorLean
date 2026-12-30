@@ -147,7 +147,9 @@ python -m pip install -r requirements.txt
 python tools/deepgemm.py offline
 ```
 
-脚本读取仓库里的[离线输入与许可](tests/deepgemm/README.md)，构建 Lean，从入口解释 8 组，生成 `Whole.lean`、每组 `Trace*.json` 与 `Grid*.lean`，再独立重做并比对。末行显示新建报告目录。用于静态分析的 ELF 仅清空了非加载段 `.comment`，不能把它当成运行对象。三份原始记录绑定实测对象。用 `compare` 可检查二者间的确切变换。重新计算证明不等于重新上卡。
+脚本读取仓库里的[离线输入与许可](tests/deepgemm/README.md)，构建 Lean，从入口解释 8 组，生成 `Machine.lean`、`Whole.lean`、每组 `Trace*.json` 与 `Grid*.lean`，再独立重做并比对。末行显示新建报告目录。用于静态分析的 ELF 仅清空了非加载段 `.comment`，不能把它当成运行对象。三份原始记录绑定实测对象。用 `compare` 可检查二者间的确切变换。重新计算证明不等于重新上卡。
+
+`Machine.lean` 从 ELF 函数体的指令字执行到退出，逐包证明最终来源。两个分派目标使用相同执行器。见[整核证明与信任边界](STATUS.md#怎么看整核证据)。需要可构建 Lake 共享库的原生 Lean 工具链。静态译码和通用定理由 Lean 内核检查，闭合网格计算单独使用 `native_decide`，依赖编译器与运行时。收据的 `execution` 同时给出代码哈希和两组公理。
 
 ### 重新构建和采集
 

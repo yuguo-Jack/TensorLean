@@ -8,6 +8,7 @@ from pathlib import Path
 import struct
 from elftools.elf.elffile import ELFFile
 
+from . import machine
 from .capture import require, symbol
 from .flow import parse
 from .masked import CASES
@@ -163,7 +164,9 @@ def verify(target, root=None, replay=False):
     image, meta, modes, code, info, rows = load(root)
     result = trace(code, CASES[4], 128, barriers=(0x570, 0x92C, 0x1B0))
     proof = source(rows, result, modes)
+    program, execution = machine.certify(image, SMALL, [result], True)
     report = dict(
+        execution=execution,
         observations=meta,
         archived=root is None,
         proof=sha256(proof.encode()).hexdigest(),
@@ -173,9 +176,9 @@ def verify(target, root=None, replay=False):
         visited=len(result["pcs"]),
         instructions=info["instructions"],
         requires=[
-            "trusted Python instruction projection, trace semantics, ABI and job compression",
+            "auxiliary trace statistics trust Python projection; Machine.lean derives jobs independently from ELF words",
             "VM and LGKM zero retirement, LDS mapping, barrier publication and global store visibility",
-            "traced accumulator VGPRs, row predicate, s59/s60 constants and addresses at active store windows",
+            "standalone store lemmas assume register inputs; Machine.lean computes them in its abstract ISA",
             "exact integer products and intermediate sums up to magnitude 36864 for the small-integer result",
         ],
         scope="four C++ dispatch calls; static function bodies and projected small_m trace on shape 4, not runtime memory attestation or full Python autotuning",
@@ -183,6 +186,7 @@ def verify(target, root=None, replay=False):
     files = {
         "report.json": encode(report),
         "Trace.json": encode(result),
+        "Machine.lean": program,
         "Small.lean": proof.encode(),
     }
     if replay:

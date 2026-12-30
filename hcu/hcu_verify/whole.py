@@ -6,6 +6,7 @@ from hashlib import sha256
 import json
 from pathlib import Path
 
+from . import machine
 from .capture import require
 from .masked import CASES, check_run
 from .pipeline import encode, check_lean, save, compare
@@ -179,7 +180,9 @@ def run(image, asm, entry, logs, directory, replay=False, *, archived=False):
     combined = joint_source(image, asm, entry, launches)
     deps = check_lean(combined)
     files["Whole.lean"] = combined.encode()
+    files["Machine.lean"], execution = machine.certify(image, entry, launches, False)
     report = {
+        "execution": execution,
         "joint_proof": sha256(files["Whole.lean"]).hexdigest(),
         "joint_axioms": deps,
         "epochs": sum(len(r["phases"]) * len(r["tiles"]) for r in launches),
@@ -197,12 +200,12 @@ def run(image, asm, entry, logs, directory, replay=False, *, archived=False):
         "unvisited": [hex(p) for p in sorted(code.keys() - covered)],
         "requires": loop["requires"]
         + [
-            "trusted Python disassembly projection, instruction semantics and compression to tile jobs",
+            "auxiliary trace statistics trust Python projection; Machine.lean derives jobs independently from ELF words",
             "representative aligned virtual bases and kernarg ABI including gridDim.x at byte 64",
             "descriptor interpretation and direct-to-LDS mapping m0 + 16*lane",
             "publication of preceding DS stores at workgroup barrier even without lgkmcnt(0)",
             "host synchronization commits disjoint global stores",
-            "active lanes enter each store window with the traced accumulator VGPRs, row predicate, s59/s60 constants and addresses",
+            "standalone store lemmas assume register inputs; Machine.lean computes them in its abstract ISA",
             "for the small-integer corollary every product and tree node preserves integers with magnitude <= 36864",
             "the trace verifies term provenance, not arbitrary floating-point roundoff or runtime dispatch",
         ],

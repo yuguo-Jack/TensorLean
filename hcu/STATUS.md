@@ -4,9 +4,9 @@
 
 ## 本版验收边界
 
-[复现入口](README.md)覆盖三个受限程序、公开 DeepGEMM 两种内核、实机 FlashAttention 和布局、同步探针。先区分三类结论。实测记录只说明特定二进制和输入的表现。整核重放在 Python 中检查一次启动的所有工作组。Lean 根据机器字投影和压缩后的任务表证明列出的性质。只有完成了某一层的证明才在该层记为通过。
+[复现入口](README.md)覆盖三个受限程序、公开 DeepGEMM 两种内核、实机 FlashAttention 和布局、同步探针。先区分三类结论。实测记录只说明特定二进制和输入的表现。公开 DeepGEMM 的九次启动分别用 Python 和 Lean 执行所有工作组。Lean 自行译码 ELF 指令字，执行后才与外部任务表比对。只有完成了某一层的证明才在该层记为通过。
 
-离线运行 `python tools/accept.py --deepgemm --attention`，准备好上游后可加 `--upstream`。已通过 60 个测试方法和 copy33、pingpong、tile、deepgemm、dispatch、attention 的独立重放。故障注入与指令变体不重复计入。离线只需受版本控制的输入。全新 Git 归档和完整工作树均已复验。上游检查额外构建适配定理，本次核对 45 条 `#print axioms` 回执，依赖只含 `propext`、`Classical.choice`、`Quot.sound` 的子集。
+离线运行 `python tools/accept.py --deepgemm --attention`，准备好上游后可加 `--upstream`。已通过 64 个测试方法和 copy33、pingpong、tile、deepgemm、dispatch、attention 的独立重放。故障注入与指令变体不重复计入。离线只需受版本控制的输入。全新 Git 归档和完整工作树均已复验。上游检查额外构建适配定理，本次核对 45 条 `#print axioms` 回执，依赖只含 `propext`、`Classical.choice`、`Quot.sound` 的子集。
 
 原仓 `lean/`、`specs/` 的默认 `lake build` 在本机通过，分别完成 4,019 和 2,690 个构建任务。`proofs/tools/verify.py` 的静态检查通过。另重编译了 FA2.flash_bwd_dot_do_o_kernel.d091f5de45.Goal。尚未逐一重编译全部上游证明。[PARITY.md](PARITY.md) 将 36 类入口逐一关联到相关定理。关联可以只复用数学等式，表格末列列出仍缺的 HCU 证据。不能按这 36 类计算整核通过率。
 
@@ -159,7 +159,15 @@ col  = 128(j mod 2) + 32w + 8⌊l/16⌋ + 2i + d
 
 例如 wave 0 的 lane 0 在窗口 0 把 v61 和 v57 的结果分别放到第 0、1 列。每个 K 轮次的 MMAC 序号 `32g + 4j + 2d + h`（`g < 4, h < 2`）在槽 `4l+i` 更新该寄存器。Lean 同时证明逆向唯一性，任一块内坐标都只有一个五元组 `(w,l,j,i,d)`。两核的解释器逐次核对存储 PC 与源 VGPR。全零填充行即使数据完全相同也不能交换写回位置。地址计算和窗口入口的真实寄存器值仍由解释器提供。
 
-生成的 `Whole.lean` 同时检查循环、栅栏、终止指令、所有网格、阶段、写回和小整数定理。它从 Python 提取的任务表、槽位和机器字投影起步。**尚未在 Lean 内证明每条指令执行与该投影等价。** 解释器、反汇编操作数、压缩过程、代表性对齐地址、kernarg 字节 64 的 gridDim.x、装载后指令及外部同步仍在信任边界内。详情见每份 `report.json` 的 `requires`。PC 覆盖不等于任意路径证明。
+作为独立的静态与任务层检查，生成的 `Whole.lean` 同时检查循环、栅栏、终止指令、所有网格、阶段、写回和小整数定理。它从 Python 提取的任务表、槽位和机器字投影起步。另一路 [Machine.lean 生成器](hcu_verify/machine.py) 仅提取 ELF 符号的 little-endian 字、形状和待比较的任务表。指令执行不读取该表或 DTK 操作数文本。
+
+1. [译码](Hcu/Gfx/Decode.lean) 检查每条指令宽度、立即数、分支落点。静态定理对 prefetch 的 1,295 条与 small_m 的 1,284 条分别用 `decide +kernel` 重放。
+2. [执行器](Hcu/Gfx/Engine.lean) 从每个 CTA 的四个 wave 入口执行到屏障或退出。未完成的请求限制寄存器读取，同一阶段必须读完已发布槽位、写入无冲突的新槽位，所有 wave 到达同一 PC。未定义的操作、越界和耗尽步数均失败。
+3. [片段](Hcu/Gfx/Product.lean) 逐 lane 核对 A、B 的专家号、行列、K 和累加器来源。第 t 个乘积取自 k + 8⌊t/4⌋ + t mod 4。定理 `appended` 将它与逻辑 K 排列对齐，`previous` 排除跳过或重复追加。写回跟踪每个 BF16 包的源和地址。
+4. [输出定理](Hcu/Gfx/Correct.lean) 对每次具体启动给出存在的成功执行、任务表、MMAC 与屏障计数、内存性质，并对每个专家、合法行列和任意符号整数输入证明舍入前点积、补零或保持旧值。它没有证明任意浮点输入的位级误差。
+5. 每份 `Machine.lean` 都打印两行依赖。`sound` 是 Lean 内核检查的通用蕴涵。`result` 用 `native_decide` 求出九次具体执行的布尔前提，额外信任 Lean 编译器与运行时。仅此处准许生成的那一条计算公理，收据分别列出。静态证明和上游适配器不放宽公理检查。
+
+限制包括符号提取、代表性对齐地址、kernarg 字节 64 的 gridDim.x、装载后字节、指令模型、等待队列的发射顺序、LDS 发布、代表性 wave 调度和主机同步。尚未证明任意调度、任意形状或 Python 和 Lean 两个解释器的一般等价性。详见每份 `report.json` 的 `execution.requires`。PC 覆盖不等于任意路径证明。
 
 ### 分派和 small_m
 
