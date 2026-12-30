@@ -52,15 +52,17 @@ def valid (q : Chain) : Bool :=
 
 -- Per-instruction, pre-issue observations of half operands. These are
 -- parameters: loads, softmax, conversion and loop-carried seeds are separate.
-abbrev Inputs := Nat → Nat → Nat → Nat → Int
-abbrev File := Nat → Nat → Int
+abbrev Inputs (α : Type) := Nat → Nat → Nat → Nat → α
+abbrev File (α : Type) := Nat → Nat → α
 
-def products (x : Inputs) (s : Step) (lane d : Nat) : List Int :=
+variable {α : Type} [Mul α]
+
+def products (x : Inputs α) (s : Step) (lane d : Nat) : List α :=
   (List.range 16).map fun t =>
     x s.pc (s.a + t%4/2) (lane%16 + 16*(t/4)) (t%2) *
     x s.pc (s.b + t%4/2) (4*d + lane/16 + 16*(t/4)) (t%2)
 
-def issue (x : Inputs) (rf : File) (s : Step) : File :=
+def issue [Add α] [Zero α] (x : Inputs α) (rf : File α) (s : Step) : File α :=
   fun r lane => if s.dst ≤ r ∧ r < s.dst+4 then
     rf (s.c+(r-s.dst)) lane + (products x s lane (r-s.dst)).sum
   else rf r lane
@@ -69,18 +71,19 @@ def terminal (base : Nat) : List Step → Nat
   | [] => base
   | s :: ss => terminal s.dst ss
 
-theorem eval (x : Inputs) (rf : File) (base prev lane d : Nat) (hd : d < 4)
+theorem eval [Add α] [Zero α] [Std.LawfulIdentity (α := α) (· + ·) 0]
+    [Std.Associative (α := α) (· + ·)] (x : Inputs α) (rf : File α) (base prev lane d : Nat) (hd : d < 4)
     (ss : List Step) (h : linked base prev ss = true) :
     (ss.foldl (issue x) rf) (terminal base ss + d) lane =
       rf (base+d) lane + (ss.flatMap (fun s => products x s lane d)).sum := by
   induction ss generalizing rf base prev with
-  | nil => simp [terminal]
+  | nil => simp [terminal,Std.LawfulRightIdentity.right_id]
   | cons s ss ih =>
     simp only [linked,Bool.and_eq_true,beq_iff_eq] at h
     rw [List.foldl_cons,terminal,ih _ _ _ h.2,List.flatMap_cons,List.sum_append]
-    simp [issue, show s.dst + d < s.dst + 4 by omega,h.1.1.1,Int.add_assoc]
+    simp [issue, show s.dst + d < s.dst + 4 by omega,h.1.1.1,Std.Associative.assoc]
 
-theorem arity (x : Inputs) (lane d : Nat) (ss : List Step) :
+theorem arity (x : Inputs α) (lane d : Nat) (ss : List Step) :
     (ss.flatMap (fun s => products x s lane d)).length = 16*ss.length := by
   induction ss with
   | nil => rfl
@@ -111,7 +114,8 @@ theorem drains {base prev ss} (ok : linked base prev ss = true) :
 
 def Contracts (q : Chain) : Prop :=
   (q.depth = 4 ∨ q.depth = 8) ∧ (∀ s ∈ q.steps, Retired s) ∧
-  ∀ (x : Inputs) (rf : File) (lane d : Nat), lane < 64 → d < 4 →
+  ∀ (α : Type) [Mul α] [Add α] [Zero α] [Std.LawfulIdentity (α := α) (· + ·) 0]
+    [Std.Associative (α := α) (· + ·)] (x : Inputs α) (rf : File α) (lane d : Nat), lane < 64 → d < 4 →
     let ts := q.steps.flatMap (fun s => products x s lane d)
     ts.length = 16*q.depth ∧
     (q.steps.foldl (issue x) rf) (terminal q.seed q.steps+d) lane = rf (q.seed+d) lane + ts.sum
@@ -121,7 +125,7 @@ theorem certified {qs : List Chain} (ok : qs.all valid = true) :
   intro q hq
   have check := List.all_eq_true.mp ok q hq
   simp only [valid,Bool.and_eq_true,Bool.or_eq_true,beq_iff_eq] at check
-  exact ⟨check.1.1.1,drains check.1.2,fun x rf l d _ hd =>
+  exact ⟨check.1.1.1,drains check.1.2,fun _ _ _ _ _ _ x rf l d _ hd =>
     ⟨(arity ..).trans (by rw [check.1.1.2]),eval x rf q.seed 0 l d hd _ check.1.2⟩⟩
 
 end Hcu.Attention

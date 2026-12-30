@@ -84,6 +84,23 @@ theorem result : f.ok = true ∧
 """
         )
 
+    def test_private_word_checks(self):
+        check_lean("""import Hcu.Check.Raw
+open Hcu.Attention Hcu.Attention.Raw
+def u : Step := ⟨3,20,4,8,0,0,0,1,8,2,0,0⟩
+def code : Code := #[0xbf800000,two 0xd9fe0000 0x08000007,0xbf8cc07f,
+    two 0xffd40014 (triplet 4 8 0),0xbf810000]
+theorem result :
+    boundaries code = true ∧ checkStep code true false u = true ∧
+    boundaries (code.set! 0 0xbf820001) = false ∧
+    checkStep code false false u = false ∧
+    checkStep code true true u = false ∧
+    checkStep code true false {u with a := 6} = false ∧
+    checkStep (code.set! 2 0xbf8cc17f) true false u = false ∧
+    allSites code [] = false := by decide +kernel
+#print axioms result
+""")
+
     def test_exchange(self):
         evidence = exchange.archived()["evidence"]
         evidence["matrix"] = "bad"

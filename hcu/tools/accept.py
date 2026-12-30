@@ -1,6 +1,7 @@
-"""Build, test, regenerate and independently replay the three offline profiles."""
+"""Build, test, regenerate and independently replay the selected offline profiles."""
 
 import argparse
+from hashlib import sha256
 import json
 from pathlib import Path
 import subprocess
@@ -22,7 +23,7 @@ def main():
     parser.add_argument(
         "--attention",
         action="store_true",
-        help="also replay the archived FlashAttention summary and dot proof",
+        help="also replay the archived FlashAttention, exchange, dot and main proofs",
     )
     parser.add_argument(
         "--upstream",
@@ -34,7 +35,14 @@ def main():
         type=Path,
         help="new evidence directory (default: fresh directory under hygon_tmp)",
     )
+    parser.add_argument(
+        "--attention-isa",
+        type=Path,
+        help="also bind the main proofs to private main-*.asm disassemblies",
+    )
     args = parser.parse_args()
+    if args.attention_isa is not None:
+        args.attention = True
     if args.out:
         target = args.out.resolve()
         target.mkdir(parents=True)
@@ -88,10 +96,31 @@ def main():
         if results["attention"] != attention(target / "attention", replay=True):
             raise SystemExit("attention replay mismatch")
         results["attention"]["exchange"] = observations
+        if args.attention_isa is not None:
+            from hcu_verify import attention_archive, main_isa
+
+            fixture = json.loads(attention_archive.DATA.read_bytes())
+            private = main_isa.with_words(args.attention_isa, fixture)
+            if private != main_isa.with_words(args.attention_isa, fixture):
+                raise SystemExit("private word replay mismatch")
+            results["attention"]["private"] = private
     if args.upstream:
         call(sys.executable, "-X", "utf8", "tools/inventory.py")
         call(sys.executable, "-X", "utf8", "tools/integrate.py")
+    # The same generated statement may import different definitions after
+    # an upgrade. Bind the receipt to the source of the checker as well.
+    roots = ("Hcu", "hcu_verify", "tools") + (("integration",) if args.upstream else ())
+    sources = [ROOT / name for name in ("Hcu.lean", "lean-toolchain", "lakefile.toml")]
+    for folder in roots:
+        sources.extend(
+            path for path in (ROOT / folder).rglob("*") if path.suffix in (".lean", ".py")
+        )
+    manifest = {
+        path.relative_to(ROOT).as_posix(): sha256(path.read_bytes()).hexdigest()
+        for path in sources
+    }
     receipt = {
+        "checker_sha256": sha256(pipeline.encode(manifest)).hexdigest(),
         "profiles": results,
         "upstream_adapters": args.upstream,
         "scope": "offline only; no device execution or production certification",

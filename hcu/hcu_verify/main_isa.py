@@ -476,10 +476,85 @@ def certificate(fixture):
     )
 
 
+def with_words(root, fixture):
+    """Check the private code in memory only. No vendor words in the archive."""
+    from . import machine
+    import subprocess
+
+    data = archive()
+    require(project(root, fixture) == data, "fresh projection differs")
+    projection, _ = proof(data, fixture)
+    lines = [
+        "import Hcu.Check.Raw",
+        "open Hcu.Attention",
+        "set_option maxRecDepth 65536",
+        "set_option maxHeartbeats 80000000",
+    ]
+    # Include just the two typed numeric lists for each specialization.
+    for section in projection.split("\ndef ")[1:]:
+        name, body = section.split(" : ", 1)
+        require(
+            name.startswith(("paths", "program")), "unexpected generated definition"
+        )
+        lines.append(f"def {name} : " + body.split("\ntheorem ")[0])
+    claims = []
+    goals = []
+    terms = []
+    pattern = "h0"
+    for i, key in enumerate(sorted(data)):
+        size = fixture["functions"][key]["instructions"]
+        text = (root / f"main-{key}.asm").read_text()
+        program = []
+        for line in bind(text, key, size):
+            first, *hi = words(line)
+            require(len(hi) <= 1, "unsupported row width")
+            program.append(first + ((hi[0] + 1) << 32 if hi else 0))
+        bf = "true" if data[key]["dtype"] == "bf16" else "false"
+        lines.append(f"def code{i} : Raw.Code := #{program}")
+        params = f"code{i} {bf} program{i} paths{i}"
+        goals.append("Raw.bound " + params)
+        claims.append("Raw.Checked " + params)
+        terms.append(f"Raw.certify h{i}")
+        if i:
+            pattern = f"⟨{pattern},h{i}⟩"
+    combined = " ∧\n    ".join(claims)
+    lines += [
+        "def accepted := " + " &&\n    ".join(goals),
+        "theorem sound (yes : accepted = true) : " + combined + " := by",
+        "  simp only [accepted, Bool.and_eq_true] at yes",
+        f"  obtain {pattern} := yes",
+        "  exact ⟨" + ",".join(terms) + "⟩",
+        "#print axioms sound",
+        "theorem result : " + combined + " := sound (by native_decide)",
+        "#print axioms result",
+    ]
+    src = "\n".join(lines) + "\n"
+    proc = subprocess.run(
+        machine.backend(),
+        cwd=machine.ROOT,
+        input=src,
+        capture_output=True,
+        encoding="utf8",
+        timeout=600,
+    )
+    require(
+        proc.returncode == 0,
+        "private ISA check failed: " + (proc.stdout + proc.stderr)[:420],
+    )
+    clean, closed = machine.dependencies(proc.stdout)
+    return dict(
+        source=sha256(src.encode()).hexdigest(),
+        soundness_axioms=clean,
+        closed_instance_axioms=closed,
+        scope="private row boundaries, branch targets, all MMAC sites and projected LDS waits, FMA, EXP2, SUB, MUL and packing words",
+        requires="DTK row split and projected CFG dataflow; native evaluation trusts compiler and runtime",
+    )
+
+
 if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("root", type=Path, help="private directory with main-*.asm")
     args = cli.parse_args()
     fixture = json.loads(DATA.with_name("attention.json").read_bytes())
-    require(project(args.root, fixture) == archive(), "fresh projection differs")
+    print(with_words(args.root, fixture))
     print(certificate(fixture)[1])

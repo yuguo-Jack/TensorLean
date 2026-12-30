@@ -148,6 +148,14 @@ def main():
     elaborate(dot, ["Hcu.Butterfly.dot", "Hcu.Butterfly.fromLoads"], specs)
     elaborate((HCU / "integration/Flow.lean").read_text(encoding="utf8"),
               ["Hcu.Attention.pdS", "Hcu.Attention.maskedPdS"], specs)
+    elaborate(
+        (HCU / "integration/Matrix.lean").read_text(encoding="utf8"),
+        [
+            "Hcu.Attention.Matrix." + n
+            for n in ("fromRegisters", "dot", "oneStripe", "qk", "pv", "dP", "grads")
+        ],
+        specs,
+    )
     masked = (HCU / "integration/Masked.lean").read_text(encoding="utf8")
     elaborate(
         masked,
