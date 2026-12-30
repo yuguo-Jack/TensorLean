@@ -230,3 +230,36 @@ theorem result :
   exact ⟨groupTotal (by decide +kernel), by decide +kernel⟩
 #print axioms result
 """)
+
+    def test_tile_store_coverage(self):
+        check_lean("""import Hcu.Check.Placement
+open Hcu.Attention.Dense Hcu.Attention.Placement
+def p : Program := ((List.range 8).map fun i => Row.mk i (.store 0 1 (16*i))).toArray
+theorem result :
+    ByteCover p 0 (List.range 8) ∧
+    ready (p.set! 7 ⟨7,.store 0 1 96⟩) 0 [List.range 8] = false ∧
+    ready (p.set! 2 ⟨2,.store 4 1 32⟩) 0 [List.range 8] = false ∧
+    ready p 0 [List.range 7] = false ∧
+    (∀ t j b, Hits true 63 63 t j b → t = 255 ∧ j = 7 ∧ b = 1) := by
+  refine ⟨byteCover (allowed := [List.range 8]) (by decide +kernel) (by simp),
+          by decide +kernel, by decide +kernel, by decide +kernel, ?_⟩
+  intro t j b h
+  exact unique h
+#print axioms result
+""")
+
+    def test_exec_branches(self):
+        check_lean("""import Hcu.Check.Exec
+open Hcu.Attention.Exec
+def c : Hcu.Attention.Raw.Code := #[0xbf840001,0xbf800000,0xbf810000]
+theorem result :
+    Full c false ∧
+    accepts (c.set! 1 0xbe80200c) false = false ∧
+    accepts (c.set! 1 0x87fe007e) false = false ∧
+    transfer true true (.other false) = false ∧
+    transfer true false .restore = true ∧
+    transfer false true (.other true) = false ∧
+    transfer false true .save = true := by
+  exact ⟨certify (by decide +kernel), by decide +kernel⟩
+#print axioms result
+""")

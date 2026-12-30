@@ -239,7 +239,8 @@ def source(fixture):
     keys = densekeys(fixture)
     require(set(keys) == records.keys(), "wrong dense kernels")
     lines = [
-        "import Hcu.Check.Dense",
+        "import Hcu.Check.Placement",
+        "open Hcu.Attention",
         "open Hcu.Attention.Dense",
         "set_option maxRecDepth 16384",
         "set_option maxHeartbeats 16000000",
@@ -247,6 +248,7 @@ def source(fixture):
     configs = launches(fixture)
     checks = []
     claims = []
+    proofs = []
     stats = {}
     for i, p in enumerate(programs(records, fixture)):
         key = keys[i]
@@ -274,16 +276,23 @@ def source(fixture):
         for group in groups:
             idle = group in stats[key]["early_exit"]
             expected = "[] [[]]" if idle else f"events{i} stores{i}"
-            checks.append(f"check dense{i} {expected} 512 (initial {group})")
-            claims.append(f"GroupTotal dense{i} {group} 512 {expected}")
+            chk = f"check dense{i} {expected} 512 (initial {group})"
+            goal = f"GroupTotal dense{i} {group} 512 {expected}"
+            if not idle:
+                chk = f"({chk} && Placement.ready dense{i} {i} stores{i})"
+                goal = f"({goal} ∧ Placement.Placed dense{i} {i} {group} 512 events{i})"
+            lemma = "groupTotal" if idle else f"Placement.certify (kind := {i})"
+            proofs.append(f"{lemma} h{len(checks)}")
+            checks.append(chk)
+            claims.append(goal)
     goal = " ∧\n    ".join(claims)
     lines.extend(
         [
             "def accepted : Bool := " + " &&\n    ".join(checks),
             "theorem sound (h : accepted = true) : " + goal + " := by",
             "  simp only [accepted,Bool.and_eq_true] at h",
-            "  obtain ⟨⟨⟨⟨a,b⟩,c⟩,d⟩,e⟩ := h",
-            "  exact ⟨groupTotal a,groupTotal b,groupTotal c,groupTotal d,groupTotal e⟩",
+            "  obtain ⟨⟨⟨⟨h0,h1⟩,h2⟩,h3⟩,h4⟩ := h",
+            "  exact ⟨" + ",".join(proofs) + "⟩",
             "#print axioms sound",
             "theorem result : " + goal + " := sound (by native_decide)",
             "#print axioms result",
@@ -315,6 +324,6 @@ def certificate(fixture):
         proof=sha256(src.encode()).hexdigest(),
         soundness_axioms=sound,
         closed_instance_axioms=closed,
-        scope="Dense Lq=Lk=128: termination and exact per-wave barrier/MMAC order and possible store PC lists plus work-group progress in the scalar control projection for arbitrary unselected decisions",
-        requires="public scalar projection, non-varlen ABI, full entry EXEC, LGKM wait semantics, compiler and runtime for closed evaluation",
+        scope="Dense Lq=Lk=128: termination and exact per-wave barrier/MMAC order and possible store PC lists with logical 64x64 placement plus work-group progress in the scalar control projection for arbitrary unselected decisions",
+        requires="public scalar projection, non-varlen ABI, full entry EXEC, LGKM wait semantics, full-wave tile bases and lane offset formula for memory interpretation, compiler and runtime for closed evaluation",
     )

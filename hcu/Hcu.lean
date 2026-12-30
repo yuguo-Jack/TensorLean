@@ -21,3 +21,5 @@ import Hcu.Check.Flow
 import Hcu.Check.Raw
 import Hcu.Check.Synchrony
 import Hcu.Check.Dense
+import Hcu.Check.Placement
+import Hcu.Check.Exec
