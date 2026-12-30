@@ -84,8 +84,9 @@ def trace(code, active):
 
 # These additional branches decide whether an argument comes directly
 # from the ABI or is loaded through a pointer. The third dQ branch
-# initializes the loop mask.
-EXTRA = ([20, 28, 36, 437], [26, 34], [24, 32, 369])
+# initializes the loop mask. Forward branch 749 consumes the join
+# of -1 and 0 after 695, selecting exactly one normalization path.
+EXTRA = ([20, 28, 36, 437, 749], [26, 34], [24, 32, 369])
 
 
 def densekeys(data):
@@ -200,7 +201,7 @@ def programs(records, fixture):
 
 
 DATA = Path(__file__).resolve().parents[1] / "tests/attention_dense.json"
-DIGEST = "d1cf6318bb081cd8d3a0c5892af003d55061bfb637354448975ac38223b8fee1"
+DIGEST = "8194e82b1a906810341a8db10f73bf5ef764902e98c749a29aa55e26231df1c6"
 
 
 LAUNCH = "4eafe395bd6cc0af8bbdeaacea4da27743999d9d827e398a096434479e2e2056"
@@ -234,6 +235,17 @@ def archive():
     return json.loads(raw)
 
 
+def schedule(i, p):
+    # A proposed trace, independently checked against all choices in Lean.
+    static = [(pc, op == "matrix") for pc, op, *_ in p if op in ("matrix", "sync")]
+    trace = static + ([] if i == 0 else static[i - 1 :])
+    sites = [pc for pc, op, *_ in p if op == "store"]
+    # PC 875 (forward) has an EXEC-dependent bypass. Store PCs only
+    # assert instruction issue, not the number of active lanes.
+    allowed = [sites, sites[1:]] if i == 0 else [sites]
+    return trace, allowed
+
+
 def source(fixture):
     records = archive()
     keys = densekeys(fixture)
@@ -253,15 +265,9 @@ def source(fixture):
     for i, p in enumerate(programs(records, fixture)):
         key = keys[i]
         lines.extend(["-- " + key, decl(i, p)])
-        # A proposed trace, independently checked against all choices in Lean.
-        static = [(pc, op == "matrix") for pc, op, *_ in p if op in ("matrix", "sync")]
-        trace = static + ([] if i == 0 else static[i - 1 :])
+        trace, allowed = schedule(i, p)
         lines.append(f"def events{i} : List Event := " + str(trace).lower())
         groups = list(range(configs[key]["grid"][0]))
-        sites = [pc for pc, op, *_ in p if op == "store"]
-        # PC 875 (forward) has an EXEC-dependent bypass. Store PCs only
-        # assert instruction issue, not the number of active lanes.
-        allowed = [sites, sites[1:]] if i == 0 else [sites]
         lines.append(f"def stores{i} : List (List Nat) := " + str(allowed))
         stats[key] = dict(
             groups=groups,

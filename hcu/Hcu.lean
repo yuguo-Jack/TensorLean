@@ -24,5 +24,7 @@ import Hcu.Check.Dense
 import Hcu.Check.Placement
 import Hcu.Check.Output
 import Hcu.Check.Address
+import Hcu.Check.Entry
+import Hcu.Check.StoreJoin
 import Hcu.Check.Exec
 import Hcu.Check.Pack

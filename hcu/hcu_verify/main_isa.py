@@ -492,7 +492,7 @@ def with_words(root, fixture):
     lines = [
         "import Hcu.Check.Exec",
         "import Hcu.Check.Pack",
-        "import Hcu.Check.Address",
+        "import Hcu.Check.StoreJoin",
         "open Hcu.Attention.Dense",
         "open Hcu.Attention",
         "set_option maxRecDepth 65536",
@@ -561,25 +561,41 @@ def with_words(root, fixture):
                     )
                 else:
                     require(parents[j] == [j - 1], "extra entry into address slice")
-            params = f"code{i} dense{ix} routes{ix}"
             lines.append(f"def live{i} : Array Nat := #{live}")
             ok = f"Dense.protectedFlow code{i} dense{ix} live{i}"
             shape = f"Placement.shape code{i} {ix}"
             mask = f"code{i} {str(ix == 0).lower()}"
-            address = f"code{i} {ix}"
             # Flip a high-word source or pair selection in a copy of the
             # private words, after binding the original to its digest.
             pc, bit = [(898, 1), (1274, 512), (824, 60 << 8)][ix]
             mutated = f"(code{i}.set! {pc} (code{i}[{pc}]! ^^^ {bit})) {ix}"
-            rejected = f"(!Address.accepts {mutated})"
+            # Change the kernarg byte offset and the selector for tid >> 3
+            # independently. Neither edit touches the epilogue itself.
+            entry = f"code{i} dense{ix} {ix}"
+            ptr, shift = [(4, 246), (15, 353), (15, 366)][ix]
+            bad = [f"!Address.accepts {mutated}"]
+            # Select a different final accumulator slot for one half.
+            wrong_value = [(880, 1), (1142, 512), (872, 512)][ix]
+            for pos, flip in ((ptr, 8 << 32), (shift, 1), wrong_value):
+                code = f"(code{i}.set! {pos} (code{i}[{pos}]! ^^^ {flip}))"
+                bad.append(f"!Entry.accepts {code} dense{ix} {ix}")
+            rejected = f"negatives{i}"
+            lines.append(f"def {rejected} := " + " && ".join(bad))
+            events, allowed = dense.schedule(ix, slices[ix])
+            lines.append(f"def events{ix} : List Event := " + str(events).lower())
+            lines.append(f"def stores{ix} : List (List Nat) := " + str(allowed))
+            joined = f"{entry} routes{ix} events{ix}"
             goals.append(
-                f"({pair} && ({ok} && ({shape} && (Exec.accepts {mask} && (Pack.accepts {params} && (Address.accepts {address} && {rejected}))))))"
+                f"({pair} && ({ok} && ({shape} && (Exec.accepts {mask} && "
+                f"(StoreJoin.accepts {joined} stores{ix} && {rejected})))))"
             )
             claims.append(
-                f"(({checked}) ∧ {ok} = true ∧ {shape} = true ∧ Exec.Full {mask} ∧ Pack.Checked {params} ∧ Address.Bound {address} ∧ {rejected} = true)"
+                f"(({checked}) ∧ {ok} = true ∧ {shape} = true ∧ Exec.Full {mask} ∧ "
+                f"StoreJoin.Checked {joined} ∧ {rejected} = true)"
             )
             terms.append(
-                f"⟨⟨Raw.certify h{i}.1.1,Sync.certify h{i}.1.2⟩,h{i}.2.1,h{i}.2.2.1,Exec.certify h{i}.2.2.2.1,Pack.certify h{i}.2.2.2.2.1,Address.bound h{i}.2.2.2.2.2.1,h{i}.2.2.2.2.2.2⟩"
+                f"⟨⟨Raw.certify h{i}.1.1,Sync.certify h{i}.1.2⟩,h{i}.2.1,h{i}.2.2.1,"
+                f"Exec.certify h{i}.2.2.2.1,StoreJoin.combined h{i}.2.2.2.2.1,h{i}.2.2.2.2.2⟩"
             )
         else:
             goals.append(f"({pair})")
@@ -620,9 +636,12 @@ def with_words(root, fixture):
         dense_liveness=list(dense_keys),
         packed_stores=sum(map(len, pairs.values())),
         address_stores=sum(len(routes) for routes in pairs.values()),
-        address_negative_checks=3,
-        scope="private row boundaries, branch targets, all MMAC sites and projected LDS waits, FMA, EXP2, SUB, MUL and packing words, dense scalar registers, liveness masks, EXEC restoration, symbolic scalar and vector epilogue addresses with carry, tile index operations and BF16 conversion through store operands",
-        requires="finite paths sharing selected branch decisions for barrier agreement, DTK row split, projected CFG dataflow, epilogue live-ins, preserved LSE interval; native evaluation trusts compiler and runtime",
+        address_negative_checks=9,
+        accumulator_negative_checks=3,
+        accumulator_halves=2 * sum(map(len, pairs.values())),
+        dense_entry_cuts=[779, 1071, 822],
+        scope="private row boundaries, branch targets, all MMAC sites and projected LDS waits, FMA, EXP2, SUB, MUL and packing words, dense scalar registers, liveness masks, EXEC restoration, entry-to-epilogue symbolic scalar and vector addresses with carry, tile index operations and terminal MMAC slots through guarded normalization or scaling, BF16 conversion and store operands",
+        requires="finite paths sharing selected branch decisions for barrier agreement, DTK row split, projected CFG dataflow, dense kernarg fields and initial work-item IDs, ISA transfer rules, preserved LSE interval; native evaluation trusts compiler and runtime",
     )
 
 

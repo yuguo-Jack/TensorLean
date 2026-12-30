@@ -1,0 +1,399 @@
+import Hcu.Check.Address
+import Hcu.Check.Exec
+
+/-!
+Replay the address slice from instruction zero. Scalar branching uses the
+same Dense state as the barrier checker. A file cell names a symbolic
+value, never a guessed runtime register. Unsupported writes kill their
+entire destination. Pending parameter words are unusable until LGKM(0).
+-/
+namespace Hcu.Attention.Entry
+open Output
+
+-- A component names the most recent dynamic definition at its static
+-- matrix PC. Its value is interpreted per lane. Backward scale and the
+-- forward guarded reciprocal are distinct operations.
+inductive Factor | plain | scale | normalize deriving Inhabited, DecidableEq, Repr
+structure Component where
+  factor : Factor
+  pc : Nat
+  slot : Nat
+  deriving Inhabited, DecidableEq, Repr
+
+inductive Tag
+  | lost | zero | kernLo | kernHi | group | head | tid | first
+  | shr2 | shr3 | lo | hi | row | tile | rowStride | headStride
+  | component (source : Component)
+  | scale | denominator | reciprocal | testZero | guardRcp
+  | lowWord (a : Component) | highWord (b : Component)
+  | packed (a b : Component)
+  | ptrLo (p : Port) | ptrHi (p : Port) | pending (off : Nat)
+  deriving Inhabited, DecidableEq, Repr
+
+abbrev File := Array Tag
+
+def reg (f : File) (i : Nat) : Tag :=
+  if i == 128 then .zero else f[i]?.getD .lost
+
+def initial (k : Nat) : File := Id.run do
+  let mut f := Array.replicate 512 Tag.lost
+  f := (f.set! 4 .kernLo).set! 5 .kernHi
+  f := (f.set! 6 (if k == 0 then .group else .zero)).set! 7 .head
+  return (f.set! 8 .zero).set! 256 .tid
+
+-- Dense b=0, H=2, D=64. Strides are in elements. Pointer halves
+-- remain symbolic and are instantiated independently for every port.
+def param : Nat → Tag
+  | 0x1d0 => .scale
+  | 0x70 => .ptrLo .out
+  | 0x74 => .ptrHi .out
+  | 0x288 => .ptrLo .dq
+  | 0x28c => .ptrHi .dq
+  | 0x290 => .ptrLo .dk
+  | 0x294 => .ptrHi .dk
+  | 0x298 => .ptrLo .dv
+  | 0x29c => .ptrHi .dv
+  | 0x88 | 0x2e8 | 0x2f0 | 0x2f8 => .rowStride
+  | 0x90 | 0x300 | 0x308 | 0x310 => .headStride
+  | 0x8c | 0x94 | 0x2ec | 0x2f4 | 0x2fc | 0x304 | 0x30c | 0x314 => .zero
+  | _ => .lost
+
+def release : Tag → Tag
+  | .pending off => param off
+  | t => t
+
+def scalar (f : File) (w y : Nat) (mask : Nat) : File := Id.run do
+  let hi := w/65536
+  let d := hi%128
+  let op := hi-d
+  let x := reg f (w%256)
+  let b := w/256%256
+  let z := reg f b
+  let mut a := f
+  if mask%2^128 != 0 then
+    for i in [:128] do
+      if mask.testBit i then a := a.set! i .lost
+  if [0xc002,0xc006,0xc00a,0xc00e,0xc012].contains hi then
+    if w%64 == 2 && decide (reg f 4 = .kernLo ∧ reg f 5 = .kernHi) then
+      for i in [:(1 <<< (hi/4%8))] do
+        a := a.set! (w/64%128+i) (.pending (y+4*i))
+  else if op == 0xbe80 && b == 0 then
+    if x = .head then a := a.set! d .head
+    if x = .zero then a := a.set! d .zero
+  else if op == 0x9000 && b == 159 then
+    if x = .zero ∨ x = .head ∨ x = .group then a := a.set! d .zero
+  else if op == 0x8e00 && b == 135 && decide (x = .zero) then
+    a := a.set! d .zero
+  else if op == 0x8e80 && b == 134 && decide (x = .group ∧ reg f (w%256+1) = .zero) then
+    a := (a.set! d .tile).set! (d+1) .zero
+  else if op == 0x9200 || op == 0x9600 then
+    if x = .zero ∨ z = .zero then a := a.set! d .zero
+  else if op == 0x8100 && decide (x = .zero ∧ z = .zero) then
+    a := a.set! d .zero
+  return a
+
+def adjust (op : Factor) : Tag → Tag
+  | .component ⟨.plain,pc,j⟩ => .component ⟨op,pc,j⟩
+  | _ => .lost
+
+def vector (pc : Nat) (f a : File) (w y : Nat) : File := Id.run do
+  let op := w/2^25
+  let sub := w/512%256
+  let hi := w/65536
+  if op < 64 then
+    let d := w/2^17%256
+    if op == 62 then return a
+    let x := reg f (w%512)
+    let z := reg f (256+sub)
+    if op == 63 && sub == 2 then
+      return if x = .tid then a.set! d .first else a
+    let mut out := a.set! (256+d) .lost
+    if op == 63 && sub == 56 then out := out.set! (257+d) .lost
+    -- Forward row sum, zero/unordered predicate, reciprocal and
+    -- duplicate. Only this particular row-reduction exit is supported.
+    if op == 1 && d == 4 && ((pc == 757 && w%512 == 260 && sub == 5) ||
+        (pc == 719 && w%512 == 261 && sub == 4)) then
+      return out.set! (256+d) .denominator
+    if op == 63 && sub == 34 && decide (x = .denominator) then
+      return out.set! (256+d) .reciprocal
+    if op == 63 && sub == 1 && decide (x = .guardRcp) then
+      return out.set! (256+d) .guardRcp
+    if op == 5 && decide (x = .guardRcp) then return out.set! (256+d) (adjust .normalize z)
+    if op == 5 && decide (x = .scale) then return out.set! (256+d) (adjust .scale z)
+    if op == 63 && sub == 83 then
+      if w%512 == 249 && y/256 == 0x605 then
+        if let .component source := reg f (256+y%256) then
+          return out.set! (256+d) (.highWord source)
+      else if w%512 ≥ 256 then
+        if let .component source := x then return out.set! (256+d) (.lowWord source)
+    if op == 20 && w%512 == 249 && y/256 == 0x40606 then
+      if let .highWord right := reg f (256+y%256) then
+        if let .lowWord left := z then return out.set! (256+d) (.packed left right)
+    if op == 63 && sub == 1 && decide (x = .shr3) then return out.set! (256+d) .shr3
+    if op == 16 && decide (z = .tid) then
+      if w%512 == 130 then return out.set! (256+d) .shr2
+      if w%512 == 131 then return out.set! (256+d) .shr3
+    if op == 19 then
+      if w%512 == 143 && decide (z = .tid) then return out.set! (256+d) .lo
+      if w%512 == 176 && decide (z = .shr2) then return out.set! (256+d) .hi
+    if op == 20 && decide (x = .hi ∧ z = .lo) then return out.set! (256+d) .row
+    return out
+  if hi == 0xd04a && y == 0x20880 && decide (reg f 260 = .denominator) then
+    return (a.set! (w%256) .testZero).set! (w%256+1) .testZero
+  let load := [0xdc48,0xdc50,0xdc5c,0xd87e,0xd9f0,0xd9fe].contains hi
+  if !load && !(hi/256 == 0xd1 || hi/256 == 0xd2 || hi/256 == 0xd3 || hi == 0xffd4) then
+    return a
+  let d := if load then y/2^24 else w%256
+  let n := if [0xffd4,0xdc5c,0xd9f0,0xd9fe].contains hi then 4
+           else if [0xd1e8,0xd28f,0xd393,0xd394,0xd395].contains hi then 2 else 1
+  let mut out := a
+  for i in [:n] do out := out.set! (256+d+i) .lost
+  if w/256 == 0xffd400 then
+    for i in [:4] do out := out.set! (256+d+i) (.component ⟨.plain,pc,i⟩)
+  if w/256 == 0xd10000 && y/512 == 242 && decide (reg f (y%512) = .reciprocal ∧
+      reg f 0 = .testZero ∧ reg f 1 = .testZero) then
+    out := out.set! (256+d) .guardRcp
+  if w/256 == 0xd39540 && y/2^18 == 0x600 then
+    let x := y%512
+    let z := y/512%512
+    for i in [:2] do
+      if reg f (z+i) = .guardRcp then
+        out := out.set! (256+d+i) (adjust .normalize (reg f (x+i)))
+  return out
+
+def update (f : File) (w y : Nat) (pc : Nat := 0) : Option File := do
+  if Raw.branch w || w == 0xbf8a0000 then return f
+  if w == 0xbf8cc07f then return f.map release
+  let mask ← Dense.clobber w
+  return vector pc f (scalar f w y mask) w y
+
+structure State where
+  pc : Nat
+  control : Dense.State
+  file : File
+  saved : Option File
+  log : List (Nat × Tag)
+
+def start (k x : Nat) : State := ⟨0, Dense.initial x, initial k, none, []⟩
+
+inductive Move
+  | step (t : State)
+  | fork (a b : State)
+
+def advance (k : Nat) (c : Raw.Code) (p : Dense.Program) (g : Sync.Graph) (s : State) : Option Move := do
+  let node ← g[s.pc]?
+  let (i,j) ← match node with
+    | .halt => none
+    | .edge i j => some (i,j)
+    | .barrier i => some (i,i)
+  let saved := if s.pc == (Address.span k).1 then some s.file else s.saved
+  let log := if Raw.fst c s.pc/4096 == 0xdc708 then
+      (s.pc,reg s.file (256+Raw.snd c s.pc/256%256))::s.log else s.log
+  let f ← update s.file (Raw.fst c s.pc) (Raw.snd c s.pc) s.pc
+  let row ← p[s.control.ip]?
+  guard (s.pc ≤ row.pc)
+  if s.pc < row.pc then
+    guard (i == j && i == s.pc+1)
+    return .step ⟨i,s.control,f,saved,log⟩
+  match Dense.next p s.control with
+  | .ok (.step t) =>
+    let taken ← match row.action with
+      | .test mode _ => (Dense.condition s.control.wave mode).toOption
+      | _ => some false
+    return .step ⟨if taken then j else i,t,f,saved,log⟩
+  | .ok (.fork a b) => return .fork ⟨i,a,f,saved,log⟩ ⟨j,b,f,saved,log⟩
+  | _ => none
+
+def Found (f : File) : Port → Prop
+  | .out => reg f 48 = .ptrLo .out ∧ reg f 49 = .ptrHi .out ∧
+      reg f 30 = .zero ∧ reg f 31 = .zero ∧ reg f 50 = .headStride ∧ reg f 51 = .zero ∧
+      reg f 10 = .head ∧ reg f 11 = .zero ∧ reg f 2 = .rowStride ∧ reg f 3 = .zero ∧
+      reg f 18 = .tile ∧ reg f 19 = .zero ∧ reg f 299 = .row ∧ reg f 300 = .shr3
+  | .dk => reg f 28 = .ptrLo .dk ∧ reg f 29 = .ptrHi .dk ∧
+      reg f 8 = .zero ∧ reg f 9 = .zero ∧ reg f 34 = .zero ∧ reg f 35 = .zero ∧
+      reg f 58 = .zero ∧ reg f 59 = .zero ∧ reg f 44 = .headStride ∧ reg f 45 = .zero ∧
+      reg f 10 = .head ∧ reg f 11 = .zero ∧ reg f 0 = .rowStride ∧ reg f 1 = .zero ∧
+      reg f 389 = .hi ∧ reg f 388 = .lo ∧ reg f 390 = .shr3
+  | .dv => reg f 30 = .ptrLo .dv ∧ reg f 31 = .ptrHi .dv ∧
+      reg f 8 = .zero ∧ reg f 9 = .zero ∧ reg f 34 = .zero ∧ reg f 35 = .zero ∧
+      reg f 58 = .zero ∧ reg f 59 = .zero ∧ reg f 46 = .headStride ∧ reg f 47 = .zero ∧
+      reg f 10 = .head ∧ reg f 11 = .zero ∧ reg f 2 = .rowStride ∧ reg f 3 = .zero ∧
+      reg f 389 = .hi ∧ reg f 388 = .lo ∧ reg f 390 = .shr3
+  | .dq => reg f 2 = .ptrLo .dq ∧ reg f 3 = .ptrHi .dq ∧
+      reg f 8 = .zero ∧ reg f 9 = .zero ∧ reg f 30 = .zero ∧ reg f 35 = .zero ∧
+      reg f 52 = .headStride ∧ reg f 53 = .zero ∧ reg f 34 = .head ∧ reg f 31 = .zero ∧
+      reg f 10 = .rowStride ∧ reg f 11 = .zero ∧ reg f 72 = .first ∧ reg f 327 = .lo ∧
+      reg f 323 = .shr3
+
+instance (f : File) (o : Port) : Decidable (Found f o) := by
+  cases o <;> unfold Found <;> infer_instance
+
+-- Columns 0..31 and 32..63 are supplied by different pairs of MMACs.
+-- Component index is the dword-store offset within that half tile.
+def firstPC : Port → Nat → Nat → Nat
+  | .out,_,j => if j < 4 then 659 else 662
+  | .dk,v,j => if v < 2 then (if j < 4 then 1037 else 1044)
+               else (if j < 4 then 1039 else 1042)
+  | .dv,v,j => if v < 2 then (if j < 4 then 827 else 834)
+               else (if j < 4 then 829 else 832)
+  | .dq,v,j => if v = 0 then (if j < 4 then 786 else 793)
+               else (if j < 4 then 788 else 791)
+
+def factor : Port → Factor
+  | .out => .normalize
+  | .dv => .plain
+  | .dk | .dq => .scale
+
+def expected (o : Port) (v j : Nat) : Tag :=
+  let pc := firstPC o v j
+  .packed ⟨factor o,pc,j%4⟩ ⟨factor o,pc+1,j%4⟩
+
+def seen (k : Nat) (c : Raw.Code) (s : State) (hit : Address.Hit) : Bool :=
+  match Placement.version k hit.pc hit.addr with
+  | none => false
+  | some v =>
+    let j := Raw.fst c hit.pc % 4096 / 16
+    decide ((hit.pc,expected (Address.port k v) v j) ∈ s.log) &&
+      s.log.countP (fun t => t.1 == hit.pc) == 1
+
+def verify (k : Nat) (c : Raw.Code) (o : Port) (hs : List Address.Hit) (s : State) :=
+  match s.saved with
+  | none => false
+  | some f => decide (Found f o) && hs.all (seen k c s)
+
+def run (c : Raw.Code) (p : Dense.Program) (g : Sync.Graph) (k : Nat)
+    (choices : Nat → Bool) : Nat → State → Option State
+  | 0, _ => none
+  | fuel+1, s =>
+    if s.pc == (Address.span k).2 then some s else
+    match advance k c p g s with
+    | none => none
+    | some (.step t) => run c p g k choices fuel t
+    | some (.fork a b) => run c p g k choices fuel (if choices fuel then b else a)
+
+def check (c : Raw.Code) (p : Dense.Program) (g : Sync.Graph) (k : Nat)
+    (o : Port) (hs : List Address.Hit) : Nat → State → Bool
+  | 0, _ => false
+  | fuel+1, s =>
+    if s.pc == (Address.span k).2 then verify k c o hs s else
+    match advance k c p g s with
+    | none => false
+    | some (.step t) => check c p g k o hs fuel t
+    | some (.fork a b) => check c p g k o hs fuel a && check c p g k o hs fuel b
+
+theorem paths {c p g k o hs n s} (ok : check c p g k o hs n s = true) (choices) :
+    ∃ f, run c p g k choices n s = some f ∧ verify k c o hs f = true := by
+  induction n generalizing s with
+  | zero => contradiction
+  | succ n ih =>
+    rw [check] at ok
+    rw [run]
+    split
+    · rename_i eq
+      exact ⟨_,rfl,by simpa only [eq,↓reduceIte] using ok⟩
+    · rename_i ne
+      rw [ite_eq_right ne] at ok
+      cases h : advance k c p g s with
+      | none => simp [h] at ok
+      | some m =>
+        cases m with
+        | step t => exact ih (by simpa only [h] using ok)
+        | fork a b =>
+          simp only [h,Bool.and_eq_true] at ok
+          cases e : choices n
+          · exact ih ok.1
+          · exact ih ok.2
+
+-- All untracked values may be arbitrary. In particular a .lost fact
+-- can never be used to supply a zero address or a zero upper word.
+def env (f : File) (base : Port → Nat) (s : Site) (other : Nat → Nat) (i : Nat) : Nat :=
+  match reg f i with
+  | .zero => 0
+  | .group => s.x
+  | .head => s.head
+  | .tid => s.tid
+  | .first => s.tid / 64 * 64
+  | .shr2 => s.tid >>> 2
+  | .shr3 => s.tid >>> 3
+  | .lo => s.tid &&& 15
+  | .hi => (s.tid >>> 2) &&& 48
+  | .row => Placement.row false s.tid
+  | .tile => 64*s.x
+  | .rowStride => 128
+  | .headStride => 64
+  | .ptrLo o => base o % Raw.radix
+  | .ptrHi o => base o / Raw.radix
+  | _ => other i
+
+theorem inputs {f o} (h : Found f o) (base : Port → Nat) (s : Site) (other) :
+    Address.Live (env f base s other) (base o) s o ∧
+    Address.Threads (env f base s other) s.tid o := by
+  cases o <;> simp only [Found] at h <;>
+    simp only [Address.Live,Address.Threads,Address.Small,Address.Holds,
+      Address.eval,Address.pair,Nat.reduceAdd,env,h,true_and]
+
+def casesFor : Nat → List (Port × Nat)
+  | 0 => [(.out,0),(.out,1)]
+  | 1 => [(.dk,0),(.dv,0)]
+  | 2 => [(.dq,0)]
+  | _ => []
+
+def fuel := 4096
+
+def accepts (c : Raw.Code) (p : Dense.Program) (k : Nat) : Bool :=
+  match Sync.graph c, Address.replay c k with
+  | some g, some hs => k < 3 && Dense.linked c p &&
+      (casesFor k).all fun (o,x) => check c p g k o hs fuel (start k x)
+  | _,_ => false
+
+def Reached (c : Raw.Code) (p : Dense.Program) (k : Nat) (g : Sync.Graph)
+    (o : Port) (s : Site) (choices : Nat → Bool) (f : File) (hit : Address.Hit) : Prop :=
+  ∃ t, run c p g k choices fuel (start k s.x) = some t ∧ t.saved = some f ∧ Found f o ∧
+    (hit.pc,expected o s.ver (Raw.fst c hit.pc % 4096 / 16)) ∈ t.log ∧
+    t.log.countP (fun z => z.1 == hit.pc) = 1
+
+def Bound (c : Raw.Code) (p : Dense.Program) (k : Nat) :=
+  ∃ g hs, Sync.graph c = some g ∧ Dense.linked c p = true ∧
+    Address.replay c k = some hs ∧ hs.length = 8 * Placement.versions k ∧
+    ∀ hit ∈ hs, ∀ v, Placement.version k hit.pc hit.addr = some v →
+    ∀ s : Site, s.ver = v → Legal (Address.port k v) s →
+    ∀ choices, ∃ f, Reached c p k g (Address.port k v) s choices f hit ∧
+      ∀ (base : Port → Nat) (other : Nat → Nat), base (Address.port k v) + 32768 ≤ 2^64 →
+      Address.Holds (env f base s other) hit.terms
+        (vgpr (Address.port k v) (base (Address.port k v)) s)
+
+theorem member {k v s} (hk : k < 3) (l : Legal (Address.port k v) s) :
+    (Address.port k v,s.x) ∈ casesFor k := by
+  have active := l.1
+  rcases (show k = 0 ∨ k = 1 ∨ k = 2 by omega) with rfl|rfl|rfl
+  · have hx : s.x < 2 := active.1
+    rcases (show s.x = 0 ∨ s.x = 1 by omega) with h|h <;> simp [Address.port,casesFor,h]
+  · simp only [Address.port] at active ⊢
+    split at active <;> rename_i h <;> simp [casesFor,h,active.1]
+  · have hx : s.x = 0 := active.1
+    simp [Address.port,casesFor,hx]
+
+theorem certify {c p k} (ok : accepts c p k = true) (addr : Address.accepts c k = true) :
+    Bound c p k := by
+  unfold accepts at ok
+  obtain ⟨hs,r,len,each⟩ := Address.bound addr
+  cases e : Sync.graph c with
+  | none => simp [e] at ok
+  | some g =>
+    simp only [e,r,Bool.and_eq_true,decide_eq_true_eq,List.all_eq_true] at ok
+    refine ⟨g,hs,e,ok.1.2,r,len,?_⟩
+    intro hit m v eq s ver l choices
+    obtain ⟨t,done,found⟩ := paths (ok.2 _ (member ok.1.1 l)) choices
+    unfold verify at found
+    cases saved : t.saved with
+    | none => simp [saved] at found
+    | some f =>
+      simp only [saved,Bool.and_eq_true,decide_eq_true_eq,List.all_eq_true] at found
+      have tracked := found.2 hit m
+      simp only [seen,eq,Bool.and_eq_true,decide_eq_true_eq,beq_iff_eq] at tracked
+      refine ⟨f,⟨t,done,saved,found.1,by rw [ver]; exact tracked.1,tracked.2⟩,?_⟩
+      intro base other mem
+      obtain ⟨live,th⟩ := inputs found.1 base s other
+      exact (each hit m).2 v eq _ _ _ ver l mem live th
+
+end Hcu.Attention.Entry

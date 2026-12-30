@@ -85,7 +85,13 @@ def main():
         results["dispatch"] = verify(target / "dispatch")
         if results["dispatch"] != verify(target / "dispatch", replay=True):
             raise SystemExit("dispatch replay mismatch")
+        from examples.mmac import arithmetic
+
         numeric = archived()
+        capture = arithmetic.archive()
+        single = arithmetic.replay(capture)
+        single["results_sha256"] = sha256(capture).hexdigest()
+        single["scope"] = "single-instruction finite samples, not an ISA bound"
         print("grouped rounding", numeric["mismatches"])
     if args.attention:
         from examples.attention.exchange import archived as exchange
@@ -113,7 +119,14 @@ def main():
     sources = [ROOT / name for name in ("Hcu.lean", "lean-toolchain", "lakefile.toml")]
     for folder in roots:
         sources.extend(
-            path for path in (ROOT / folder).rglob("*") if path.suffix in (".lean", ".py")
+            path
+            for path in (ROOT / folder).rglob("*")
+            if path.suffix in (".lean", ".py")
+        )
+    if args.deepgemm:
+        sources.extend(
+            ROOT / "examples/mmac" / ("arithmetic." + ext)
+            for ext in ("py", "cpp", "sh")
         )
     manifest = {
         path.relative_to(ROOT).as_posix(): sha256(path.read_bytes()).hexdigest()
@@ -127,6 +140,7 @@ def main():
     }
     if args.deepgemm:
         receipt["cancellation"] = numeric
+        receipt["mmac_fp32"] = single
         receipt["protocol"] = protocol()
     dest = target / "acceptance.json"
     dest.write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf8")

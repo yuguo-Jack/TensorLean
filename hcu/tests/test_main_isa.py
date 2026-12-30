@@ -140,7 +140,7 @@ theorem result :
         _, stats = dense.source(fixture)
         self.assertEqual(
             [(x["mmac"], len(x["barriers"]), x["free"]) for x in stats.values()],
-            [(64, 17, 11), (256, 32, 7), (192, 25, 6)],
+            [(64, 17, 10), (256, 32, 7), (192, 25, 6)],
         )
         dk = list(stats.values())[1]
         self.assertEqual(dk["groups"], [0, 1])
@@ -299,6 +299,49 @@ theorem result :
     check 2 addr = true ∧ check 2 wrongHigh = false ∧
     check 2 {addr with pc := 944} = false ∧ check 2 lostCarry = false ∧
     check 2 {addr with addr := 4} = false ∧ accepts #[] 2 = false := by
+  decide +kernel
+#print axioms result
+""")
+
+    def test_entry_origin_and_store_join(self):
+        check_lean("""import Hcu.Check.StoreJoin
+open Hcu.Attention
+def readArg (base : Nat) (words : List Nat) : Option Entry.Tag := do
+  let mut f := Entry.initial 0
+  f ← Entry.update f (0xc0060002+48*64) base
+  for w in words do f ← Entry.update f w 0
+  return Entry.reg f 48
+def s : Pack.Route := ⟨0,5,0,0,0,0,0,0,0⟩
+def hit : Address.Hit := ⟨0,0,Address.expected .out 0⟩
+def fits (a : Nat) (stores : List Nat) (j : Nat) :=
+  StoreJoin.slot #[Raw.two (0xdc708000+16) (0x7f0500+a)] 0 [s] [stores] [hit] 0 j
+set_option maxRecDepth 4096 in
+set_option maxHeartbeats 4000000 in
+theorem result :
+    readArg 0x70 [] = some (.pending 0x70) ∧
+    readArg 0x70 [0xbf8cc07f] = some (.ptrLo .out) ∧
+    readArg 0x78 [0xbf8cc07f] = some .lost ∧
+    readArg 0x70 [0xbf8cc07f,0xbeb00080] = some .zero ∧
+    fits 0 [0] 1 = true ∧ fits 1 [0] 1 = false ∧ fits 0 [0] 0 = false ∧
+    fits 0 [0,0] 1 = false ∧ fits 0 [] 1 = false := by
+  decide +kernel
+#print axioms result
+""")
+
+    def test_terminal_component_slots(self):
+        check_lean("""import Hcu.Check.Entry
+open Hcu.Attention.Entry
+def o := expected .out 0 5
+def k := expected .dk 2 4
+def v := expected .dv 3 2
+def q := expected .dq 1 0
+theorem result :
+    o = .packed ⟨.normalize,662,1⟩ ⟨.normalize,663,1⟩ ∧
+    k = .packed ⟨.scale,1042,0⟩ ⟨.scale,1043,0⟩ ∧
+    v = .packed ⟨.plain,829,2⟩ ⟨.plain,830,2⟩ ∧
+    q = .packed ⟨.scale,788,0⟩ ⟨.scale,789,0⟩ ∧
+    adjust .scale (.component ⟨.scale,788,0⟩) = .lost ∧
+    adjust .normalize .lost = .lost := by
   decide +kernel
 #print axioms result
 """)
