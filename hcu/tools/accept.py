@@ -65,11 +65,14 @@ def main():
     if args.deepgemm:
         from deepgemm import reproduce
         from hcu_verify.dispatch import verify
+        from hcu_verify.round_bounds import archived
 
         results["deepgemm"] = reproduce(target / "deepgemm")
         results["dispatch"] = verify(target / "dispatch")
         if results["dispatch"] != verify(target / "dispatch", replay=True):
             raise SystemExit("dispatch replay mismatch")
+        numeric = archived()
+        print("grouped rounding", numeric["mismatches"])
     if args.upstream:
         call(sys.executable, "-X", "utf8", "tools/inventory.py")
         call(sys.executable, "-X", "utf8", "tools/integrate.py")
@@ -78,6 +81,8 @@ def main():
         "upstream_adapters": args.upstream,
         "scope": "offline only; no device execution or production certification",
     }
+    if args.deepgemm:
+        receipt["cancellation"] = numeric
     dest = target / "acceptance.json"
     dest.write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf8")
     print("PASS: independent replay of", list(results), "Receipt:", dest)

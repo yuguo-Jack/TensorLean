@@ -1,3 +1,4 @@
+import Mathlib.Data.Rat.Floor
 import Reconstruct.Numerics.Fold
 import Reconstruct.Numerics.StandardModel
 import Spec.Numerics.FloatFormat
@@ -94,6 +95,19 @@ theorem groupedError (f : ℕ → K) (width n : ℕ) :
   exact (abs_sub_le _ (grouped f width n) _).trans (add_le_add
     (cast.trans (add_le_add (mul_le_mul_of_nonneg_left sz r) le_rfl)) err)
 
+-- Column 8 of the archived cancellation experiment. Physical product
+-- slots 0, 1 and 8 map to logical positions 0, 1 and 16.
+def witness (i : ℕ) : ℚ :=
+  if i = 0 then 1 else if i = 1 then 1 / 16777216 else if i = 8 then -1 else 0
+
+set_option maxRecDepth 4096 in
+set_option maxHeartbeats 4000000 in
+theorem distinguish :
+    FloatFormat.bf16.round (grouped witness 8 2) = 0 ∧
+    FloatFormat.bf16.round (grouped witness 16 1) = 1 / 16777216 := by
+  decide +kernel
+
+#print axioms distinguish
 end
 
 #print axioms groupedError

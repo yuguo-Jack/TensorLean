@@ -23,3 +23,9 @@ also includes the adjacent `bm64_bn256_bk128_small_m.inc.cuh`.
 adds a pybind wrapper. Its bundled gfx938 ELF has the same redaction at offset 23568.
 `launches.json` records the four observed kernel names in order and driver results,
 omitting profiler process IDs, absolute timestamps and unrelated events.
+
+`rounds.json` records the common raw little-endian BF16 rows for the two
+forced modes in [the cancellation experiment](../../examples/masked/round_probe.py).
+The probe checks all rows against these representatives, plus guards, masked
+zeros, preserved rows, and read-only inputs. The fixture contains no profiler
+IDs or device addresses. Run `python -m hcu_verify.round_bounds` from hcu.

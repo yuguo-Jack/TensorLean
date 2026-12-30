@@ -26,6 +26,7 @@ def main():
             "Mathlib.Analysis.Calculus.Deriv.Inv",
             "Mathlib.Tactic.FieldSimp",
             "Mathlib.Tactic.Ring",
+            "Mathlib.Data.Rat.Floor",
             "Reconstruct.Numerics.Fold",
             "Reconstruct.Numerics.StandardModel",
             "Spec.Numerics.FloatFormat",
@@ -117,7 +118,10 @@ def main():
         layout, ["Hcu.Layout.NV." + n for n in ("packed", "both", "transposed")], specs
     )
     numeric = (HCU / "integration/Accumulation.lean").read_text(encoding="utf8")
-    elaborate(numeric, ["Hcu.Accumulation.rounded", "Hcu.Accumulation.groupedError"])
+    elaborate(
+        numeric,
+        ["Hcu.Accumulation." + n for n in ("rounded", "groupedError", "distinguish")],
+    )
     # Check both the general refinement and its application to the shipped
     # machine words. Source is regenerated from the known fixture, not a run.
     from hcu_verify.analyze import analyze
