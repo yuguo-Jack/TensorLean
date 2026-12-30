@@ -2,6 +2,7 @@
 
 import argparse
 from .attention import collect
+from .dot_local import local_products
 from pathlib import Path
 from hashlib import sha256
 
@@ -44,8 +45,8 @@ def decode(data, expected):
 
 
 def tails(text):
-    # Unknown ALU results are cleared. No assumed lane ownership of local partial
-    # dots before the first gather, and no inference of absolute store addresses.
+    # Unknown ALU results are cleared. local_products checks the input pairs.
+    # The absolute addresses and cross-lane ownership are separate obligations.
     first = next(i for i, x in enumerate(text) if x.startswith("v_mbcnt_lo_"))
     require(text.count("s_load_dword s33, s[4:5], 0x1c4") == 1, "missing scalar scale")
     first = min(first, text.index("v_and_b32_e32 v0, 7, v0"))
@@ -197,7 +198,9 @@ def analyze(root, binding):
         digest = desc["code"]
         require(digest in TEXT and digest not in records, "unexpected dot kernel")
         text = decode((root / ("dot-" + digest + ".asm")).read_text(), digest)
-        records[digest] = tails(text)
+        reductions = tails(text)
+        local = local_products(text, {row["first"] for row in reductions})
+        records[digest] = dict(reductions=reductions, local=local)
     require(records.keys() == TEXT.keys(), "missing variants")
     return records
 
@@ -205,16 +208,28 @@ def analyze(root, binding):
 def verify(root, target, replay):
     binding = collect(root)
     records = analyze(root, binding)
-    masks = [r["masks"] for rows in records.values() for r in rows]
+    masks = [r["masks"] for rec in records.values() for r in rec["reductions"]]
+    fragments = [
+        (local["width"], i, [tuple(pair) for pair in pairs])
+        for local in (rec["local"] for rec in records.values())
+        for i, pairs in enumerate(local["products"])
+    ]
     require(
         all(row == [4, 2, 1] for row in masks) and len(masks) == 12, "shuffle pattern"
     )
     proof = f"""import Hcu.Check.Butterfly
 open Hcu.Butterfly
 def rows : List (List Nat) := {masks}
-theorem result : ∀ ms ∈ rows, ∀ lane, lane < 64 →
+def localRows : List Fragment := {fragments}
+set_option maxRecDepth 8192
+set_option maxHeartbeats 10000000
+theorem result : (localRows.length = 12 ∧ ∀ f ∈ localRows, Valid f) ∧
+    ∀ ms ∈ rows, ∀ lane, lane < 64 →
     ms = [4,2,1] ∧ (∀ m ∈ ms, (lane ^^^ m) < 64) ∧
     (sources ms.reverse lane).Perm ((List.range 8).map fun j => lane/8*8+j) := by
+  refine ⟨⟨rfl,?_⟩,?_⟩
+  · have ok : (localRows.all fun f => decide (Valid f)) = true := by decide +kernel
+    simpa only [List.all_eq_true,decide_eq_true_eq] using ok
   intro ms h
   simp only [rows,List.mem_cons,List.not_mem_nil,or_false,or_self] at h
   subst ms
@@ -225,7 +240,8 @@ theorem result : ∀ ms ∈ rows, ∀ lane, lane < 64 →
         inputs=binding["inputs"],
         records=records,
         axioms=check_lean(proof),
-        scope="shuffle slice only assuming full waves, v0 lane mod 8, partitioned partial sums, scale at 0x1c4 is unity, ideal arithmetic",
+        products_per_lane=sum(len(row[2]) for row in fragments),
+        scope="participating lanes with all input loads executed; assumes correct load addresses, complete EXEC at shuffles, v0 lane mod 8, unit scale at 0x1c4, ideal arithmetic; no inactive-row or store address proof",
     )
     files = {"Dot.lean": proof.encode(), "report.json": encode(report)}
     if replay:
@@ -234,7 +250,7 @@ theorem result : ∀ ms ∈ rows, ∀ lane, lane < 64 →
         require(not target.exists(), "new directory required")
         target.mkdir(parents=True)
         save(target, files)
-    print("checked 12 reductions from", len(records), "device symbols")
+    print("checked 12 local dots and reductions from", len(records), "device symbols")
 
 
 if __name__ == "__main__":

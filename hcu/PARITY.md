@@ -23,7 +23,7 @@
 | DeepGEMM | `transpose_and_pack_fp32_into_ue8m0` | 2 | 2 | [布局定理和独立 HIP 参考实现](integration/Layout.lean) | 真实分派、地址宽度与向量对齐 |
 | DeepGEMM | `transpose_fp32` | 2 | 2 | [布局定理和独立 HIP 参考实现](integration/Layout.lean) | 真实分派、地址宽度与向量对齐 |
 | FA2 | `flash_bwd_convert_dq_kernel` | 4 | 0 | 尚无对应证明 | 梯度布局、还原与转换 |
-| FA2 | `flash_bwd_dot_do_o_kernel` | 8 | 1 | [FA2 行归约定理，实测三个变体的跨 lane 片段](integration/Dot.lean) | 局部点积、缩放、地址与帧条件 |
+| FA2 | `flash_bwd_dot_do_o_kernel` | 8 | 1 | [FA2 行点积，三个变体的局部配对和跨 lane 归约](integration/Dot.lean) | 加载地址、缩放、掩码边界与帧条件 |
 | FA2 | `flash_bwd_dq_dk_dv_loop_seqk_parallel_kernel` | 8 | 1 | [复用固定掩码的方向导数](integration/Attention.lean) | 反向全图、归约竞争与精度 |
 | FA2 | `flash_fwd_kernel` | 12 | 4 | [FA2 在线前向、掩码与空行 LSE](integration/Combine.lean) | 实际分派、ISA 和容差 |
 | FA2 | `flash_fwd_splitkv_combine_kernel` | 14 | 1 | [FA2 分片还原、合并与 LSE](integration/Combine.lean) | 分片归属、缓存和机器读写 |

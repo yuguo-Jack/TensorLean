@@ -25,4 +25,16 @@ theorem covered {ms : List Nat} (ok : good ms = true) (lane : Nat) (h : lane < 6
   have ⟨a,b⟩ := ok.2 lane h
   exact ⟨ok.1,a,b⟩
 
+-- A vector load carries eight halves. The second matrix's four
+-- row fragments are loaded after those of the first matrix.
+abbrev Fragment := Nat × Nat × List (Nat × Nat)
+
+def expected (width row : Nat) : List (Nat × Nat) :=
+  (List.range width).map fun k => (row*width+k,(row+4)*width+k)
+
+def Valid (f : Fragment) : Prop :=
+  (f.1 = 8 ∨ f.1 = 16) ∧ f.2.1 < 4 ∧ f.2.2.Perm (expected f.1 f.2.1)
+
+instance (f : Fragment) : Decidable (Valid f) := by unfold Valid; infer_instance
+
 end Hcu.Butterfly

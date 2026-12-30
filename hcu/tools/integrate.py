@@ -106,7 +106,7 @@ def main():
         specs,
     )
     dot = (HCU / "integration/Dot.lean").read_text(encoding="utf8")
-    elaborate(dot, ["Hcu.Butterfly.dot"], specs)
+    elaborate(dot, ["Hcu.Butterfly.dot", "Hcu.Butterfly.fromLoads"], specs)
     masked = (HCU / "integration/Masked.lean").read_text(encoding="utf8")
     elaborate(
         masked,

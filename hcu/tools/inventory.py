@@ -125,8 +125,8 @@ def evidence(kernel):
     if kernel == "flash_bwd_dot_do_o_kernel":
         return (
             "Dot",
-            "FA2 行归约定理，实测三个变体的跨 lane 片段",
-            "局部点积、缩放、地址与帧条件",
+            "FA2 行点积，三个变体的局部配对和跨 lane 归约",
+            "加载地址、缩放、掩码边界与帧条件",
         )
     if kernel in {"FlashAttnFwdCombine", "FlashAttentionForwardCombine"}:
         return "Combine", "直接对接输出与 LSE", "分片调度、机器读写和精度"
