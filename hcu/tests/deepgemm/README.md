@@ -1,0 +1,17 @@
+# Fixture from HYGON-AI/deepgemm-das
+
+Copyright (c) 2026 Hygon Information Technology Co., Ltd.
+Copyright (c) 2025 DeepSeek
+
+The machine code and disassembly in this directory derive from the
+[public source at 36a6ce4](https://github.com/HYGON-AI/deepgemm-das/blob/36a6ce44f6f6738c853e6e56ae12300fef2f46ea/csrc/arch/gfx936_gfx938_shared/m_grouped_bf16_gemm_nt_masked/bm64_bn256_bk128_prefetch.inc.cuh).
+See the [MIT license](LICENSE) and [upstream notices](https://github.com/HYGON-AI/deepgemm-das/blob/36a6ce44f6f6738c853e6e56ae12300fef2f46ea/THIRD_PARTY_NOTICES.md).
+
+[prepare.py](../../examples/masked/prepare.py) omits the host headers and launch wrappers and closes the namespace.
+[build.sh](../../examples/masked/build.sh) compiles the unchanged device body with DCC 26.04 for gfx938.
+The three logs record direct module observations on the original executable.
+The archived hex image is for static analysis only. Only the 145 bytes of non-allocated
+`.comment` at file offset 12304 are zeroed to omit compiler-internal build information.
+The hashes for the original image and archive are separate. Verify the exact transform with
+`python tools/deepgemm.py compare --inputs hygon_tmp/masked` from the hcu directory.
+No GPU is used by that command or by `python tools/deepgemm.py offline`.

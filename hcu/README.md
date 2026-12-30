@@ -1,6 +1,8 @@
 # HCU-TensorLean · gfx938
 
-从 DTK 导出的设备 ELF 出发，检查 Copy、双 wave LDS 和 BF16 MMAC 三种受限程序。另有真实 masked GEMM 计算段及 K 循环的条件证明。先看[验收记录](STATUS.md)，了解哪些结论由 Lean 检查，哪些只是特定硬件的观测。
+从 DTK 导出的设备 ELF 出发，检查 Copy、双 wave LDS 和 BF16 MMAC 三种受限程序。另有[海光公开版 DeepGEMM 复现入口](#复现海光公开版-deepgemm)。先看[验收记录](STATUS.md)，了解哪些结论由 Lean 检查，哪些只是特定硬件的观测。
+
+**从干净仓库开始。** 所有命令以仓库的 `hcu/` 目录为工作目录，明确写出 `cd hcu` 的片段从仓库根目录开始。`hygon_tmp/` 只保存生成文件，已由 Git 忽略。离线测试所需输入都在 `tests/`，带卡命令的输入由对应构建脚本生成。
 
 ## 一条命令复查本版
 
@@ -8,17 +10,17 @@
 
 ```sh
 python -m pip install -r requirements.txt
-python tools/accept.py
+python tools/accept.py --deepgemm
 ```
 
-命令在全新目录写出 `acceptance.json`。只有构建、测试、三份证明及独立重放都成功才写收据。给定 `--out` 时路径必须尚不存在。已准备好原仓依赖和 proofs 子模块时，加 `--upstream` 检查原仓版本、三个 KernelSpec 实例和有条件的累加误差界。离线通过不代表完成设备实测。
+命令在全新目录写出 `acceptance.json`。只有构建、测试、三个小程序和选中的 DeepGEMM 独立重放都成功才写收据。省略 `--deepgemm` 可只跑基础套件。给定 `--out` 时路径必须尚不存在。已准备好原仓依赖和 proofs 子模块时，加 `--upstream` 检查原仓版本、三个 KernelSpec 实例和有条件的累加误差界。离线通过不代表完成设备实测。
 
 | 入口 | 结论 | 检查位置 |
 |---|---|---|
 | copy_words | 给定长度的搬运与越界反例，任意提交顺序 | [Copy](Hcu/Check/Copy.lean) |
 | pingpong | 按机器字解出全 wave 路径，检查循环、屏障顺序和槽来源 | [PingPong](Hcu/Check/PingPong.lean) |
 | tile | 32×32 输出的唯一写者、读写范围、理想整数点积及写回反证 | [Tile](Hcu/Check/Tile.lean) |
-| masked prefetch | 寄存器、部分等待、双槽循环和精确前缀和。真实对象需另供 | [Reduction](Hcu/Check/Reduction.lean) 和 [MaskedLoop](Hcu/Check/MaskedLoop.lean) |
+| masked prefetch | 真实预取内核的八组离线重放、条件性整核证书 | [Reduction](Hcu/Check/Reduction.lean) 和 [MaskedLoop](Hcu/Check/MaskedLoop.lean) |
 
 自带夹具可这样拆开检查。生成的十六进制夹具只供离线读取，禁止将变异程序提交设备。
 
@@ -125,40 +127,45 @@ python -m hcu_verify.numerics hygon_tmp/tile/scan.csv
 [示例夹具](tests/fixture.py) 由本项目的 Copy33、Tile 和 PingPong 设备对象生成，只将不在任何加载段内的编译器注释区置零，便于脱离节点复查。它与原始文件摘要不同，不能互换证书。可用 `python tests/fixture.py hygon_tmp/copy/copy33.co` 核对首次构建。工具链不同导致对象变化时重新 capture。不要把内部镜像、原始日志或运行数据提交到公开仓库。
 
 
-## 真实 masked BF16 计算段
+## 复现海光公开版 DeepGEMM
 
-需要同一份受信任的 gfx938 预取设备对象、DTK 反汇编文本和设备入口名。位置从函数入口开始计字节。分析器用 ELF 动态符号、描述符以及函数原始字节核对反汇编，构造基本块并检查候选区间没有内部跳转入口。随后将指令分组与原始机器字送入 Lean。只在能找到规定的 16 次缓冲加载、128 次 MMAC 及对应等待时使用。
+上游选取 [HYGON-AI/deepgemm-das 固定提交的内核文件](https://github.com/HYGON-AI/deepgemm-das/blob/36a6ce44f6f6738c853e6e56ae12300fef2f46ea/csrc/arch/gfx936_gfx938_shared/m_grouped_bf16_gemm_nt_masked/bm64_bn256_bk128_prefetch.inc.cuh)。完整文件的 Git blob 为 `193379fed55563c9972ac758c66dc00dd456e966`。选用 `grouped_bf16_gemm_nt_masked_bm64_bn256_bk128_prefetch_kernel`，两个专家、分组掩码、打包 B、4 个 wave64、32 KiB LDS 和两级预取。在 Python 侧绕过 PyTorch 主机封装，独立生成 HIP 设备翻译单元。硬件记录来自直接加载该对象。框架分派、其他内核及任意 M/N/K 均超出本证书范围。
 
-```sh
-python -m hcu_verify.survey "$CO" "$ASM" --entry "$ENTRY"
-python -m hcu_verify.reduction check "$CO" "$ASM" hygon_tmp/k-slice --entry "$ENTRY"
-python -m hcu_verify.reduction replay "$CO" "$ASM" hygon_tmp/k-slice --entry "$ENTRY"
-```
+### 无 GPU，无 DTK
 
-`conditional_register_slice` 只覆盖记录中的半开区间。反汇编器、区间选择、ABI 和装载过程在 Lean 之外。在 check 和 replay 两条命令末尾都加 `--loop`，可对匹配的特化继续证明 K 循环，生成 `conditional_k_loop`。两种报告须使用不同目录。控制流、条件和反例详见[验收记录](STATUS.md#k-循环如何复核)。
-
-真实业务侧需另行提供分派记录。请勿将 `survey.json` 的结构统计当作执行证明。
-
-[差分测试驱动](examples/masked/run.cpp) 使用 4 个指针、7 个 int 的特定 ABI。只应加载已审查且匹配该约定的已知程序。先构建主机端。每次实际运行前按上文单独检查空闲状态。先运行 base，在固定测试程序和设备对象后再运行 holdout。
+在装好依赖的干净检出中执行下面的命令。无需自备 `hygon_tmp` 或设置环境变量。
 
 ```sh
-mkdir -p hygon_tmp/masked
-HIP_VISIBLE_DEVICES=-1 hipcc --offload-arch=gfx938 -std=c++17 -O3 examples/masked/run.cpp -o hygon_tmp/masked/probe
-# 把经审查的设备对象和对应反汇编放在 hygon_tmp/masked/kernel.co 和 kernel.asm。
-# ENTRY 为该对象中精确的设备入口名。在此目录分别执行以下两次，并在每次前检查空闲。
-cd hygon_tmp/masked
-sha256sum kernel.co probe > base.txt
-HIP_VISIBLE_DEVICES=${IDLE_DEVICE:?} ./probe kernel.co "$ENTRY" base >> base.txt
-sha256sum kernel.co probe > holdout.txt
-HIP_VISIBLE_DEVICES=${IDLE_DEVICE:?} ./probe kernel.co "$ENTRY" holdout >> holdout.txt
+cd hcu
+python -m pip install -r requirements.txt
+python tools/deepgemm.py offline
 ```
 
-`bad` 对照有效点积、已调度块内清零和块外保留。`inactive_changed` 对照全部无效行保持原值这一更强要求。后者非零时，要求保留旧值的调用方不能直接接受该实现。线上 ABI、生产源码、对象和原始运行日志均不随仓库分发。
+脚本读取仓库里的[离线输入与许可](tests/deepgemm/README.md)，构建 Lean，从入口解释 8 组，生成 `Whole.lean`、每组 `Trace*.json` 与 `Grid*.lean`，再独立重做并比对。末行显示新建报告目录。用于静态分析的 ELF 仅清空了非加载段 `.comment`，不能把它当成运行对象。三份原始记录绑定实测对象。用 `compare` 可检查二者间的确切变换。重新计算证明不等于重新上卡。
 
-同步目录后，在本地 hcu 目录复核两组日志、描述符、网格、调度范围和 K 循环。以下命令已启用循环检查。默认网格为 128，其他设备应根据独立获取的 CU 数量，在两条命令中用 `--expected-grid` 指定其两倍。若文件名、入口、驱动摘要、形状、掩码或检查结果对不上，命令失败。日志内容由主机提供，这些检查不会验证日志的真实性，也不检查业务进程是否实际选择该对象。
+### 重新构建和采集
+
+以下仍从 `hcu/` 执行。第一步只需 Python，可在联网机器完成，再将生成的 `kernel.hip` 按相对路径同步到有 DTK 的 Linux 环境。也可向 `prepare.py` 传入 `--source 路径` 使用固定版本的本地原文件。两种方式都校验完整文件及剥离主机代码后的 SHA-256。
 
 ```sh
-D=hygon_tmp/masked
-python -m hcu_verify.masked check "$D/kernel.co" "$D/kernel.asm" "$D/base.txt" "$D/holdout.txt" "$D/checked" --entry "$ENTRY"
-python -m hcu_verify.masked replay "$D/kernel.co" "$D/kernel.asm" "$D/base.txt" "$D/holdout.txt" "$D/checked" --entry "$ENTRY"
+python examples/masked/prepare.py
+source /opt/dtk/env.sh
+bash examples/masked/build.sh
+python tools/deepgemm.py compare --inputs hygon_tmp/masked
 ```
+
+实测 DCC 26.04.0-0，gfx938，64 CU。设备对象 SHA-256 为 `608cf22bf1080cc17ed832f3add56f4a85a3a53ea00e0ea6b83f4e41f7192c8a`。编译器对上游 void 函数给出缺少显式 return 的警告。不同工具链输出变化时停止，先重新审查。只运行自己刚构建的驱动。每一批前都按上文核对空卡状态，逐条执行。脚本拒绝覆盖已有记录，如需重复测试，可在 prepare、build、run 中指定同一新输出目录。
+
+```sh
+HIP_VISIBLE_DEVICES=${IDLE_DEVICE:?} bash examples/masked/run.sh base
+HIP_VISIBLE_DEVICES=${IDLE_DEVICE:?} bash examples/masked/run.sh holdout
+HIP_VISIBLE_DEVICES=${IDLE_DEVICE:?} bash examples/masked/run.sh persistent
+```
+
+将上述输出中的 `kernel.co`、`kernel.asm`、`base.txt`、`holdout.txt`、`persistent.txt` 同步至装有 Lean 的本地机器的同一目录，然后运行
+
+```sh
+python tools/deepgemm.py collected --inputs hygon_tmp/masked
+```
+
+上面两种重放都会独立执行两次分析。若需要分别保存和验证证据，使用 `python -m hcu_verify.whole check hygon_tmp/masked hygon_tmp/run1`，第二次将 `check` 改为 `replay`。入口名已固定。前两批使用 128 个工作组，第三批用一个工作组反复取任务，覆盖跨专家切换。手动指定的工作组数与框架实际选择无关。输入、写回区、保护字、整核模型和反例见[验收记录](STATUS.md)。

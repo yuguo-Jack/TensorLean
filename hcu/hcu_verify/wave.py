@@ -27,8 +27,14 @@ def signed(x):
     return (x ^ (1 << 31)) - (1 << 31)
 
 
-def compile_rows(image, asm, entry):
-    require(sha256(image).hexdigest() == OBJECT, "unreviewed masked specialization")
+ARCHIVE = "226161a2f35b27ac83eaa63cd1fe3a092531777202a2a453cd9563936873e766"
+
+
+def compile_rows(image, asm, entry, *, archived=False):
+    require(
+        sha256(image).hexdigest() == (ARCHIVE if archived else OBJECT),
+        "unreviewed masked specialization",
+    )
     info = survey(image, asm, entry)
     _, rows = parse(asm, entry, limit=65536)
     lines = [line.split("//")[0].strip() for line in asm.splitlines() if "//" in line]

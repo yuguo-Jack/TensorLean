@@ -15,6 +15,9 @@ from hcu_verify import kernels, pipeline  # noqa: E402
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
+        "--deepgemm", action="store_true", help="also interpret and replay the public gfx938 fixture"
+    )
+    parser.add_argument(
         "--upstream",
         action="store_true",
         help="also check the pinned NV inventory and KernelSpec adapters",
@@ -51,6 +54,9 @@ def main():
         if report != again or report["status"] != "proved_in_model":
             raise SystemExit("failed replay: " + name)
         results[name] = report
+    if args.deepgemm:
+        from deepgemm import reproduce
+        results["deepgemm"] = reproduce(target / "deepgemm")
     if args.upstream:
         call(sys.executable, "-X", "utf8", "tools/inventory.py")
         call(sys.executable, "-X", "utf8", "tools/integrate.py")
@@ -61,7 +67,7 @@ def main():
     }
     dest = target / "acceptance.json"
     dest.write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf8")
-    print("PASS: three checked profiles, independent replay. Receipt:", dest)
+    print("PASS: independent replay of", list(results), "Receipt:", dest)
 
 
 if __name__ == "__main__":

@@ -119,8 +119,11 @@ def trace(code, case, grid):
     }
 
 
-def run(image, asm, entry, logs, directory, replay=False):
-    code, info = compile_rows(image, asm, entry)
+ENTRY = "_ZN8deepgemm53grouped_bf16_gemm_nt_masked_bm64_bn256_bk128_prefetch60grouped_bf16_gemm_nt_masked_bm64_bn256_bk128_prefetch_kernelEPK14__hip_bfloat16S3_PS1_PKiiiiiiii"
+
+
+def run(image, asm, entry, logs, directory, replay=False, *, archived=False):
+    code, info = compile_rows(image, asm, entry, archived=archived)
     require(replay or not directory.exists(), "new output directory required")
     records = [
         check_run(log, OBJECT, entry, ids, grid)
@@ -168,6 +171,8 @@ def run(image, asm, entry, logs, directory, replay=False):
         "status": "full_trace_conditional_grid",
         "scope": "eight concrete shapes, four full waves, ideal product terms plus symbolic BF16 epilogue",
         "object": info["sha256"],
+        "measured_object": OBJECT,
+        "archived_without_comment": archived,
         "operand_text": TEXT,
         "entry": entry,
         "probe": records[0][0],
@@ -198,7 +203,7 @@ def main():
     cli.add_argument("action", choices=["check", "replay"])
     cli.add_argument("inputs", type=Path)
     cli.add_argument("run", type=Path)
-    cli.add_argument("--entry", required=True)
+    cli.add_argument("--entry", default=ENTRY)
     args = cli.parse_args()
     d = args.inputs
     report = run(
