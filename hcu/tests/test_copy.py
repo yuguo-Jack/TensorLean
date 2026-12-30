@@ -3,7 +3,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from fixture import fixture
+from tests.fixture import fixture
 from hcu_verify import Unsupported
 from hcu_verify.analyze import analyze, difference
 from hcu_verify.capture import capture
