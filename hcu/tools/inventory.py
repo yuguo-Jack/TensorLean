@@ -133,7 +133,6 @@ def evidence(kernel):
     if kernel in {
         "FlashAttnFwdSm90",
         "FlashAttentionForwardSm90",
-        "flash_fwd_kernel",
         "flash_fwd_splitkv_kernel",
     }:
         return "Attention", "复用在线 softmax 恒等式", "掩码与分片、ISA 和容差"
@@ -143,8 +142,10 @@ def evidence(kernel):
         "flash_bwd_dq_dk_dv_loop_seqk_parallel_kernel",
     }:
         return "Attention", "复用固定掩码的方向导数", "反向全图、归约竞争与精度"
-    if "combine" in kernel:
-        return "Attention", "可复用分块合并", "FA2 的 LSE、单分片与写回约定"
+    if kernel == "flash_fwd_kernel":
+        return "Combine", "FA2 在线前向、掩码与空行 LSE", "实际分派、ISA 和容差"
+    if kernel == "flash_fwd_splitkv_combine_kernel":
+        return "Combine", "FA2 分片还原、合并与 LSE", "分片归属、缓存和机器读写"
     if "paged" in kernel:
         return None, "", "页表、末页、空上下文与掩码"
     if "logits" in kernel:

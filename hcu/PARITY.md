@@ -25,8 +25,8 @@
 | FA2 | `flash_bwd_convert_dq_kernel` | 4 | 0 | 尚无对应证明 | 梯度布局、还原与转换 |
 | FA2 | `flash_bwd_dot_do_o_kernel` | 8 | 1 | [FA2 行归约定理，实测三个变体的跨 lane 片段](integration/Dot.lean) | 局部点积、缩放、地址与帧条件 |
 | FA2 | `flash_bwd_dq_dk_dv_loop_seqk_parallel_kernel` | 8 | 1 | [复用固定掩码的方向导数](integration/Attention.lean) | 反向全图、归约竞争与精度 |
-| FA2 | `flash_fwd_kernel` | 12 | 4 | [复用在线 softmax 恒等式](integration/Attention.lean) | 掩码与分片、ISA 和容差 |
-| FA2 | `flash_fwd_splitkv_combine_kernel` | 14 | 1 | [可复用分块合并](integration/Attention.lean) | FA2 的 LSE、单分片与写回约定 |
+| FA2 | `flash_fwd_kernel` | 12 | 4 | [FA2 在线前向、掩码与空行 LSE](integration/Combine.lean) | 实际分派、ISA 和容差 |
+| FA2 | `flash_fwd_splitkv_combine_kernel` | 14 | 1 | [FA2 分片还原、合并与 LSE](integration/Combine.lean) | 分片归属、缓存和机器读写 |
 | FA2 | `flash_fwd_splitkv_kernel` | 8 | 2 | [复用在线 softmax 恒等式](integration/Attention.lean) | 掩码与分片、ISA 和容差 |
 | FA3 | `FlashAttnBwdPostprocessConvertdQ` | 3 | 0 | 尚无对应证明 | 梯度布局、还原与转换 |
 | FA3 | `FlashAttnBwdPreprocess` | 2 | 1 | 尚无对应证明 | 预处理状态更新、掩码与清零 |
