@@ -68,10 +68,12 @@ __global__ void publish(const U* x, V* out) {
 #define C(X) X(48) X(49) X(50) X(51) X(52) X(53) X(54) X(55) X(56) X(57) X(58) X(59) X(60) X(61) X(62) X(63)
 #define D(X) X(64) X(65) X(66) X(67) X(68) X(69) X(70) X(71) X(72) X(73) X(74) X(75) X(76) X(77) X(78) X(79)
 #define CLOBBER(i) , REG(i)
-template<bool Full>
+template<bool Full, bool Small=false>
 __global__ void waits(const U* x, U* out) {
     U off = (blockIdx.x*256+threadIdx.x)*4096;
-    auto in = resource(x,1u<<31), dst = resource(out,BLOCKS*256*4096);
+    // Compare identical addresses with the descriptor bits of small_m.
+    auto in = resource(x,1u<<31, Small ? 0x40800000u : 0u);
+    auto dst = resource(out,BLOCKS*256*4096);
 #define TEST(first,second,third) \
     asm volatile("s_waitcnt vmcnt(0)\n\t" GROUPS(LOAD) \
         "s_waitcnt vmcnt(" STR(first) ")\n\t" A(XOR) \
@@ -101,7 +103,7 @@ int main() {
     for(U pass=0;pass<4;pass++) {
         for(U i=0;i<x.size();i++)x[i]=(i*0x9e3779b9u) ^ (pass*0x1234567u);
         HIP(hipMemcpy(a,x.data(),4*x.size(),hipMemcpyHostToDevice));
-        for(U mode=0;mode<5;mode++) {
+        for(U mode=0;mode<6;mode++) {
             HIP(hipMemset(b,0xa5,4*x.size()));
             V* dst = reinterpret_cast<V*>(b+16);
             if(mode==0)publish<false,true><<<BLOCKS,256,32768>>>(a+16,dst);
@@ -109,6 +111,7 @@ int main() {
             if(mode==2)publish<true,false><<<BLOCKS,256,32768>>>(a+16,dst);
             if(mode==3)waits<true><<<BLOCKS,256>>>(a+16,b+16);
             if(mode==4)waits<false><<<BLOCKS,256>>>(a+16,b+16);
+            if(mode==5)waits<true,true><<<BLOCKS,256>>>(a+16,b+16);
             HIP(hipGetLastError());
             HIP(hipDeviceSynchronize());
             HIP(hipMemcpy(y.data(),b,4*y.size(),hipMemcpyDeviceToHost));

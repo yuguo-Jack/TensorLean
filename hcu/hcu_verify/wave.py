@@ -166,6 +166,8 @@ def unpack_b(n, p):
 class Group:
     def __init__(self, case, bid, grid, outputs, final_pc=0x1A4):
         self.final_pc = final_pc
+        require(final_pc in (0x1A4, 0x1B0), "unknown masked kernel")
+        self.b_mode = 0x4080 if final_pc == 0x1B0 else 0
         self.m, self.n, self.k, *self.valid = case
         self.grid = grid
         self.bid = bid
@@ -534,6 +536,26 @@ class Wave:
         if carry:
             self.put(a[1], mask)
 
+    def descriptor(self, operand, lds):
+        # The low 48 bits form the base. Do not silently mask away flags
+        # selecting a different address computation or direct-to-LDS mode.
+        s, count = reg(operand)
+        require(
+            operand.startswith("s[")
+            and count == 4
+            and s % 4 == 0
+            and all(("s", s + i) not in self.pending for i in range(4)),
+            "invalid or unready resource",
+        )
+        lo, hi, extent, control = (self.s[s + i] for i in range(4))
+        require(
+            hi >> 16 == (0x4100 if lds else self.g.b_mode)
+            and control == 0x20000
+            and extent == (self.g.k * 128 + 16 if lds else 1 << 31),
+            "unrecognized buffer descriptor",
+        )
+        return lo + ((hi & 65535) << 32), extent
+
     def memory(self, op, a):
         offset = int(a[-1].split(":")[1]) if a[-1].startswith("offset:") else 0
         lanes = self.lanes()
@@ -552,13 +574,11 @@ class Wave:
         lds = a[-1] == "lds"
         addr = self.vec(a[0] if lds else a[1])
         if op == "buffer_load_dwordx4":
-            s = reg(a[1 if lds else 2])[0]
-            base = self.s[s] + ((self.s[s + 1] & 65535) << 32)
             require(
-                self.s[s + 3] == 0x20000
-                and self.s[s + 2] == (self.g.k * 128 + 16 if lds else 1 << 31),
-                "unrecognized buffer descriptor",
+                a[2:] == ["0", "offen", "lds"] if lds else a[3:] == ["0", "offen"],
+                "unmodeled buffer offset or switch",
             )
+            base, extent = self.descriptor(a[1 if lds else 2], lds)
         if not lds:
             d = reg(a[0])[0]
             self.issue(self.lg if op == "ds_read_b128" else self.vm, "v", d, 4)
@@ -571,7 +591,7 @@ class Wave:
             elif op == "global_load_dwordx4":
                 data = self.g.fetch(addr[i], A)
             elif op == "buffer_load_dwordx4":
-                require(addr[i] + 16 <= self.s[s + 2], "buffer bounds")
+                require(0 <= addr[i] and addr[i] + 16 <= extent, "buffer bounds")
                 data = self.g.fetch(base + addr[i], A if lds else B)
             else:
                 raise ValueError(op)

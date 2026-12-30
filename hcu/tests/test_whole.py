@@ -87,6 +87,35 @@ theorem result :
         with self.assertRaises(Unsupported):
             self.w.vec("v3")
 
+    def test_resource(self):
+        for lds, base, extent in [(True, A, 128 * self.g.k + 16), (False, B, 1 << 31)]:
+            desc = [
+                base & 0xFFFFFFFF,
+                (base >> 32) | (0x41000000 if lds else 0),
+                extent,
+                0x20000,
+            ]
+            self.w.s.update(enumerate(desc, 28))
+            self.assertEqual(self.w.descriptor("s[28:31]", lds), (base, extent))
+            for pos, mask in [(29, 1 << 16), (29, 0x41000000), (30, 16), (31, 1)]:
+                self.w.s[pos] ^= mask
+                with self.assertRaises(Unsupported):
+                    self.w.descriptor("s[28:31]", lds)
+                self.w.s[pos] ^= mask
+            self.w.issue(self.w.lg, "s", 30, 1)
+            with self.assertRaises(Unsupported):
+                self.w.descriptor("s[28:31]", lds)
+            self.w.wait(self.w.lg, 0)
+        small = Wave(Group(CASE, 0, 1, set(), 0x1B0), 0)
+        small.s.update(self.w.s)
+        with self.assertRaises(Unsupported):
+            small.descriptor("s[28:31]", False)
+        small.s[29] |= 0x40800000
+        self.assertEqual(small.descriptor("s[28:31]", False), (B, 1 << 31))
+        for arg in ["s[29:32]", "s[28:29]", "v[28:31]"]:
+            with self.assertRaises(Unsupported):
+                self.w.descriptor(arg, False)
+
     def test_mmac_provenance(self):
         for d, base in ((4, A), (6, B)):
             for i in range(2):
