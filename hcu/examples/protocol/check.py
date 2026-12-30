@@ -60,11 +60,19 @@ def inspect(text, image, original=False):
                 "cross-wave read",
             )
             if name == "publish10":
+                setup = [
+                    "s_add_u32 s8, s0, s8",
+                    "s_addc_u32 s0, s1, s9",
+                    "s_or_b32 s9, s0, 0x41000000",
+                ]
+                need(
+                    any(ops[k : k + 3] == setup for k in range(b - 7))
+                    and ops[b - 3] == "buffer_load_dwordx4 v2, s[8:11], 0 offen lds",
+                    "LDS descriptor",
+                )
                 need(
                     ops[b - 5].startswith("s_mov_b32 m0, ")
                     and ops[b - 4] == "s_nop 0"
-                    and ops[b - 3].startswith("buffer_load_dwordx4 ")
-                    and ops[b - 3].endswith(" offen lds")
                     and ops[b - 2 : b] == ["s_waitcnt vmcnt(0)", "s_mov_b32 m0, -1"],
                     "direct",
                 )
@@ -139,11 +147,39 @@ def log(lines, original=False):
     return 4 * (3 * 1048576 + (modes - 3) * 524288)
 
 
+def archived():
+    """Validate the six observed modes offline. No executable is loaded."""
+    root = Path(__file__).resolve().parents[2] / "tests/protocol"
+    image = bytes.fromhex((root / "gfx938.hex").read_text(encoding="ascii"))
+    asm = (root / "hip.asm").read_text(encoding="ascii")
+    digest = hashlib.sha256(image).hexdigest()
+    need(
+        digest == "d1dc2b454bbe642581db600d48f6671520bf5037e292f72d9270c4515638cd0f",
+        "archived device image",
+    )
+    need(
+        hashlib.sha256(asm.encode()).hexdigest()
+        == "5f393629be614a47a00b551a0f4a2a40b418ab7595ef4ea3d6a4a22ac30855d2",
+        "archived disassembly",
+    )
+    inspect(asm, image)
+    words = log((root / "run.txt").read_text(encoding="ascii").splitlines())
+    return {"device_sha256": digest, "modes": 6, "passes": 4, "observed_words": words}
+
+
 if __name__ == "__main__":
     cli = argparse.ArgumentParser()
-    cli.add_argument("run", type=Path)
+    cli.add_argument("run", type=Path, nargs="?")
+    cli.add_argument("--archived", action="store_true")
     cli.add_argument("--static", action="store_true")
     args = cli.parse_args()
+    if args.archived:
+        if args.run or args.static:
+            cli.error("--archived requires no other arguments")
+        print(archived())
+        sys.exit(0)
+    if not args.run:
+        cli.error("supply a probe directory or --archived")
     binary = (args.run / "probe").read_bytes()
     ((_, image),) = images(binary)
     need(image == (args.run / "hip.co").read_bytes(), "bundle")

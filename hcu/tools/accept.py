@@ -64,6 +64,7 @@ def main():
         results[name] = report
     if args.deepgemm:
         from deepgemm import reproduce
+        from examples.protocol.check import archived as protocol
         from hcu_verify.dispatch import verify
         from hcu_verify.round_bounds import archived
 
@@ -83,6 +84,7 @@ def main():
     }
     if args.deepgemm:
         receipt["cancellation"] = numeric
+        receipt["protocol"] = protocol()
     dest = target / "acceptance.json"
     dest.write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf8")
     print("PASS: independent replay of", list(results), "Receipt:", dest)
