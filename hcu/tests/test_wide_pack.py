@@ -145,3 +145,27 @@ theorem result :
   exact ⟨found (fuel := 2) (by decide +kernel) .start,by decide +kernel⟩
 #print axioms result
 """)
+
+    def test_causal_loop_certificate(self):
+        check_lean("""import Hcu.Check.CausalK
+open Hcu.Attention
+open Hcu.Attention.CausalK
+def c : Raw.Code := #[0xbf800000,0xffd40000,0xbf8a0000,0xbf810000]
+def g : Sync.Graph := #[.edge 1 1, .edge 2 2, .barrier 3, .halt]
+def l := propose c g .out 2
+theorem result :
+    CausalK.valid c g .out 2 l #[1,2] = true ∧
+    progress g .out 2 l = true ∧
+    CausalK.valid c g .out 2 l #[2,1] = false ∧
+    CausalK.valid c g .out 2 l #[1] = false ∧
+    CausalK.valid c g .out 2 (l.set! 2 (some 0)) #[1,2] = false ∧
+    CausalK.valid c (g.set! 0 (.edge 0 1)) .out 2 l #[1,2] = false ∧
+    tick .dq 2 1971 = 0 ∧ tick .kv 2 2984 = 3 ∧
+    bits .kv 1 1 1077 = some false ∧ bits .kv 1 2 1077 = some true ∧
+    bits .dq 0 1 1323 = some true ∧ bits .dq 0 1 1421 = some false ∧
+    bits .out 0 1 1155 = some true ∧ bits .out 0 0 1413 = some true ∧
+    rank .kv 1 1704 < rank .kv 1 1074 ∧ rank .dq 1 1576 < rank .dq 1 790 ∧
+    totals .out 0 = (192,40) ∧ totals .out 2 = (64,14) ∧
+    counts c [1,2,1] = (2,1) := by decide +kernel
+#print axioms result
+""")

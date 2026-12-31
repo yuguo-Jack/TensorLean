@@ -26,8 +26,8 @@
 | DeepGEMM | `transpose_fp32` | 2 | 2 | [布局定理、64 位索引、标量指令、对齐探针](integration/Layout.lean) | 目标库分派与机器地址等价 |
 | FA2 | `flash_bwd_convert_dq_kernel` | 4 | 0 | [跨版本 dQ 分片、转置与缩放](integration/Backward.lean) | 实际读写、布局与转换精度 |
 | FA2 | `flash_bwd_dot_do_o_kernel` | 8 | 1 | [D64 联合，D128 长度 129，两个实例的字节写互斥和归约误差，三个变体的等待](integration/Dot.lean) | 其他变体的寻址、动态掩码与浮点误差 |
-| FA2 | `flash_bwd_dq_dk_dv_loop_seqk_parallel_kernel` | 8 | 1 | [密集两轮累加和统计量，因果 D128 另有八组梯度写回地址和掩码投影](integration/Chain.lean) | 其余特化、指令语义完备性和局部误差界 |
-| FA2 | `flash_fwd_kernel` | 12 | 4 | [密集两轮累加、分母、写回和 LSE 唯一写者](integration/Chain.lean) | 其余特化、空行与局部误差界 |
+| FA2 | `flash_bwd_dq_dk_dv_loop_seqk_parallel_kernel` | 8 | 1 | [密集两轮累加和统计量，因果 D128 另有 K 循环、工作组屏障与八组梯度写回投影](integration/Chain.lean) | 其余特化、指令语义完备性和局部误差界 |
+| FA2 | `flash_fwd_kernel` | 12 | 4 | [密集两轮累加、分母、写回和 LSE 唯一写者，另有因果 D128 控制流投影](integration/Chain.lean) | 其余特化、空行与局部误差界 |
 | FA2 | `flash_fwd_splitkv_combine_kernel` | 14 | 1 | [FA2 分片还原、合并与 LSE](integration/Combine.lean) | 分片归属、缓存和机器读写 |
 | FA2 | `flash_fwd_splitkv_kernel` | 8 | 2 | [复用在线 softmax 恒等式](integration/Attention.lean) | 掩码与分片、ISA 和容差 |
 | FA3 | `FlashAttnBwdPostprocessConvertdQ` | 3 | 0 | [跨版本 dQ 分片、转置与缩放](integration/Backward.lean) | 实际读写、布局与转换精度 |

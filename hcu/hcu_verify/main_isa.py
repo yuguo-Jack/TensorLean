@@ -522,6 +522,7 @@ def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
         "import Hcu.Check.CausalGrid",
         "import Hcu.Check.CausalPath",
         "import Hcu.Check.CausalChoice",
+        "import Hcu.Check.CausalK",
         "import Hcu.Check.StoreJoin",
         "import Hcu.Check.LSE",
         "import Hcu.Check.Wide",
@@ -761,6 +762,16 @@ def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
                            f"CausalChoice.rejects {path_args} = true"])
             terms.extend([f"CausalChoice.certify hchoice{i}.1 hm{i}.1 "
                           f"(CausalPath.certify hpath{i}.1)", f"hchoice{i}.2"])
+            goals.append(f"(CausalK.accepts {path_args} && CausalK.masks {kind} {label} && "
+                         f"CausalK.rejects {path_args})")
+            pattern = f"⟨{pattern},hkloop{i}⟩"
+            choice = (f"CausalChoice.certify hchoice{i}.1 hm{i}.1 "
+                      f"(CausalPath.certify hpath{i}.1)")
+            loop = f"CausalK.certify hkloop{i}.1.1 ({choice})"
+            claims.extend([f"CausalK.Certified {path_args} {name}", f"CausalK.GroupSafe {path_args}",
+                           f"CausalK.Control {path_args}", f"CausalK.rejects {path_args} = true"])
+            terms.extend([loop, f"CausalK.joint ({loop})",
+                          f"CausalK.control hkloop{i}.1.2 hm{i}.1 hkloop{i}.1.1", f"hkloop{i}.2"])
             if key == fwd:
                 tail = f"code{i} {name}"
                 tail_proof = f"CausalTail.certify ht.1 hm{i}.1 (WidePack.certify hp{i}.1)"
@@ -769,6 +780,8 @@ def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
                 claims.extend([f"CausalTail.Certified {tail}",
                                f"CausalTail.reject {tail} {label} = true"])
                 terms.extend([tail_proof, "ht.2"])
+                claims.append(f"CausalK.Forward code{i}")
+                terms.append(f"CausalK.forward (CausalPath.certify hpath{i}.1) ({tail_proof})")
             else:
                 grad = f"code{i} {'true' if key == dq else 'false'}"
                 goals.append(f"(CausalGrad.accepts {grad} {name} {label} && CausalGrad.rejects {grad})")
@@ -783,6 +796,10 @@ def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
                                f"CausalGrid.rejects {grad} = true"])
                 terms.extend([f"CausalGrid.certify hj{i}.1 (CausalGrad.certify hg{i}.1 "
                               f"hm{i}.1 (WidePack.certify hp{i}.1))", f"hj{i}.2"])
+                claims.append(f"CausalK.Backward {grad}")
+                terms.append(f"CausalK.backward (CausalPath.certify hpath{i}.1) "
+                             f"(CausalGrid.certify hj{i}.1 (CausalGrad.certify hg{i}.1 "
+                             f"hm{i}.1 (WidePack.certify hp{i}.1)))")
     require(len(wide_packing) == 3, "missing causal BF16 packing proof")
     ids = [sorted(data).index(key) for key in dense_keys]
     claims.append("LSE.Linked " + " ".join(f"code{i} dense{ix}" for ix, i in enumerate(ids)))
@@ -912,6 +929,17 @@ def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
             requires=("terminating wave trace, slice inputs (129, window 0, restored spills "
                       "and block indices), projected registers and SCC preserved between sites, "
                       "EXEC consistent with row masks; no hardware progress conclusion"),
+        ),
+        causal_loops=dict(
+            # Per wave, in increasing block-index order.
+            trips=dict(output=[3, 2, 1], query=[[2, 3]], key_value=[[3, 1], [2, 2]]),
+            mmac=dict(output=[192, 128, 64], query=[960], key_value=[512, 512]),
+            barriers=dict(output=[40, 27, 14], query=[118], key_value=[128, 128]),
+            prefix_bound_exclusive=32000, full_exec_sites=5, branch_tests=13,
+            erased_control_words=45, prefix_or_trace_edits=18,
+            requires=("CausalChoice slice premises and integer counter projection, including "
+                      "saved predicates; group progress treats non-barrier PCs as local steps. "
+                      "No memory completion, visibility or per-instruction FP conclusion."),
         ),
         causal_backward=dict(
             query=dq, key_value=dkv, address_groups=8, dependencies=dict(query=51, key_value=32),
