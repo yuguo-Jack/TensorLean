@@ -42,7 +42,7 @@ def initial (group : Nat) : State :=
 -- No default value is available for unknown ABI words.
 def param : Nat → Nat
   | 0xb4 | 0xb8 => 128
-  | 0x138 | 0x13c | 0x148 | 0x14c | 0x158 | 0x15c => 0
+  | 0x228 | 0x138 | 0x13c | 0x148 | 0x14c | 0x158 | 0x15c => 0
   | _ => U
 
 def argument (w : Wave) (d n offset : Nat) : Result Wave := do
@@ -55,7 +55,7 @@ def argument (w : Wave) (d n offset : Nat) : Result Wave := do
 -- The destination flag is kept only for instructions defining a live SCC.
 -- An unmodelled SCC is invalidated so a later use fails closed.
 def alu (w : Wave) (op d a b : Nat) : Result Wave := do
-  let wide := [2,4,5,8,15].contains op
+  let wide := [2,4,5,8,15,21].contains op
   if op == 3 || op == 15 then
     let some yes := w.scc | throw "undefined select"
     return ← w.putS d (← w.getS (if yes then a else b) wide) wide
@@ -79,6 +79,8 @@ def alu (w : Wave) (op d a b : Nat) : Result Wave := do
   | 17 => return flag (x != y)
   | 18 => return flag (decide (sign x ≥ sign y))
   | 19 => return flag (decide (sign x < sign y))
+  | 20 => return flag (x.testBit (y%32))
+  | 21 => (flag (x ^^^ y != 0)).putS d (x ^^^ y) true
   | _ => throw "unknown scalar operation"
 
 def condition (w : Wave) (mode : Nat) : Result Bool := do
@@ -189,7 +191,7 @@ def encoding (op d a b : Nat) : Option Nat := do
     guard (d == 0 && a < 128)
     return 0xb2000000 + a*65536 + b
   let tags := #[0,0,0,0x8500,0xbf12,0xbf13,0x8100,0x8180,0x8680,
-    0x8e00,0x8f00,0x9000,0xbf05,0xbf02,0,0x8580,0xbf06,0xbf07,0xbf03,0xbf04]
+    0x8e00,0x8f00,0x9000,0xbf05,0xbf02,0,0x8580,0xbf06,0xbf07,0xbf03,0xbf04,0xbf0d,0x8880]
   let tag ← tags[op]?
   guard (tag != 0 && (tag < 0xbf00 || d == 0))
   return (tag+d)*65536 + a + 256*b
@@ -244,13 +246,13 @@ def effects (a : Action) : Nat × Nat := -- (reads, writes)
   | .arg d n off => (if off == 0 then 0 else regs 4 2, regs d n)
   | .test mode _ => (if mode == 6 then regs 106 2 else scc, 0)
   | .alu op d x y =>
-    let width := if [2,4,5,8,15].contains op then 2 else 1
+    let width := if [2,4,5,8,15,21].contains op then 2 else 1
     let select := op == 3 || op == 15
     let mov := op == 1 || op == 2
     let left := source x width
     let right := if mov || op == 14 then 0 else source y width
     let use := left ||| right ||| (if select then scc else 0)
-    let wr := if [4,5,12,13,14,16,17,18,19].contains op then scc
+    let wr := if [4,5,12,13,14,16,17,18,19,20].contains op then scc
               else regs d width ||| (if select || mov then 0 else scc)
     (use,wr)
   | _ => (0,0)

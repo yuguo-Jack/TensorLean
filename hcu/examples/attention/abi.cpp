@@ -15,6 +15,9 @@ struct Tensor {
     uint64_t ptr, row, head;
 };
 Tensor outputs[4]{};
+Tensor inputs[4][4]{};
+unsigned fields[4][4]{};
+uint64_t statistics[4][2]{};
 
 template <typename T> T read_field(const void *arg, unsigned offset) {
     T value;
@@ -49,6 +52,17 @@ void observe(uint32_t domain, uint32_t id, const void *payload, void *) {
                           read_field<uint64_t>(arg,row),
                           read_field<uint64_t>(arg,head)};
         };
+        if (i != 1) {
+            for (unsigned j=0; j<3; ++j)
+                inputs[i][j] = tensor(j*8, 0x30+j*8, 0x48+j*8);
+            if (i >= 2) inputs[i][3] = tensor(0x280, 0x2c0, 0x2c8);
+            statistics[i][0] = read_field<uint64_t>(arg,0xa0);
+            if (i>=2) statistics[i][1] = read_field<uint64_t>(arg,0x318);
+            fields[i][0] = read_field<uint32_t>(arg,0x68);
+            fields[i][1] = read_field<uint32_t>(arg,0x228);
+            fields[i][2] = read_field<uint32_t>(arg,0xc4);
+            fields[i][3] = read_field<uint32_t>(arg,0xd4);
+        }
         if (i == 0) outputs[0] = tensor(0x70, 0x88, 0x90);
         if (i == 2) {
             outputs[1] = tensor(0x290, 0x2f0, 0x308);
@@ -64,6 +78,9 @@ extern "C" int begin_probe(const char *const *symbols) {
         std::lock_guard<std::mutex> guard(lock);
         std::memset(observed, 0, sizeof(observed));
         std::memset(outputs, 0, sizeof(outputs));
+        std::memset(inputs, 0, sizeof(inputs));
+        std::memset(fields, 0, sizeof(fields));
+        std::memset(statistics, 0, sizeof(statistics));
         for (unsigned i = 0; i < 4; i++) wanted[i] = symbols[i];
     }
     return roctracer_enable_op_callback(ACTIVITY_DOMAIN_HIP_API,
@@ -75,6 +92,38 @@ extern "C" int end_probe(unsigned *out) {
     std::lock_guard<std::mutex> guard(lock);
     std::memcpy(out, observed, sizeof(observed));
     return status;
+}
+
+// Record only validated shape fields and address predicates. The caller
+// keeps the input tensors live for each individual dispatch.
+extern "C" void input_layout(unsigned *out) {
+    std::lock_guard<std::mutex> guard(lock);
+    for (unsigned i : {0u,2u,3u}) {
+        for (unsigned v : fields[i]) *out++ = v;
+        unsigned stat = 0;
+        for (unsigned j=0; j<2; ++j) {
+            auto a = statistics[i][j];
+            if (a && a%16==0 && a<=UINT64_MAX-1024) stat |= 1u << j;
+        }
+        if (i>=2) {
+            auto l=statistics[i][0], d=statistics[i][1];
+            if ((l < d ? d-l : l-d) >= 1024) stat |= 4;
+            if (l == statistics[0][0]) stat |= 8;
+        }
+        *out++ = stat;
+        for (unsigned j=0; j<4; ++j) {
+            const auto &t = inputs[i][j];
+            unsigned flag = (t.row==128) | ((t.head==64)<<1);
+            if (t.ptr && t.ptr%16==0 && t.ptr<=UINT64_MAX-32768) flag |= 4;
+            auto ptr = outputs[i==0 ? 0 : i==2 ? 1 : 3].ptr;
+            if ((ptr<t.ptr ? t.ptr-ptr : ptr-t.ptr) >= 32768) flag |= 8;
+            if (i==2) {
+                ptr = outputs[2].ptr;
+                if ((ptr<t.ptr ? t.ptr-ptr : ptr-t.ptr) >= 32768) flag |= 16;
+            }
+            *out++ = (i==0 && j==3) ? 0 : flag;
+        }
+    }
 }
 
 // Return only predicates on addresses, never device addresses. Call after

@@ -86,7 +86,8 @@ def trace(code, active):
 # from the ABI or is loaded through a pointer. The third dQ branch
 # initializes the loop mask. Forward branch 749 consumes the join
 # of -1 and 0 after 695, selecting exactly one normalization path.
-EXTRA = ([20, 28, 36, 437, 749], [26, 34, 747], [24, 32, 369])
+EXTRA = ([20, 28, 36, 437, 749], [26, 34, 186, 191, 194, 202, 207, 210, 747],
+         [24, 32, 183, 188, 191, 199, 204, 207, 369])
 
 
 def densekeys(data):
@@ -111,6 +112,8 @@ def action(line):
         return ["alu", 1 + int(op.endswith("64")), dst, x, 0]
     if op == "s_cmpk_gt_i32":
         return ["alu", 14, 0, dst, w % 65536]
+    if op == "s_bitcmp1_b32":
+        return ["alu", 20, 0, x, y]
     if op.startswith("s_cmp"):
         mode = {0x12: 4, 0x13: 5, 5: 12, 2: 13, 6: 16, 7: 17, 3: 18, 4: 19}[dst]
         return ["alu", mode, 0, x, y]
@@ -120,6 +123,7 @@ def action(line):
         0x8100: 6,
         0x8180: 7,
         0x8680: 8,
+        0x8880: 21,
         0x8E00: 9,
         0x8F00: 10,
         0x9000: 11,
@@ -201,10 +205,10 @@ def programs(records, fixture):
 
 
 DATA = Path(__file__).resolve().parents[1] / "tests/attention_dense.json"
-DIGEST = "a12a2942d2b9576d644bd99f4b030fd645231fe1624455c2ef556feb0731dd73"
+DIGEST = "bf52f51b10f2018d5dea767af5dc79fa7bfb0e22dfc766eb8cb0cd94727fc074"
 
 
-LAUNCH = "4eafe395bd6cc0af8bbdeaacea4da27743999d9d827e398a096434479e2e2056"
+LAUNCH = "1db925d33f6bab492557fc87f9f088b02740e0efaf87f7308eb245df9e583824"
 STORES = "149b8b8c825c27326c89d2441e941dc19e5a4672f44b0855096b25717fd6db05"
 
 
@@ -221,9 +225,19 @@ def launches(fixture):
     for key, grid in zip(
         keys, ([2, 2, 1], [1, 1, 2], [2, 2, 1], [1, 2, 1]), strict=True
     ):
+        expected = dict(grid=grid, block=[256, 1, 1], lengths=[128, 128], null=[1, 1, 1])
+        # Ratio, layout flags, lengths, statistics predicates and alignment,
+        # stride and non-aliasing flags for the four input roles.
+        extras = [
+            [1, 0, 256, 0, 1, 15, 15, 15, 0],
+            None,
+            [1, 0, 128, 0, 15, 31, 31, 31, 31],
+            [1, 0, 128, 0, 15, 15, 15, 15, 15],
+        ][keys.index(key)]
+        if extras is not None:
+            expected["inputs"] = extras
         require(
-            records[key]
-            == dict(grid=grid, block=[256, 1, 1], lengths=[128, 128], null=[1, 1, 1]),
+            records[key] == expected,
             "unexpected ABI",
         )
     return records

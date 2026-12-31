@@ -127,11 +127,20 @@ def observe(symbols, lib):
             raise RuntimeError("cannot finish launch observer")
     if any(r["violations"] for r in result["checks"].values()):
         raise ValueError("numeric mismatch")
+    info = (ctypes.c_uint * 27)()
+    callback.input_layout.argtypes = [ctypes.POINTER(ctypes.c_uint)]
+    callback.input_layout.restype = None
+    callback.input_layout(info)
+    print("dense input observations", list(info))
+    if list(info) != [1, 0, 256, 0, 1, 15, 15, 15, 0,
+                      1, 0, 128, 0, 15, 31, 31, 31, 31,
+                      1, 0, 128, 0, 15, 15, 15, 15, 15]:
+        raise ValueError("mismatched input strides, statistic pointers or layout")
     observed = callback.output_layout()
     if observed != 0xFFFF:
         raise ValueError(f"unexpected dense output layout flags {observed:04x}")
     print("all four output fields: row=128, head=64, aligned, separate, no wrap")
-    return [list(out[12 * i : 12 * i + 12]) for i in range(4)]
+    return [list(out[12 * i : 12 * i + 12]) for i in range(4)], list(info)
 
 
 def validate(rows, keys):
@@ -173,9 +182,11 @@ if __name__ == "__main__":
             cli.error("require a single pre-checked idle device")
         if not args.library or not args.out:
             cli.error("--library and --out are required")
-        rows = observe(names, args.library)
+        rows, info = observe(names, args.library)
         print("dense launch observations", rows)
         records = validate(rows, fixture["calls"][0])
+        for idx, j in enumerate((0, 2, 3)):
+            records[fixture["calls"][0][j]]["inputs"] = info[idx * 9 : idx * 9 + 9]
         with args.out.open("x") as stream:
             json.dump(records, stream, indent=2)
             stream.write("\n")

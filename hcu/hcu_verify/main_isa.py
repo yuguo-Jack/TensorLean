@@ -615,9 +615,20 @@ def with_words(root, fixture):
                 [(22, 8 << 32), (117, 1), (265, 1), (273, 256)],
                 [(20, 8 << 32), (255, 16), (253, 1), (270, 256)],
             ][ix]
+            if ix:
+                # Layout flag comparison, LSE/Delta pointer and row index.
+                edits += [(168, 256)] + [
+                    [(259, 1), (455, 1), (754, 64 << 32), (242, 4)],
+                    [(244, 1), (293, 1), (288, 256), (292, 1)],
+                ][ix-1]
             for pos, flip in edits:
                 code = f"(code{i}.set! {pos} (code{i}[{pos}]! ^^^ {flip}))"
                 bad.append(f"!Entry.accepts {code} dense{ix} {ix}")
+            if ix == 1:
+                # After the final LSE prefetch s16 is dead. Changing the
+                # unused pointer update must not invalidate the data slice.
+                dead = f"(code{i}.set! 752 (code{i}[752]! ^^^ {64 << 32}))"
+                bad.append(f"Entry.accepts {dead} dense{ix} {ix}")
             rejected = f"negatives{i}"
             lines.append(f"def {rejected} := " + " && ".join(bad))
             events, allowed = dense.schedule(ix, slices[ix])
@@ -682,12 +693,15 @@ def with_words(root, fixture):
         operand_negative_checks=22,
         pipeline_negative_checks=18,
         panel_negative_checks=12,
+        statistic_negative_checks=10,
+        unused_pointer_controls=1,
+        dense_statistic_loads=[0, 16, 4],
         dense_direct_panels=[2, 8, 8],
         dense_buffer_per_active_wave=[12, 24, 16],
         accumulator_halves=2 * sum(map(len, pairs.values())),
         dense_entry_cuts=[779, 1071, 822],
         dense_mmac_per_active_wave=[64, 256, 192],
-        scope="private row boundaries, branch targets, all MMAC sites and projected LDS waits, FMA, EXP2, SUB, MUL and packing words, dense scalar registers, liveness masks, EXEC restoration, entry-to-epilogue symbolic scalar and vector addresses with carry, tile index operations and affine direct A-panel addresses including ADDC and operand provenance from the selected global and LDS reads through QK, dP, P, dS and BF16 packing, both 64-wide MMAC passes from zero with forward max support, exchange waits, exp2 rescaling, multiplicity-checked row sums, optional sink arithmetic and guarded normalization or backward scaling, BF16 conversion and store operands",
+        scope="private row boundaries, branch targets, all MMAC sites and projected LDS waits, FMA, EXP2, SUB, MUL and packing words, dense scalar registers, liveness masks, EXEC restoration, entry-to-epilogue symbolic scalar and vector addresses with carry, tile index operations and affine direct A-panel, LSE and Delta addresses including ADDC and signed prefetch offsets and operand provenance from the selected global and LDS reads through QK, dP, P, dS and BF16 packing, both 64-wide MMAC passes from zero with forward max support, exchange waits, exp2 rescaling, multiplicity-checked row sums, optional sink arithmetic and guarded normalization or backward scaling, BF16 conversion and store operands",
         requires="finite paths sharing selected branch decisions for barrier agreement, DTK row split, projected CFG dataflow, dense kernarg fields and initial work-item IDs, ISA transfer rules, global contents, class FIFO completion bounds, barrier visibility and LDS layout, preserved LSE interval; native evaluation trusts compiler and runtime",
     )
 

@@ -7,7 +7,7 @@ their incoming carry, even when the compiler separates ADD and ADDC.
 -/
 namespace Hcu.Attention.Fetch
 
-inductive Port | q | k | v | dout deriving DecidableEq, Repr
+inductive Port | q | k | v | dout | lse | delta deriving DecidableEq, Repr
 
 structure Linear where
   const : Nat := 0
@@ -39,11 +39,12 @@ theorem Linear.scale_eval (a : Linear) (n h x t : Nat) :
   simp only [eval,scale,Nat.mul_add,Nat.mul_assoc,Nat.mul_left_comm,Nat.mul_comm]
 
 inductive Word
-  | lost | geOne | never | predHead | toggleHead
+  | lost | quad | geOne | never | predHead | toggleHead
   | val (a : Linear)
   | lo (port : Port) (a : Linear)
   | hi (port : Port) (a : Linear)
   | carry (port : Port) (old next : Linear)
+  | minus (port : Port) (old next : Linear)
   deriving Inhabited, DecidableEq, Repr
 
 def lit (n : Nat) : Word := .val {const := n}
@@ -58,6 +59,11 @@ def param (o : Nat) : Word :=
   | 20 => .hi .v {}
   | 0x280 => .lo .dout {}
   | 0x284 => .hi .dout {}
+  | 0xa0 => .lo .lse {}
+  | 0xa4 => .hi .lse {}
+  | 0x318 => .lo .delta {}
+  | 0x31c => .hi .delta {}
+  | 0xb4 | 0xc4 => lit 128
   | 0x68 => lit 1
   | 0x30 | 0x38 | 0x40 | 0x2c0 => lit 128
   | 0x48 | 0x50 | 0x58 | 0x2c8 => lit 64
@@ -98,6 +104,7 @@ structure Event where
 
 structure State where
   events : List Event := []
+  stats : List Event := []
   file : Array Word := Array.replicate 512 .lost
   scc : Word := .lost
   vcc : Word := .lost
@@ -106,6 +113,7 @@ structure Context where
   known : Nat → Word
   pending : Nat → Option Nat
   tid : Nat → Bool
+  quarter : Nat → Bool
   mask : Nat
 
 def step (s : State) (f : Context) (w y : Nat) : State := Id.run do
@@ -161,7 +169,22 @@ def step (s : State) (f : Context) (w y : Nat) : State := Id.run do
     a := a.set! d v
     if tag == 0x8000 then sc := c
   if tag == 0x8200 then a := a.set! d (adc x z s.scc)
-  if tag == 0x8e80 && (r == 129 || r == 135) && src (l+1) == lit 0 then
+  if tag == 0x9000 && r == 159 then
+    if let .val v := x then
+      if v.bound < 2^31 then a := a.set! d (lit 0)
+  if tag == 0x8f00 && r == 154 && x == lit 0 then a := a.set! d (lit 0)
+  if tag == 0x8600 && r == 255 && y == 0xffffffc0 && x == lit 191 then a := a.set! d (lit 128)
+  if tag == 0x8180 && r == 192 && x == lit 128 then a := a.set! d (lit 64)
+  if tag == 0x8000 && r == 255 && y == 0xffffff00 then
+    if let .lo p v := x then
+      if v.const >= 256 then
+        let t := {v with const := v.const-256}
+        a := a.set! d (.lo p t)
+        sc := .minus p v t
+  if tag == 0x8200 && r == 193 then
+    if let .minus p v t := s.scc then
+      if x == .hi p v then a := a.set! d (.hi p t)
+  if tag == 0x8e80 && (r == 129 || r == 130 || r == 135) && src (l+1) == lit 0 then
     let t := mul x (lit (2^(r-128)))
     if t != .lost then a := (a.set! d t).setIfInBounds (d+1) (lit 0)
   if tag == 0x8f80 && r == 154 && src (l+1) == lit 0 then
@@ -186,12 +209,15 @@ def step (s : State) (f : Context) (w y : Nat) : State := Id.run do
   let v := src (256+w/512%256)
   if op == 63 && w/512%256 == 1 then a := a.set! dst u
   if op == 19 && w%512 == 176 && f.tid (256+w/512%256) then a := a.set! dst (.val {lane := 1})
+  if op == 19 && w%512 == 140 && f.quarter (256+w/512%256) then a := a.set! dst .quad
+  if op == 18 && w%512 == 130 then
+    a := a.set! dst (if v == .quad then .val {lane := 1} else mul (lit 4) v)
   if op == 25 then
     let (t,c) := add u v
     a := a.set! dst t
     vc := c
   if op == 28 then a := a.set! dst (adc u v s.vcc)
-  return ⟨s.events,a,sc,vc⟩
+  return ⟨s.events,s.stats,a,sc,vc⟩
 
 def count (k : Nat) := if k == 0 then 2 else 8
 
@@ -207,7 +233,44 @@ def expected (k n : Nat) : Event :=
 
 def target (k : Nat) := (List.range (count k)).map (expected k)
 
-def Complete (k : Nat) (s : State) := s.events = target k
+def statCount (k : Nat) := if k == 1 then 16 else if k == 2 then 4 else 0
+
+def isDelta (k n : Nat) : Bool :=
+  if k == 1 then n/4%2 == 1 else n >= 2
+
+def statPort (k n : Nat) := if isDelta k n then Port.delta else .lse
+
+-- dK/dV process rows 64..127 first, then 0..63. Four x4 loads
+-- per half, with lanes 0/16/32/48 taking adjacent four-row groups.
+def statAddress (k n : Nat) : Linear :=
+  if k == 1 then {const := 256*(1-n/8) + 64*(n%4), head := 512, lane := 1}
+  else {const := 256*(n%2), head := 512, low := 4, high := 4}
+
+def stat (k n : Nat) : Event :=
+  ⟨.lo (statPort k n) (statAddress k n),.hi (statPort k n) (statAddress k n),0⟩
+
+def statistics (k : Nat) := (List.range (statCount k)).map (stat k)
+
+def observe (s : State) (k w y : Nat) : Option (State × Option Nat) := do
+  if k == 0 || (w/65536 != 0xdc5c && w/65536 != 0xdc50) || y/65536%128 == 127 then
+    return (s,none)
+  let n := s.stats.length
+  let i := y/65536%256
+  guard (i < 127 && n < statCount k && y/256%256 == 0)
+  guard (w/8192 == (if k == 1 then 0xdc5c8000 else 0xdc508000)/8192)
+  let .lo p a := s.file[i]! | none
+  guard (s.file[i+1]! = .hi p a)
+  let .val b := s.file[256+y%256]! | none
+  let v := a.plus b
+  let off := w%8192
+  let neg := if off >= 4096 then 8192 else 0
+  guard (v.const + off >= neg)
+  let eff := {v with const := v.const + off - neg}
+  let e : Event := ⟨.lo p eff,.hi p eff,0⟩
+  guard (e = stat k n)
+  return ({s with stats := s.stats ++ [e]},some n)
+
+def Complete (k : Nat) (s : State) := s.events = target k ∧ s.stats = statistics k
 
 instance (k s) : Decidable (Complete k s) := by unfold Complete; infer_instance
 
@@ -226,6 +289,25 @@ def address (base : Port → Nat) (e : Event) (h x t : Nat) : Option Nat := do
   guard (e.high = .hi p a)
   return base p + a.eval h x t + e.imm
 
+def statRow (k n t : Nat) :=
+  if k == 1 then 64*(1-n/8) + 16*(n%4) + 4*(t/16%4)
+  else 64*(n%2) + 16*(t/64) + t%16
+
+theorem statPhysical {k s} (ok : Complete k s) (base : Port → Nat) (h t n : Nat)
+    (hh : h < 2) (ht : t < 256) (hn : n < statCount k)
+    (limit : base (statPort k n) + 1024 ≤ 2^64) :
+    let r := statRow k n t
+    let width := if k == 1 then 4 else 1
+    let a := base (statPort k n) + 512*h + 4*r
+    r+width ≤ 128 ∧ a+4*width ≤ base (statPort k n)+1024 ∧ a+4*width ≤ 2^64 ∧
+      s.stats[n]?.bind (fun e => address base e h 0 t) = some a := by
+  dsimp
+  rw [ok.2]
+  simp only [statistics,List.getElem?_map,List.getElem?_range hn,Option.map_some,
+    Option.bind_some,address,stat,guard,↓reduceIte,Option.pure_def,Option.bind_eq_bind,
+    statRow,statAddress]
+  split <;> simp [Linear.eval] <;> omega
+
 def row (k n x t : Nat) := 64*(if k == 0 then x else n/2%2) + 16*(t/64) + t%16
 def col (n t : Nat) := 32*(n%2) + 8*(t/16%4)
 
@@ -243,7 +325,7 @@ theorem physical {k s} (ok : Complete k s) (base : Port → Nat) (h x t n : Nat)
     r < 128 ∧ c+8 ≤ 64 ∧ a+16 ≤ base (panelPort k n)+32768 ∧ a+16 ≤ 2^64 ∧
       s.events[n]?.bind (fun e => address base e h x t) = some a := by
   dsimp
-  rw [ok]
+  rw [ok.1]
   simp only [target,List.getElem?_map,List.getElem?_range hn,Option.map_some,
     Option.bind_some,address,expected,guard,↓reduceIte,Option.pure_def,Option.bind_eq_bind,
     panel,Linear.eval,row,col]

@@ -140,7 +140,7 @@ theorem result :
         _, stats = dense.source(fixture)
         self.assertEqual(
             [(x["mmac"], len(x["barriers"]), x["free"]) for x in stats.values()],
-            [(64, 17, 10), (256, 32, 6), (192, 25, 6)],
+            [(64, 17, 10), (256, 32, 0), (192, 25, 0)],
         )
         dk = list(stats.values())[1]
         self.assertEqual(dk["groups"], [0, 1])
@@ -378,6 +378,25 @@ theorem result :
 #print axioms result
 """)
 
+    def test_dense_statistics(self):
+        check_lean("""import Hcu.Check.Fetch
+open Hcu.Attention.Fetch
+def table : State := {
+  stats := (statistics 1).take 8
+  file := (((Array.replicate 512 Word.lost).set! 16 (.lo .lse {const := 256,head := 512})).set! 17 (.hi .lse {const := 256,head := 512})).set! 433 (.val {lane := 1}) }
+theorem result :
+    (observe table 1 0xdc5c9f00 0x601000b1).isSome = true ∧
+    (observe table 1 0xdc5c9f40 0x601000b1).isNone = true ∧
+    (observe table 1 0xdc5c8000 0x601000b1).isNone = true ∧
+    (observe table 1 0xdc5c9f00 0x601400b1).isNone = true ∧
+    statRow 1 0 0 = 64 ∧ statRow 1 3 63 = 124 ∧
+    statRow 1 8 0 = 0 ∧ statRow 1 15 63 = 60 ∧
+    statRow 2 3 255 = 127 ∧ statPort 2 3 = .delta ∧
+    address (fun _ => 0) (stat 2 3) 1 0 255 = some 1020 := by
+  decide +kernel
+#print axioms result
+""")
+
     def test_dense_global_panels(self):
         check_lean("""import Hcu.Check.Fetch
 open Hcu.Attention.Fetch
@@ -405,7 +424,7 @@ open Hcu.Attention.Operands
 def a : Cell := ⟨0,1,0,2⟩
 def b : Cell := ⟨0,1,1,2⟩
 def facts : Facts := ⟨fun _ => true, fun _ => false, fun _ _ => false,
-                       fun _ => false, fun _ => false, false, fun _ _ => false, fun _ _ => false, none⟩
+                       fun _ => false, fun _ => false, false, fun _ _ => false, fun _ _ => false, none, none⟩
 def input : State := { file := #[.left false 0 0 0, .left false 0 0 1,
   .right false 0 0 0 0, .right false 0 0 0 1, .lost, .lost, .lost, .lost] }
 def once := issue input facts 0 33 0xffd40004 (256+512*258+2^18*260) 0
@@ -419,8 +438,8 @@ theorem result :
     once.isSome = true ∧
     (once.bind fun s => issue s facts 0 35 0xffd40004 (256+512*258+2^18*260) 0).isNone = true ∧
     (issue input facts 0 33 0xffd40004 (256+512*259+2^18*260) 0).isNone = true ∧
-    globalRead 1 748 0xdc5c9f00 0x601000b1 0 0 = .lse 16 ∧
-    globalRead 1 748 0xdc5c9f40 0x601000b1 0 0 = .lost := by
+    globalRead 1 0 none (some 8) = .lse 16 ∧
+    globalRead 1 0 none none = .lost := by
   decide +kernel
 #print axioms result
 """)

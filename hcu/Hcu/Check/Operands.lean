@@ -1,4 +1,4 @@
-import Hcu.Check.Pipeline
+import Hcu.Check.Fetch
 /-!
 Dense BF16 operand provenance. The boundary is a read event, including
 its encoded address operands, displacement and dynamic visit. A read
@@ -52,6 +52,7 @@ structure Facts where
   m0 : Nat → Nat → Bool
   address : Nat → Nat → Bool
   panel : Option Nat
+  statistic : Option Nat
 
 def count (k : Nat) := if k == 0 then 32 else if k == 1 then 128 else 96
 
@@ -65,20 +66,12 @@ instance (k s) : Decidable (Complete k s) := by unfold Complete; infer_instance
 def row (k : Nat) (x : Cell) :=
   if k == 1 then 16*x.visit + 4*x.slot + x.stripe else x.half
 
-def globalRead (k pc w y visit i : Nat) (panel : Option Nat := none) : Value := Id.run do
+def globalRead (k i : Nat) (panel statistic : Option Nat) : Value := Id.run do
   if let some n := panel then
     return .left (n >= 4) (n/2%2) (n%2*2+i/2) (i%2)
-  let a := y%2^24
-  if k == 1 then
-    if 299 ≤ pc && pc < 303 && a == 0x100001 && w == 0xdc5c8000+64*(pc-299) then
-      return .lse (4*(pc-299)+i)
-    if 748 ≤ pc && pc < 752 && a == 0x1000b1 && w == 0xdc5c9f00+64*(pc-748) then
-      return .lse (16*(visit+1)+4*(pc-748)+i)
-    if 608 ≤ pc && pc < 612 && a == 0x1400b1 && w == 0xdc5c8000+64*(pc-608) then
-      return .delta (16*visit+4*(pc-608)+i)
-  if k == 2 && w == 0xdc508000+256*((pc-297)%2) then
-    if 297 ≤ pc && pc < 299 && a == 1 then return .lse (pc-297)
-    if 299 ≤ pc && pc < 301 && a == 0xc0001 then return .delta (pc-299)
+  if let some n := statistic then
+    let r := if k == 1 then 16*(n/8)+4*(n%4)+i else n%2
+    return if Fetch.isDelta k n then .delta r else .lse r
   return .lost
 
 def lds (k pc w y visit i : Nat) : Value := Id.run do
@@ -136,7 +129,7 @@ def wide (s : State) (f : Facts) (k pc w y visit i : Nat) : Value := Id.run do
         if f.offset (c+i) (t.visit == 1) then return .affine t
       else if s.get (c+i) = .bias (row k t) then return .affine t
   if w/256 == 0xd21300 && y < 2^18 then return pack (s.get a) (s.get b)
-  if w/65536 == 0xdc5c || w/65536 == 0xdc50 then return globalRead k pc w y visit i f.panel
+  if w/65536 == 0xdc5c || w/65536 == 0xdc50 then return globalRead k i f.panel f.statistic
   return lds k pc w y visit i
 
 -- Assign an independent bit to every 16x16x16 issue in every pass.

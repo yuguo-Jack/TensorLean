@@ -367,6 +367,7 @@ def known (f : File) (i : Nat) : Fetch.Word :=
   | .tile => .val {group := 64}
   | .lo => .val {low := 1}
   | .hi => .val {high := 1}
+  | .row => .val {low := 1,high := 1}
   | _ => .lost
 
 def advance (k : Nat) (c : Raw.Code) (p : Dense.Program) (g : Sync.Graph) (s : State) : Option Move := do
@@ -382,16 +383,17 @@ def advance (k : Nat) (c : Raw.Code) (p : Dense.Program) (g : Sync.Graph) (s : S
   let w := Raw.fst c s.pc
   let mask := (Dense.clobber w).getD 0
   let (seen,panel) ← Fetch.accept s.fetch k w (Raw.snd c s.pc)
+  let (seen,statistic) ← Fetch.observe seen k w (Raw.snd c s.pc)
   let facts : Operands.Facts :=
     ⟨fun i => decide (reg s.file i = .zero), fun i => decide (reg s.file i = .logScale),
      fun i b => decide (reg s.file i = .offset b), fun i => decide (reg s.file i = .negInf),
      fun i => decide (reg s.file i = .negativeZero), mask.testBit 106 || mask.testBit 107,
      fun stride base => decide (reg s.file 124 = .waveBytes stride base),
-     fun i base => decide (reg s.file i = .ldsAddr base),panel⟩
+     fun i base => decide (reg s.file i = .ldsAddr base),panel,statistic⟩
   let ctx : Fetch.Context :=
     ⟨known s.file, fun i => match reg s.file i with | .pending off => some off | _ => none,
-      fun i => decide (reg s.file i = .tid), mask⟩
-  let fetch := if seen.events.length < Fetch.count k then
+      fun i => decide (reg s.file i = .tid), fun i => decide (reg s.file i = .shr2), mask⟩
+  let fetch := if seen.events.length < Fetch.count k || seen.stats.length < Fetch.statCount k then
       Fetch.step seen ctx w (Raw.snd c s.pc) else seen
   let sources ← Operands.step s.sources facts k s.pc w (Raw.snd c s.pc)
   let row ← p[s.control.ip]?
