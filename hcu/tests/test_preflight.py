@@ -45,3 +45,17 @@ theorem result :
     context 0 1 1 = none ∧ finish true 3 5 ≠ finish false 3 5 := by decide +kernel
 #print axioms result
 """)
+
+    def test_device_offsets(self):
+        data = Path(__file__).with_name("offsets.txt").read_text()
+        rows = [[int(w) for w in line.split()] for line in data.splitlines()]
+        self.assertEqual(len(rows), 64)
+        self.assertEqual(sum(a != b for a, b, *_ in rows), 25)
+        self.assertEqual(sum(x != y for *_, x, y in rows), 25)
+        self.assertEqual(check_lean(f"""import Hcu.Check.Counterexamples
+open Hcu.Preflight.Offsets
+set_option maxRecDepth 4096
+set_option maxHeartbeats 2000000
+theorem result : (List.range 64).map trace = {rows} := by decide +kernel
+#print axioms result
+"""), [])

@@ -379,3 +379,15 @@ SM90 的 1D×1D 取 α=1 并加原值，1D×2D 按 `⌊j/128⌋` 选择 B 的缩
 把标量 v_mul_f32_e32 与读取同一 VGPR 的 v_exp_f32_e32 紧邻排列，三个重复、两种寄存器与写出布局中都观测到 20/64 个 lane 的 EXP 与带间隔的对照不同。出现差异的是每 16 个 lane 中后 8 个的非零期望结果。插入 s_nop 0 或 s_nop 3 后，本组输入均与对照相符。两份[连续](tests/masked-adjacent.txt)和[间隔](tests/masked-spaced.txt)记录可由单测复核。12 个主核按机器字逐个检查无此紧邻依赖。这个检查只排除该编码组合，其他生产者的等待规则、原因和最小延迟仍需海光确认。
 
 在 hcu 目录用 `bash examples/attention/masked.sh planar 1` 离线构建，也可将 planar 换成 linear，将 1 换成 0 或 4。复核反汇编后按设备空闲检查流程指定单卡，运行 `hygon_tmp/mask-scale-planar-1/probe`。发现 lane 差异时程序输出完整结果并返回 3。探针的所有原始结果都要再与参考比较。
+
+## 偏移与分派反例
+
+`e7f50a8` 执行 `python tools/accept.py --deepgemm --attention-isa <私有反汇编目录> --upstream` 通过 100 项测试、241 个 DeepGEMM 阶段、9 次启动的条件误差界、两例四专家写入、Attention 主核指令回放和上游适配。以下探针是后续新增测试，单独复验。
+
+[上游逐项表](CASES.md)按导出名分别记录 50 条 BugDisproof 声明和 58 条 Goal 内反例。新增的 66 条映射指向[边界检查](Hcu/Check/Counterexamples.lean)，共享同一表达式的特化复用同一条定理。#3193 只抽取最后的等待环，不能据此推断 gfx938 会发生相同的死锁。#3001 只推导行偏置，#3136 和单分片只检查分派条件。两个 FP8 写冲突只比较输出地址，未执行 FP8 内核。
+
+[偏移探针](examples/protocol/offsets.hip)不解引用被测地址。用无符号乘加再按位解释为有符号，避免依赖 C++ 有符号溢出。编译命令为 `HIP_VISIBLE_DEVICES=-1 hipcc --offload-arch=gfx938 -O2 examples/protocol/offsets.hip -o offsets`。在确认独占空闲卡后运行 `HIP_VISIBLE_DEVICES=<卡号> ./offsets`。对照[实测记录](tests/offsets.txt)的五列，依次是符号扩展的窄地址、宽地址、以补码表示的字节步长、带符号比较和宽比较。后两个比较使用合成阈值，单独测试符号扩展。离线执行 `lake build Hcu` 和 `python -m unittest tests.test_preflight` 将原始 320 个数交给 Lean 内核逐项复算。
+
+* #3162 的第 0、1 个 lane 分别复现前向 LSE 写和反向 LSE 读。第 31 个 lane 复现填充后 dPsum 步长达到 2³¹。第 40 个 lane 在调度器最后一个块把 2³¹ 误判为小于 2147483585。64 个 lane 中各有 25 处窄地址不同、比较结果不同。
+* #3096 每次回退 128 行，Lean 证明有符号 32 位步长恰好在行跨度 ≤ 2²⁴ 时正确。第 40 个 lane 使用 2²⁴+8，得到向前 4294965248 字节，与预期的向后 4294969344 字节相差 8 GiB。
+* #3190 在一行 LSE 上向第 1 行写入时，两种寻址都得到 24580。此时应检查逻辑行号。#3075 还需要扣除左填充。两者都不能仅靠拓宽索引解决。

@@ -140,6 +140,8 @@ def main():
             for path in (ROOT / folder).rglob("*")
             if path.suffix in (".lean", ".py")
         )
+    sources.extend((ROOT / "examples/protocol/offsets.hip", ROOT / "tests/offsets.txt",
+                    ROOT / "tests/test_preflight.py"))
     if args.attention:
         sources.extend(ROOT / "examples/protocol" / name
                        for name in ("check.py", "dense_check.py", "dense.hip", "dense.sh"))

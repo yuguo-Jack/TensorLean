@@ -226,6 +226,27 @@ NEEDS = {
 BF16 = {"sm90_bf16_gemm_impl", "sm100_bf16_gemm_impl"}
 
 
+OFFSET_CHECKS = {
+    "overread_inf_scale_poisons_zero_score_nan": ("poison", "对齐扩大的尺度表与零乘无穷"),
+    "not_terminates_issue3193": ("issue3193", "抽象末端等待环，只比较相位与会合顺序"),
+    "not_distinct_cta_writers_issue492": ("groupTail", "FP8 路径 208 行的 D 地址碰撞"),
+    "not_distinct_cta_writers_issue514": ("groupTail", "FP8 路径 200 行的 D 地址碰撞"),
+    "not_writes_land_issue3162": ("issue3162", "dPsum 或 LSE 窄写地址与设备对照"),
+    "not_read_events_land_issue3162": ("issue3162", "LSE 第 65472 行窄读地址与设备对照"),
+    "not_read_events_land_issue3096": ("issue3096", "128 行回退步长界与设备对照"),
+    "not_writes_land_issue3190": ("issue3190", "单行 LSE 越界与尾块裁剪"),
+    "not_writes_land_batch_idx_overflow": ("batchOverflow", "调度器最后一块有符号比较与设备对照"),
+    "not_reads_land_issue3075": ("issue3075", "左填充后第 79 行跨入下个批次"),
+    "not_bounds_checked_issue3097": ("issue3097", "先检查映射表长度再取缓存地址"),
+    "t_119927_positive_col_bias_issue3001": ("issue3001", "按斜率单位计算因果对角线偏差"),
+    "disproof_sliding_window_right_seqlen_q": ("windowRight", "非方阵右窗口裁剪条件"),
+    "disproof_kvcache_gqa_swap_out_and_knew": ("overCapacity", "追加容量边界"),
+    "not_seqused_ignored_flash_bwd_seqused_varlen": ("seqUsed", "反向实际有效行检查"),
+    "not_writes_combine_num_splits_one": ("oneSplit", "单分片需要直接复制"),
+    "not_append_kv_varlen_zero_seqlen_q_issue3136": ("issue3136", "零查询与追加行数分离"),
+    "not_cuts_hold_issue3184": ("issue3184", "零块调度会产生零除数"),
+}
+
 PREFLIGHT = {
     "masked_flips_posInf_neg_scale_issue3191": ("safeScale", "负无穷掩码的缩放反例及实机指令探针"),
     "not_null_safe_zero_headdim_bwd_crash": ("emptyInputs", "头维为零时拒绝空地址"),
@@ -256,10 +277,14 @@ def obligation(record, name):
         target = ("64 位索引与 32 位截断反例" if key.endswith("490")
                   else "标量访问和 4 字节对齐反例")
         path = "Hcu/Check/LayoutGrid.lean"
-    elif negative and key in PREFLIGHT:
+    elif negative and (key in PREFLIGHT or key in OFFSET_CHECKS):
         status = "reference"
-        theorem, target = PREFLIGHT[key]
-        path = "Hcu/Check/Preflight.lean"
+        if key in PREFLIGHT:
+            theorem, target = PREFLIGHT[key]
+            path = "Hcu/Check/Preflight.lean"
+        else:
+            theorem, target = OFFSET_CHECKS[key]
+            path = "Hcu/Check/Counterexamples.lean"
         if f"theorem {theorem} " not in (HCU / path).read_text(encoding="utf8"):
             raise ValueError(theorem)
     elif negative:
@@ -305,6 +330,9 @@ def cases(records):
         f"925 项声明中，{counts['checked-instance']} 项有对应 gfx938 整核实例，"
         f"{counts['reference']} 项有参考实现证据，{counts['ptx-specific']} 项只排除原 PTX 机制，"
         f"{counts['open']} 项待对应。两份混合文件仍保留独立的越界或数值问题。",
+        "",
+        "参考证据只复核标注的表达式、调度条件或抽象反例。没有据此认定同名 HCU 内核存在缺陷。"
+        "设备数值见[偏移探针](tests/offsets.txt)，对应[复验方法](STATUS.md#偏移与分派反例)。",
         "",
         "上游六个 BF16 Goal 属于 normal 或 mGroupedContiguous。"
         "本仓 masked 整核执行只能直接对照两个 BF16 反例入口。"
