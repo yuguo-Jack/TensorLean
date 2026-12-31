@@ -378,6 +378,31 @@ theorem result :
 #print axioms result
 """)
 
+    def test_dense_buffer_and_lane_map(self):
+        check_lean("""import Hcu.Check.Lanes
+open Hcu.Attention.Fetch Hcu.Attention.Lanes
+def tag := planned 2 0
+def file : State := {file := Id.run do
+  let mut f := Array.replicate 512 Word.lost
+  f := (f.set! 16 tag.low).set! 17 tag.descriptor
+  f := (f.set! 18 tag.limit).set! 19 tag.mode
+  return (f.set! 12 tag.scalar).set! 321 tag.vector}
+theorem result :
+    aligned ∧
+    (bindPacket file 2 0xe05d1000 0x0c040041).isSome = true ∧
+    (bindPacket file 2 0xe0551000 0x0c040041).isNone = true ∧
+    (bindPacket {file with file := file.file.set! 17 (.hi .k {})}
+      2 0xe05d1000 0x0c040041).isNone = true ∧
+    bufferAddress (fun _ => 0) (planned 0 1) 1 255 = some 32752 ∧
+    bufferAddress (fun _ => 0) (planned 1 11) 1 255 = some 32760 ∧
+    bufferAddress (fun _ => 0) (planned 2 15) 0 0 = some 12288 ∧
+    ownerB true 63 63 = 255 ∧ ownerB false 63 63 = 255 ∧
+    role 1 0 = .q ∧ role 1 2 = .dout ∧ role 1 6 = .dout ∧ role 1 8 = .q ∧
+    writer 63 3 3 15 = 255 ∧ outCol 63 3 3 = 63 := by
+  exact ⟨alignment, by decide +kernel⟩
+#print axioms result
+""")
+
     def test_dense_statistics(self):
         check_lean("""import Hcu.Check.Fetch
 open Hcu.Attention.Fetch

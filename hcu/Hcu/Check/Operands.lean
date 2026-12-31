@@ -132,6 +132,13 @@ def wide (s : State) (f : Facts) (k pc w y visit i : Nat) : Value := Id.run do
   if w/65536 == 0xdc5c || w/65536 == 0xdc50 then return globalRead k i f.panel f.statistic
   return lds k pc w y visit i
 
+def outputPC (k visit half stripe part : Nat) (grad : Bool) :=
+  let base := if k == 0 then (if visit == 0 then 398 else 629)
+              else if k == 1 then (if grad then 995 else 785) else 744
+  let pos := if k == 0 then stripe + stripe/2
+             else if stripe < 2 then 2*half + stripe else 7 - 2*half + stripe%2
+  base + (if k == 0 then 10 else 14)*part + pos
+
 -- Assign an independent bit to every 16x16x16 issue in every pass.
 -- Both halves of each BF16 input and all four accumulator words must agree.
 def issue (s : State) (f : Facts) (k pc w y visit : Nat) : Option State := do
@@ -156,11 +163,7 @@ def issue (s : State) (f : Facts) (k pc w y visit : Nat) : Option State := do
     guard (grad == phase && t.visit == v && v == visit && part == t.slot && t.stripe == 0)
     guard (s.get (a+1) = .packed grad {t with stripe := 2} ∧
            s.get (b+1) = .trans grad v stripe part 1)
-    let base := if k == 0 then (if visit == 0 then 398 else 629)
-                else if k == 1 then (if grad then 995 else 785) else 744
-    let pos := if k == 0 then stripe + stripe/2
-               else if stripe < 2 then 2*t.half + stripe else 7 - 2*t.half + stripe%2
-    guard (pc == base + (if k == 0 then 10 else 14)*part + pos)
+    guard (pc == outputPC k visit t.half stripe part grad)
     guard ((k != 0 || (!grad && t.half == 0)) && (k != 2 || grad))
     for i in [:4] do out := out.set! (d+i) .lost
     key := (if k == 0 then 16 else if k == 1 && grad then 96 else 64) +

@@ -1,4 +1,4 @@
-import Hcu.Check.Entry
+import Hcu.Check.Lanes
 import Hcu.Check.Pack
 
 namespace Hcu.Attention.StoreJoin
@@ -35,7 +35,7 @@ def Complete (c : Raw.Code) (p : Dense.Program) (k : Nat) (rs : List Pack.Route)
     Sync.graph c = some g ∧ Address.replay c k = some hs ∧
     hit ∈ hs ∧ r ∈ rs ∧ hit.pc = r.store ∧
     Placement.version k hit.pc hit.addr = some s.ver ∧ Raw.snd c hit.pc % 256 = hit.addr ∧
-    Entry.Reached c p k g o s rawChoices f hit ∧
+    Entry.Reached c p k g o s rawChoices f hit ∧ Lanes.Routed o s row col ∧
     Raw.fst c hit.pc % 4096 = 16*s.j ∧
     Dense.run p denseChoices 512 (Dense.initial s.x) = some (events,stores) ∧
     stores.count hit.pc = 1 ∧ Pack.Payload c r ∧
@@ -68,7 +68,9 @@ theorem certify {c p k rs events allowed} (ok : check c p k rs events allowed = 
   have known := each hit m s.ver ver s rfl a rawChoices
   rw [port] at known
   obtain ⟨f,reach,actual⟩ := known
-  refine ⟨g,hs,f,stores,hit,r,graph,replay,m,n,pc,ver,addr,reach,imm,run,
+  have lane := Lanes.routed legal
+  rw [rt,ct] at lane
+  refine ⟨g,hs,f,stores,hit,r,graph,replay,m,n,pc,ver,addr,reach,lane,imm,run,
     once stores mem,pack.2.2 r n,?_⟩
   intro base other limit
   obtain ⟨lo,hi⟩ := actual base other limit
@@ -85,7 +87,7 @@ def accepts (c : Raw.Code) (p : Dense.Program) (k : Nat) (rs : List Pack.Route)
 
 def Checked (c : Raw.Code) (p : Dense.Program) (k : Nat) (rs : List Pack.Route)
     (events : List Dense.Event) :=
-  Pack.Checked c p rs ∧ Address.Bound c k ∧ Entry.Bound c p k ∧ Complete c p k rs events
+  Pack.Checked c p rs ∧ Address.Bound c k ∧ Entry.Bound c p k ∧ Lanes.aligned ∧ Complete c p k rs events
 
 theorem combined {c p k rs events allowed}
     (ok : accepts c p k rs events allowed = true) : Checked c p k rs events := by
@@ -93,6 +95,6 @@ theorem combined {c p k rs events allowed}
   obtain ⟨⟨⟨packed,addr⟩,entry⟩,joined⟩ := ok
   have e := Entry.certify entry addr
   have r := Pack.certify packed
-  exact ⟨r,Address.bound addr,e,certify joined e r⟩
+  exact ⟨r,Address.bound addr,e,Lanes.alignment,certify joined e r⟩
 
 end Hcu.Attention.StoreJoin

@@ -621,6 +621,13 @@ def with_words(root, fixture):
                     [(259, 1), (455, 1), (754, 64 << 32), (242, 4)],
                     [(244, 1), (293, 1), (288, 256), (292, 1)],
                 ][ix-1]
+            # Independently alter row/column fields, descriptor mode,
+            # second-tile base, vector packing and scalar lane group.
+            edits += [
+                [(157, 4), (222, 1 << 32), (442, 1), (243, 1 << 41), (259, 64 << 32)],
+                [(318, 4), (326, 1 << 32), (1049, 1), (350, 1 << 41), (366, 64 << 32)],
+                [(306, 4), (333, 1 << 32), (800, 1), (409, 1 << 41), (417, 64 << 32)],
+            ][ix]
             for pos, flip in edits:
                 code = f"(code{i}.set! {pos} (code{i}[{pos}]! ^^^ {flip}))"
                 bad.append(f"!Entry.accepts {code} dense{ix} {ix}")
@@ -694,6 +701,7 @@ def with_words(root, fixture):
         pipeline_negative_checks=18,
         panel_negative_checks=12,
         statistic_negative_checks=10,
+        buffer_negative_checks=15,
         unused_pointer_controls=1,
         dense_statistic_loads=[0, 16, 4],
         dense_direct_panels=[2, 8, 8],
@@ -701,7 +709,7 @@ def with_words(root, fixture):
         accumulator_halves=2 * sum(map(len, pairs.values())),
         dense_entry_cuts=[779, 1071, 822],
         dense_mmac_per_active_wave=[64, 256, 192],
-        scope="private row boundaries, branch targets, all MMAC sites and projected LDS waits, FMA, EXP2, SUB, MUL and packing words, dense scalar registers, liveness masks, EXEC restoration, entry-to-epilogue symbolic scalar and vector addresses with carry, tile index operations and affine direct A-panel, LSE and Delta addresses including ADDC and signed prefetch offsets and operand provenance from the selected global and LDS reads through QK, dP, P, dS and BF16 packing, both 64-wide MMAC passes from zero with forward max support, exchange waits, exp2 rescaling, multiplicity-checked row sums, optional sink arithmetic and guarded normalization or backward scaling, BF16 conversion and store operands",
+        scope="private row boundaries, branch targets, all MMAC sites and projected LDS waits, FMA, EXP2, SUB, MUL and packing words, dense scalar registers, liveness masks, EXEC restoration, entry-to-epilogue symbolic scalar and vector addresses with carry, tile index operations and affine direct A-panel, BUFFER descriptors and per-lane vector offsets, LSE and Delta addresses including ADDC and signed prefetch offsets and operand provenance from the selected global and LDS reads through QK, dP, P, dS and BF16 packing, both 64-wide MMAC passes from zero with forward max support, exchange waits, exp2 rescaling, multiplicity-checked row sums, optional sink arithmetic and guarded normalization or backward scaling, BF16 conversion and store operands",
         requires="finite paths sharing selected branch decisions for barrier agreement, DTK row split, projected CFG dataflow, dense kernarg fields and initial work-item IDs, ISA transfer rules, global contents, class FIFO completion bounds, barrier visibility and LDS layout, preserved LSE interval; native evaluation trusts compiler and runtime",
     )
 
