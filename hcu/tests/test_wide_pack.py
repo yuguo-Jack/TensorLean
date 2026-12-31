@@ -4,6 +4,66 @@ from hcu_verify.pipeline import check_lean
 
 
 class WidePackTest(unittest.TestCase):
+    def test_kv_mask_slice(self):
+        check_lean("""import Hcu.Check.KVMaskInputs
+open Hcu.Attention Hcu.Attention.KVMask
+def input : KVMask.State :=
+  let st : KVMask.State := ⟨Array.replicate 256 .absent,none⟩
+  put (put (put st 135 (.pos 64)) 10 (.score 131)) 1 .neg
+def arm (delta cmp : Nat) : Option Atom := do
+  let s ← step false delta input 0x6cf70ec0
+  let t ← step false delta s cmp
+  let u ← step false delta t 0x0106030a
+  return read u 131
+def words : Raw.Code := Id.run do
+  let mut c := Array.replicate 968 0
+  for (pc,w) in [(425,0x20560082),(429,0x2616008f),(433,0x261856b0),
+    (745,0x2932170c),(794,0x2726568c),(954,0x680d3205),
+    (960,0x6c0c0c42),(967,0x1b460cc1)] do c := c.set! pc w
+  return c
+#guard index words false 17 129 == some (4,1)
+#guard index (editLane words) false 17 129 == some (0,1)
+#guard index (words.set! 960 0x6c0c0c41) false 17 129 == none
+#guard index words false 17 0 == none
+theorem result : arm 0 0x7d83477b = some (.score 131) ∧
+    arm 1 0x7d83477b = some .neg ∧ arm 0 0x7d8d477b = some .neg ∧
+    arm 1 0x7d8d477b = some (.score 131) ∧
+    arm 0 0x7d83457b = none ∧ arm 0 0x7d83477c = none := by decide +kernel
+#print axioms result
+""")
+
+    def test_score_branch_sources(self):
+        check_lean("""import Hcu.Check.LogitPath
+open Hcu.Attention Hcu.Attention.LogitPath
+def g : Sync.Graph := #[.edge 1 1,.edge 2 2,.edge 3 5,.edge 4 4,.edge 5 5,.edge 6 6,.halt]
+def c : Raw.Code := #[Raw.two 0x7fca02ff 0xff800000, Raw.two 0xffd400a9 0x06a61723,
+  0xbf870002,0x7e1e03a9,0x01521fe5,0xbf800000,0xbf810000]
+def m := c.set! 3 0x7e1e03aa
+def other := (c.set! 2 0xbf870003).set! 4 (Raw.two 0xd10000a9 (256+229 + 512*(256+15) + 262144*4))
+def labels : Reconverge.Labels := Array.replicate 7 .full
+def f : Flow := { (default : Flow) with affine := 6, score := 169 }
+def p := CausalSource.parents g
+def live := [5,4,3,2,1,0]
+def jump := [5,2,1,0]
+def trace (u : Raw.Code) (mask : Nat) (xs : List Nat) (r : Nat) :=
+  match LogitPath.replay u labels (fun _ cc => cc == mask) 1 r xs (256+169) with
+  | some (.matrix [0]) => 1
+  | some (.masked 0 [] 485) => 2
+  | _ => 0
+#guard LogitPath.closed c labels p 1 169 f
+#guard LogitPath.closed other labels p 1 169 f
+#guard !LogitPath.closed m labels p 1 169 f
+#guard !LogitPath.closed m labels p 1 170 f
+#guard !LogitPath.closed (c.set! 0 (Raw.two 0x7fca02ff 0)) labels p 1 169 f
+#guard !LogitPath.closed c (labels.set! 4 .free) p 1 169 f
+theorem result : trace c 106 live 169 = 1 ∧ trace c 4 live 169 = 2 ∧
+    trace other 4 live 169 = 1 ∧ trace other 106 live 169 = 2 ∧
+    trace m 106 live 169 = 0 ∧ trace m 106 live 170 = 1 ∧
+    trace m 4 live 169 = 2 ∧ trace m 106 jump 169 = 1 ∧ trace m 106 jump 170 = 0 ∧
+    trace c 4 jump 169 = 1 ∧ trace c 4 [4,3,2,1] 169 = 0 := by decide +kernel
+#print axioms result
+""")
+
     def test_direct_gradient_source(self):
         check_lean("""import Hcu.Check.Direct
 open Hcu.Attention

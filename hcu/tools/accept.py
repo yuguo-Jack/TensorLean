@@ -166,6 +166,17 @@ def main():
             private = main_isa.with_words(args.attention_isa, fixture, **opts)
             if private != main_isa.with_words(args.attention_isa, fixture, **opts):
                 raise SystemExit("private word replay mismatch")
+            mask = private["store_cells"]["kv_mask"]
+            if not (mask["vector_steps"] == 63 and mask["distances"] == 192
+                    and mask["lane_edit"] == 794
+                    and mask["nv_visible"] == bool(args.upstream and args.dot_root is not None)
+                    and mask["diagonal_edit"] == 1196 and mask["branches"] == [1185,3087]):
+                raise SystemExit("missing dK/dV visibility projection or diagonal edit")
+            score = private["store_cells"]["logit_path"]
+            if not (score["move_edits"] == [942,1266] and score["conditional_mask"]
+                    and score["bypass"] == 928 and score["dq_join"] == 1034
+                    and score["nv_error_terms"] == bool(args.upstream and args.dot_root is not None)):
+                raise SystemExit("missing score origins, masked branch or move edits")
             direct = private["store_cells"]["direct_gradient"]
             if not (direct["issues"] == 8 and direct["products"] == 128 and direct["register_stream"]
                     and direct["nv_error_terms"] == bool(args.upstream and args.dot_root is not None)):

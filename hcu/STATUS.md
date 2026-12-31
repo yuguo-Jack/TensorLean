@@ -1353,3 +1353,26 @@ E_{\rm pair}=\sum_{k=0}^{127}|x_ky_k-u_kv_k|.$$
 [DirectCost.certify](integration/DirectCost.lean) 证明 $|c_8-dO_i\cdot V_j|\le E_{\rm mac}+E_{\rm pair}$，并将这个量代入 dS 的误差界。两项都用真实轨迹上的寄存器读数定义，不能据此宣称它们小于某个预设容差。证明输入地址和 K 维排列正确可消去取数项，硬件误差界可进一步限制累加项。只有乘积相等也可能得到零取数项，所以这条定理本身不证明地址相等。
 
 公开测试在 `hcu` 下运行 `python -m unittest discover -s tests -p test_wide_pack.py -k direct_gradient`，覆盖少一条指令、转置链、提前取值和两个越界分量。完整重放查看 `store_cells.direct_gradient`。
+
+## QK 分数从哪个寄存器来
+
+反向 dQ 的 PC 1035 在缩放前读到的 v169 有两种来源。PC 928 可以跳到 1034。走另一条路时，PC 942 先把 v169 保存到 v15，PC 972 又按 VCC 在负无穷和 v15 之间选择。只沿 PC 编号找最后一条写指令，会遗漏绕过选择的执行路径。
+
+[LogitPath](Hcu/Check/LogitPath.lean) 用 dP 和统计量确定要检查的分量，再从分数使用点向前遍历 CFG，两条分支都要检查。每次选择保留掩码来源和两个数据来源。对 64 个 dQ 和各 32 个 dK、dV 使用点，Lean 在给定执行历史和各次选择位的条件下证明，选中的值要么为负无穷，要么来自指定分量的八次 BF16 MMAC，初始 C 为零。对有限分数，[LogitCost](integration/LogitCost.lean) 用 $D=\sum_{k=0}^{127}Q_{ik}K_{jk}$ 对照 NV 参考。按上节同样的方法得到
+
+$$|\ln(2)u-\mathrm{scale}\,D|\le 0.089(E_{\rm mac}+E_{\rm pair})+2.4\times10^{-9}|D|.$$
+
+其中 $u$ 为乘换底系数后的实数项。掩码错误单独比较，不能用一个大误差容限吸收负无穷。若把 PC 942 的源换成 v170，绕行时仍读原分量，经 PC 972 时则可能读到相邻分量。dK/dV 还检查 PC 1266 的替换。这些都是人工注入的指令错误。
+
+## dK 和 dV 如何选择可见分数
+
+取反向 D128 的因果启动，长度 129，左窗无限，右窗为零。令 $x$ 为工作组横坐标，$t$ 为组内线程，$n$ 从零开始，$a$ 标记第二段，$g$ 为 MMAC 组，$d$ 为分量。查询行沿用 LSE 与 Δ 的布局，键行沿用写回布局。
+
+$$i=128-64n+4\lfloor(t\bmod64)/16\rfloor+16d+g,\quad
+j=64\,(a\,?\,2-x:x)+16\lfloor t/64\rfloor+(t\bmod16).$$
+
+[KVMaskInputs](Hcu/Check/KVMaskInputs.lean) 重算长度、循环计数和行列索引。[KVMask](Hcu/Check/KVMask.lean) 检查 PC 1185 和 3087 的整块跳转，未跳转时重放其后 63 条指令。把键行到本线程首个查询行的差截到非负数，所有可能的差都在 0 至 191 之间。Lean 对两段、两个工作组、全部有效迭代和 256 个线程证明，保留分数当且仅当 $j\le i$。对于合法行列，KVVisibility.certify 进一步对照上游 visible 定义。
+
+在 PC 1196 反转比较会误遮住 $(0,0)$。将 PC 794 的立即数从 12 换成 8 时，比较段本身仍过检，但线程 17 的 $(4,1)$ 被误遮住。由此可见，检查比较指令还得检查它用的坐标。公开回归可运行 `python -m unittest discover -s tests -p test_wide_pack.py -k score_branch` 和 `-k kv_mask_slice`。
+
+这里分别证明分数来源与掩码片段。把两个结论用于同一条真实执行历史，还需要把选择位接到该次比较结果、证明切片之间寄存器保持，并把 MMAC 取数逐项接回全局输入。上述界也没有给出硬件舍入误差的固定上限。
