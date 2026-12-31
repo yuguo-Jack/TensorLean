@@ -1,4 +1,4 @@
-import Hcu.Check.GridScale
+import Hcu.Check.GridLDS
 import CUDA.deepgemm.src.deep_gemm.include.deep_gemm.impls.sm90_bf16_gemm
 import CUDA.deepgemm.src.deep_gemm.include.deep_gemm.impls.sm100_bf16_gemm
 

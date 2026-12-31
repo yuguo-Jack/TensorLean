@@ -8,6 +8,24 @@ open Attention
 -- starts at PC index 474, after argument setup. A full tile has unit
 -- alpha, zero beta, M and N multiples of 256 and K = 64 * depth > 0.
 -- This is a control and MMAC operand projection, not a memory model.
+-- A memory issue/drain is indexed by preceding barrier count and PC.
+-- This log is produced by the branch interpreter, including loop backs.
+abbrev LdsPoint := Nat × Nat
+
+def writeRound (g : Nat) : List LdsPoint :=
+  ((List.range 8).map fun a => (2*g,482+2*a)) ++ [(2*g+1,511)]
+
+def readRound (w g h : Nat) : List LdsPoint :=
+  let first := 702 + 363*(w/4) + 181*(g%2)
+  let phase := 2*g+2+h
+  ((List.range 16).map fun a =>
+    (phase,first + 84*h + a + (if h = 1 ∧ a ≥ 8 then 4 else 0))) ++
+    [(phase,first+16+93*h)]
+
+def points (w n : Nat) : List LdsPoint :=
+  if w < 8 then (List.range n).flatMap (fun g => (List.range 2).flatMap (readRound w g))
+  else (List.range n).flatMap writeRound
+
 structure Trace where
   barriers : Array Nat := #[]
   feeds : Nat := 0
@@ -15,10 +33,11 @@ structure Trace where
   stores : Nat := 0
   zeros : Nat := 0
   stop : Nat := 0
+  lds : Array LdsPoint := #[]
   deriving Repr, DecidableEq, Inhabited
 
 def producer (n : Nat) : Trace :=
-  ⟨((List.replicate n [497,512]).flatten ++ [516]).toArray,8*n,0,0,0,517⟩
+  ⟨((List.replicate n [497,512]).flatten ++ [516]).toArray,8*n,0,0,0,517,(points 8 n).toArray⟩
 
 def pair (w i : Nat) : List Nat :=
   if w < 4 then if i%2 == 0 then [785,878] else [966,1059]
@@ -26,7 +45,7 @@ def pair (w i : Nat) : List Nat :=
 
 def consumer (w n : Nat) : Trace :=
   ⟨([689,691] ++ (List.range n).flatMap (pair w) ++ [1446,1496,1504,1538]).toArray,
-    0,128*n,128,128,2633⟩
+    0,128*n,128,128,2633,(points w n).toArray⟩
 
 def expected (w n : Nat) := if w < 8 then consumer w n else producer n
 
@@ -115,6 +134,9 @@ def play (c : Raw.Code) (w n : Nat) : Except Nat Trace := do
     if [880,1061,1243,1424].contains pc then
       if remain == 0 then throw pc
       remain := remain-1
+    if pc < 1447 && (word == 0xe05d1000 || (pc == 511 && row == 0xbf8c0f70) ||
+        word/65536 == 0xd9fe || row == 0xbf8cc07f) then
+      log := {log with lds := log.lds.push (log.barriers.size,pc)}
     if row == 0xbf8a0000 then log := {log with barriers := log.barriers.push pc}
     if word == 0xe05d1000 then
       unless row == Raw.two word (0x800b00e0+log.feeds%8) do throw pc

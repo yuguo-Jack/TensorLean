@@ -128,7 +128,8 @@ def source(rows, upstream=False, layout=None):
     checks.append(f"({ENTRY_EDITS} : List Nat).all (Entry.lost code)")
     checks.append("Entry.labelEdits code")
     checks.append("GridScale.edits code")
-    header = "import Hcu.Check.GridScale"
+    checks.append("GridLDS.rejects code")
+    header = "import Hcu.Check.GridLDS"
     proof = "theorem sound (ok : core = true) : Claims"
     close = "theorem result : Claims := sound (by native_decide)"
     if upstream:
@@ -160,7 +161,7 @@ def code : Hcu.Attention.Raw.Code := #{rows}
 def negatives := {" && ".join(checks)}
 {extra}def core := Dispatch.guards code && Feed.check code && Interior.check code && ((List.range 64).all fun j => accepted code (j+1)) && (Entry.check code && GridScale.check code && (GridScale.separated && negatives))
 def verify := core{test}
-def Claims := Interior.Stores code ∧ (∀ n, 0 < n → n ≤ 64 → Dispatch.Grid code n) ∧ Entry.Whole code ∧ Entry.Reading code ∧ GridMemory.Supplied code ∧ GridScale.Certified code ∧ GridScale.Observed code ∧ Entry.FirstLane ∧ negatives = true
+def Claims := Interior.Stores code ∧ (∀ n, 0 < n → n ≤ 64 → Dispatch.Grid code n) ∧ Entry.Whole code ∧ Entry.Reading code ∧ GridMemory.Supplied code ∧ GridScale.Certified code ∧ GridScale.Observed code ∧ (∀ n, 0 < n → n ≤ 64 → GridLDS.Certified code n) ∧ GridLDS.Delivery code ∧ Entry.FirstLane ∧ negatives = true
 {proof} := by
   simp only [core,Bool.and_eq_true,List.all_eq_true,List.mem_range] at ok
   have grid (n : Nat) (lo : 0 < n) (hi : n ≤ 64) : Dispatch.Grid code n := by
@@ -171,7 +172,9 @@ def Claims := Interior.Stores code ∧ (∀ n, 0 < n → n ≤ 64 → Dispatch.G
   have stream := GridMemory.supplied (Entry.reading whole)
   have scales := GridScale.certify ok.2.1.2 whole
   exact ⟨Interior.stores ok.1.1.2,grid,whole,Entry.reading whole,stream,scales,
-    GridScale.observed scales stream ok.2.2.1,Entry.sufficient,ok.2.2.2⟩
+    GridScale.observed scales stream ok.2.2.1,
+    fun n lo hi => GridLDS.certify (grid n lo hi).2.1.1,
+    GridLDS.delivery (Entry.reading whole),Entry.sufficient,ok.2.2.2⟩
 {bind}#print axioms sound
 {close}
 #print axioms result
@@ -203,7 +206,9 @@ def verify(image, asm=None, upstream=False, layout=None):
                                                 "satisfy Alignment.Run, finite BF16 store bound")
                                   if upstream else None),
                 soundness_axioms=clean, closed_instance_axioms=closed,
-                tile=[256, 256, 64], waves=12, depths=64, negative_edits=len(EDITS) + len(TAIL_EDITS) + len(FEED_EDITS) + len(GRID_EDITS) + len(ENTRY_EDITS) + 7 + 7,
+                tile=[256, 256, 64], waves=12, depths=64, negative_edits=len(EDITS) + len(TAIL_EDITS) + len(FEED_EDITS) + len(GRID_EDITS) + len(ENTRY_EDITS) + 7 + 7 + 9,
+                lds=dict(pages=2, bytes_per_page=32768, drain_nops=9, unique_last_writer=True,
+                         source="producer entry registers", depths=64),
                 entry=dict(m=[256, 2048, 2816], n=4096, k=4096, modes=2, experts=4, wave_runs=30720,
                            scalar_nop_rejections=len(ENTRY_EDITS), fixed_virtual_bases=True,
                            scale_loads=dict(pcs=[1498, 1500, 1502], flag_pc=1539, waves=8,
@@ -216,7 +221,7 @@ def verify(image, asm=None, upstream=False, layout=None):
                 scope="PC 0-2633 for the three entry shapes; core 474-2633 with setup slices, K=64..4096 step 64, interior, alpha=1, beta=0, "
                       "projected branches, operand order, phase progress, DS and B routing, 256x256 stores, BF16 pack, "
                       "exact integer per-channel expression, K permutation, grid writers N=4096 M=256*m",
-                requires="DTK row split and live-ins, phase barriers with retirement; "
+                requires="DTK row split and live-ins, phase barriers with retirement, VM/LGKM drain and coherent LDS bytes; "
                          "one GEMM, batch=split=1, lane-zero estimates within correction domain, full EXEC at readfirstlane; M0 bits 18:17 rotate 32B units in each KiB; wave64 MMAC layout; "
                          "projected descriptor, ALU, packed scales, pitch and no-wrap conditions; "
                          "no full memory, floating-point value, unrestricted dispatch or device execution claim")

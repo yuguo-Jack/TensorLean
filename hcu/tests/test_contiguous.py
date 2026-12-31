@@ -45,6 +45,28 @@ theorem result :
 #print axioms _root_.result
 """)
 
+    def test_lds_reuse(self):
+        emitted = contiguous.source([])
+        for term in ("GridLDS.Certified", "GridLDS.Delivery", "GridLDS.rejects"):
+            self.assertIn(term, emitted)
+        check_lean("""import Hcu.Check.GridLDS
+open Hcu.Contiguous Hcu.Contiguous.GridLDS
+theorem result :
+    (phase early,readPC early,waitPC early,offset early) = (3,786,811,64) ∧
+    (phase reused,readPC reused,waitPC reused,offset reused) = (7,786,811,64) ∧
+    offset ⟨0,0,96,0⟩ = 32832 ∧ offset ⟨0,0,96,1⟩ = 32833 ∧
+    (points 8 2).getLast? = some (3,511) ∧
+    (points 0 2).getLast? = some (5,992) ∧
+    (points 7 2).getLast? = some (5,1355) ∧
+    Last (serial 3) early (src early) ∧
+    LastAt (serial 3) early lateTime (src reused) ∧
+    ¬Last (serial 3) early (src reused) := by
+  obtain ⟨hx,_,_,_,onTime,late,ne⟩ := delayed
+  exact ⟨by decide,by decide,by decide,by decide,by decide,by decide,by decide,
+    onTime,late,fun seen => ne (forced _ hx seen).symm⟩
+#print axioms _root_.result
+""")
+
     def test_feed(self):
         self.assertEqual(len(set(contiguous.FEED_EDITS)), 46)
         check_lean("""import Hcu.Check.Feed
