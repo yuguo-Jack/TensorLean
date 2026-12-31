@@ -132,7 +132,7 @@ def source(rows, upstream=False, layout=None):
     checks.append("GridRegs.rejects code")
     checks.append("GridBuffer.extra code")
     checks.append("GridProducer.controls code")
-    header = "import Hcu.Check.GridProducer"
+    header = "import Hcu.Check.GridWrite"
     proof = "theorem sound (ok : core = true) : Claims"
     close = "theorem result : Claims := sound (by native_decide)"
     if upstream:
@@ -150,11 +150,13 @@ def source(rows, upstream=False, layout=None):
         test = " && NV.audit groups conflicts blocks"
         claim = " ∧ NV.Audited code groups conflicts blocks"
         term = ",NV.audited (NV.routing h.2.2.1) yes.2"
-    bind = f"""def ComparedTile := Claims ∧ Budget.Tolerated code ∧ Budget.Disagreement code ∧ Budget.ReadResult code ∧ NV.Routing code{claim}
+    bind = f"""def ComparedTile := Claims ∧ Budget.Tolerated code ∧ Budget.Disagreement code ∧ Budget.ReadResult code ∧ Budget.GridResult code ∧ NV.Routing code{claim}
 theorem sound (yes : verify = true) : ComparedTile := by
   {"rw [verify,Bool.and_eq_true] at yes" if layout is not None else ""}
   let h := proveTile {"yes.1" if layout is not None else "yes"}
-  exact ⟨h,Budget.certify h.2.2.1,Budget.disagree h.2.2.1,Budget.readResult h.2.2.1 h.2.2.2.2.2.1 h.2.2.2.2.2.2.1,NV.routing h.2.2.1{term}⟩
+  have reads := Budget.readResult h.2.2.1 h.2.2.2.2.2.1 h.2.2.2.2.2.2.1
+  have written := Budget.gridResult reads h.2.2.2.2.2.2.2.1
+  exact ⟨h,Budget.certify h.2.2.1,Budget.disagree h.2.2.1,reads,written,NV.routing h.2.2.1{term}⟩
 """ if upstream else ""
     return f"""{header}
 open Hcu.Contiguous
@@ -162,9 +164,9 @@ set_option maxRecDepth 32768
 set_option maxHeartbeats 8000000
 def code : Hcu.Attention.Raw.Code := #{rows}
 def negatives := {" && ".join(checks)}
-{extra}def core := Dispatch.guards code && Feed.check code && Interior.check code && ((List.range 64).all fun j => accepted code (j+1)) && (Entry.check code && GridScale.check code && (GridScale.separated && negatives && (GridRegs.aliasCheck code && GridBuffer.check code && (GridBuffer.negative code && GridProducer.check code && GridProducer.hazard code))))
+{extra}def core := Dispatch.guards code && Feed.check code && Interior.check code && ((List.range 64).all fun j => accepted code (j+1)) && (Entry.check code && GridScale.check code && (GridScale.separated && negatives && (GridRegs.aliasCheck code && GridBuffer.check code && (GridBuffer.negative code && GridProducer.check code && (GridProducer.hazard code && GridWrite.check code && GridWrite.changed code)))))
 def verify := core{test}
-def Claims := Interior.Stores code ∧ (∀ n, 0 < n → n ≤ 64 → Dispatch.Grid code n) ∧ Entry.Whole code ∧ Entry.Reading code ∧ GridMemory.Supplied code ∧ GridScale.Certified code ∧ GridProducer.Supplied code ∧ GridProducer.Mapped code ∧ GridProducer.Altered code ∧ GridBuffer.Core code ∧ GridBuffer.Supplied code ∧ GridBuffer.Edited code ∧ (∀ n, 0 < n → n ≤ 64 → GridBuffer.Ordered code n ∧ GridBuffer.AtIssue code n) ∧ GridScale.Observed code ∧ (∀ n, 0 < n → n ≤ 64 → GridLDS.Certified code n) ∧ GridLDS.Delivery code ∧ (∀ n, 0 < n → n ≤ 64 → GridFold.Audited code n) ∧ GridRegs.Delivered code ∧ GridRegs.WrongBank code ∧ Entry.FirstLane ∧ negatives = true
+def Claims := Interior.Stores code ∧ (∀ n, 0 < n → n ≤ 64 → Dispatch.Grid code n) ∧ Entry.Whole code ∧ Entry.Reading code ∧ GridMemory.Supplied code ∧ GridScale.Certified code ∧ GridProducer.Supplied code ∧ GridWrite.Certified code ∧ GridWrite.Aliased code ∧ GridProducer.Mapped code ∧ GridProducer.Altered code ∧ GridBuffer.Core code ∧ GridBuffer.Supplied code ∧ GridBuffer.Edited code ∧ (∀ n, 0 < n → n ≤ 64 → GridBuffer.Ordered code n ∧ GridBuffer.AtIssue code n) ∧ GridScale.Observed code ∧ (∀ n, 0 < n → n ≤ 64 → GridLDS.Certified code n) ∧ GridLDS.Delivery code ∧ (∀ n, 0 < n → n ≤ 64 → GridFold.Audited code n) ∧ GridRegs.Delivered code ∧ GridRegs.WrongBank code ∧ Entry.FirstLane ∧ negatives = true
 {proof} := by
   simp only [core,Bool.and_eq_true,List.all_eq_true,List.mem_range] at ok
   have grid (n : Nat) (lo : 0 < n) (hi : n ≤ 64) : Dispatch.Grid code n := by
@@ -178,7 +180,9 @@ def Claims := Interior.Stores code ∧ (∀ n, 0 < n → n ≤ 64 → Dispatch.G
   have loads := GridBuffer.full ok.2.2.2.1.2 aligned (Entry.reading whole)
   have packets := GridProducer.mapped ok.2.2.2.2.1.2 aligned (Entry.reading whole)
   exact ⟨Interior.stores ok.1.1.2,grid,whole,Entry.reading whole,stream,scales,
-    GridProducer.supplied (Entry.reading whole) loads packets,packets,GridProducer.altered ok.2.2.2.2.2,
+    GridProducer.supplied (Entry.reading whole) loads packets,
+    GridWrite.certify ok.2.2.2.2.2.1.2 (Entry.reading whole),GridWrite.aliased ok.2.2.2.2.2.2,
+    packets,GridProducer.altered ok.2.2.2.2.2.1.1,
     loads,GridBuffer.supplied (Entry.reading whole) loads,GridBuffer.edited ok.2.2.2.2.1.1,
     fun n lo hi => ⟨GridBuffer.ordered (grid n lo hi).2.1.1,GridBuffer.atIssue (grid n lo hi).2.1.1⟩,
     GridScale.observed scales stream ok.2.2.1.1,
@@ -209,7 +213,7 @@ def verify(image, asm=None, upstream=False, layout=None):
                     status="refuted_in_projection", alignment=128, first_row=128,
                     affected_elements=128*4096, projected=4096, reference=8192,
                     disjoint_tolerance=True, padding=False, input_stream_from_flat_reads=True,
-                    arithmetic_model_inhabited=True,
+                    arithmetic_model_inhabited=True, common_output_image=True,
                     scope="NV SM90/100 grouped Pre with two consecutive 128-row experts, "
                           "unit token and scales, weight[e]=1+e, compared to the pinned HCU CO")
                     if upstream else None),
@@ -218,7 +222,12 @@ def verify(image, asm=None, upstream=False, layout=None):
                                                 "satisfy Alignment.Run, finite BF16 store bound")
                                   if upstream else None),
                 soundness_axioms=clean, closed_instance_axioms=closed,
-                tile=[256, 256, 64], waves=12, depths=64, negative_edits=len(EDITS) + len(TAIL_EDITS) + len(FEED_EDITS) + len(GRID_EDITS) + len(ENTRY_EDITS) + 7 + 7 + 9 + 11 + 11 + 8,
+                tile=[256, 256, 64], waves=12, depths=64, negative_edits=len(EDITS) + len(TAIL_EDITS) + len(FEED_EDITS) + len(GRID_EDITS) + len(ENTRY_EDITS) + 7 + 7 + 9 + 11 + 11 + 8 + 2,
+                output_descriptor=dict(lane_runs=16*512, scalar_runs=20,
+                                       stores_per_run=128, offset_edits=[2378,2506],
+                                       exact_writer_per_half=True,
+                                       numeric_image="one real per halfword address, all rows active, unit scales"
+                                       if upstream else None),
                 a_descriptor=dict(states=4*16*4*64, panels_per_wave=8, counter_exit=64,
                                   edits=8, dead_borrow_control=502, same_lds_after_edit=483,
                                   missed_carry=500, wrong_page=505, address_65536=[506, 508],

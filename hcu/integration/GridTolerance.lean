@@ -398,6 +398,110 @@ theorem readResult {code} (ok : Entry.Whole code) (metaOk : GridScale.Certified 
 
 #print axioms readResult
 
+
+-- One common memory for all output lanes. Keys are byte addresses of
+-- aligned halfwords. Store semantics write the address returned by the
+-- instruction interpreter, without using the expected matrix stride.
+abbrev Image := ℕ → ℝ
+
+def Written (code : Attention.Raw.Code) (g : Attention.Sync.Graph) (ext : Bool)
+    {m : Nat} (a : TensorIn m) (rows : Nat → Nat) (image : Image) :=
+  ∀ (i : Fin (256*m)) (j : Fin 4096), ∃ f p r dest,
+    Reads code g ext a rows i j f ∧
+    GridWrite.location code g ext m rows i j = some (p,r,dest) ∧
+    Stored code g ext m i j rows f (image dest)
+
+def CompleteLayout (m : Nat) (rows : Nat → Nat) :=
+  ∀ i, i < 256*m → rows i < 4
+
+def flatten {m} (v : Fin (256*m) → Fin 4096 → ℝ) (p : ℕ) : ℝ :=
+  let u := (p-Entry.output)/2
+  if hi : u/4096 < 256*m then v ⟨u/4096,hi⟩ ⟨u%4096,by omega⟩ else 0
+
+theorem lookup {m} (v : Fin (256*m) → Fin 4096 → ℝ) (i : Fin (256*m)) (j : Fin 4096) :
+    flatten v (Dispatch.atCell Entry.output 4096 i j) = v i j := by
+  have h : ((Dispatch.atCell Entry.output 4096 i j - Entry.output)/2)/4096 = i.val := by
+    unfold Dispatch.atCell; omega
+  have k : ((Dispatch.atCell Entry.output 4096 i j - Entry.output)/2)%4096 = j.val := by
+    unfold Dispatch.atCell; omega
+  simp only [flatten,h,k,dite_eq_left i.isLt]
+
+def Recovered (code : Attention.Raw.Code) (g : Attention.Sync.Graph) (ext : Bool)
+    {m} (a : TensorIn m) (rows : Nat → Nat) (image : Image) :=
+  ∀ (i : Fin (256*m)) (j : Fin 4096), ∃ f,
+    Reads code g ext a rows i j f ∧
+    Stored code g ext m i j rows f (image (Dispatch.atCell Entry.output 4096 i j))
+
+def Realized (code : Attention.Raw.Code) (g : Attention.Sync.Graph) :=
+  ∀ m, m ∈ [1,8,11] → ∀ ext (rows : Nat → Nat) (a : TensorIn m),
+    CompleteLayout m rows →
+    GridWrite.Total code g ext m rows ∧
+    (∃ image, Written code g ext a rows image) ∧
+    ∀ image, Written code g ext a rows image → Recovered code g ext a rows image
+
+theorem realize {code g} (writes : GridWrite.Certified code) (hg : Entry.graph code = some g)
+    (src : Source code g) (unit : UnitScales code g) : Realized code g := by
+  obtain ⟨g',hg',cert⟩ := writes
+  obtain rfl := Option.some.inj (hg.symm.trans hg')
+  intro m hm ext rows a good
+  obtain ⟨each,all⟩ := cert m hm ext rows
+  have head (i : Fin (256*m)) : rows (i.val/256*256) < 4 := good _ (by omega)
+  have located (i : Fin (256*m)) (j : Fin 4096) :=
+    each i j i.isLt j.isLt (head i)
+  refine ⟨all (fun y hy => good _ (by omega)),?_,?_⟩
+  · let seq := fun (i : Fin (256*m)) (j : Fin 4096) => physical (terms a i j ⟨_,head i⟩)
+    let y := fun i j => FloatFormat.bf16.round (grouped (seq i j) 8 512)
+    refine ⟨flatten y,?_⟩
+    intro i j
+    have data := (src m hm ext rows a i j ⟨_,head i⟩ rfl (seq i j)).mpr rfl
+    refine ⟨_,_,_,_,data,located i j,?_⟩
+    rw [lookup]
+    have ne : rows i ≠ 0xffffffff := by have := good i i.isLt; omega
+    exact (unit m hm ext i j rows i.isLt j.isLt (head i) ne _ _).mpr (inhabitedRun _)
+  intro image post i j
+  obtain ⟨f,p,r,dest,read,issue,val⟩ := post i j
+  have same := located i j
+  unfold GridWrite.Cell at same
+  rw [same] at issue
+  cases issue
+  exact ⟨f,read,val⟩
+
+def GridResult (code : Attention.Raw.Code) :=
+  ∃ g, Entry.graph code = some g ∧ Realized code g ∧
+    (∀ m, m ∈ [1,8,11] → ∀ ext (rows : Nat → Nat) (a : TensorIn m) image,
+      CompleteLayout m rows → Written code g ext a rows image →
+      ∀ (i : Fin (256*m)) (j : Fin 4096) (e : Fin 4),
+        rows (i.val/256*256) = e.val → rows i = e.val →
+        a.blockGroup i = e.val → a.grouped_layout i = e.val →
+        let y := image (Dispatch.atCell Entry.output 4096 i j)
+        fits y (sm90 a i j) (sm90 (magnitude a) i j) ∧
+        fits y (sm100 a i j) (sm100 (magnitude a) i j)) ∧
+    (∃ image, Written code g true (m:=1) active NV.switched.layout image) ∧
+    ∀ image, Written code g true (m:=1) active NV.switched.layout image →
+      ∀ (i : Fin 256) (j : Fin 4096), 128 ≤ i.val →
+        let y := image (Dispatch.atCell Entry.output 4096 i j)
+        ¬ fits y (sm90 active i j) (sm90 (magnitude active) i j) ∧
+        ¬ fits y (sm100 active i j) (sm100 (magnitude active) i j)
+
+theorem gridResult {code} (reads : ReadResult code) (writes : GridWrite.Certified code) :
+    GridResult code := by
+  obtain ⟨g,hg,src,unit,pos,neg⟩ := reads
+  have realizeAll := realize writes hg src unit
+  have good : CompleteLayout 1 NV.switched.layout := by
+    intro i hi
+    change i/128 < 4
+    omega
+  have bad := realizeAll 1 (by simp) true NV.switched.layout active good
+  refine ⟨g,hg,realizeAll,?_,bad.2.1,?_⟩
+  · intro m hm ext rows a image valid post i j e head lane align label
+    obtain ⟨f,data,out⟩ := (realizeAll m hm ext rows a valid).2.2 image post i j
+    exact pos m hm ext rows a i j e head lane align label f _ data out
+  intro image post i j hi
+  obtain ⟨f,data,out⟩ := bad.2.2 image post i j
+  exact (neg i j hi).2 f _ data out
+
+#print axioms gridResult
+
 #print axioms within
 end Hcu.Contiguous.Budget
 end

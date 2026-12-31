@@ -176,7 +176,7 @@ def main():
         contiguous.bridge(),
         ["Hcu.Contiguous.NV." + n for n in
          ("joined", "checked", "comparison", "ordinary", "grouped", "preconditions", "padding", "switchCase", "routing", "audited")]
-        + ["Hcu.Contiguous.Budget." + n for n in ("scaled", "within", "certify", "disagree", "readResult")],
+        + ["Hcu.Contiguous.Budget." + n for n in ("scaled", "within", "certify", "disagree", "readResult", "gridResult")],
         specs,
     )
     masked = (HCU / "integration/Masked.lean").read_text(encoding="utf8")

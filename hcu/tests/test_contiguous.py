@@ -30,6 +30,29 @@ theorem result :
 #print axioms _root_.result
 """)
 
+    def test_writeback(self):
+        src = contiguous.source([])
+        for term in ("GridWrite.Certified", "GridWrite.Aliased", "GridWrite.check", "GridWrite.changed"):
+            self.assertIn(term, src)
+        check_lean("""import Hcu.Check.GridWrite
+open Hcu.Contiguous Hcu.Contiguous.GridWrite
+def lane := init 15 511
+def resultOf (w r : Nat) := (step lane w).bind fun f => get f r 0
+theorem result :
+    resultOf 0x2701ecbf 384 = some 63 ∧
+    resultOf 0x2103ec86 385 = some 7 ∧
+    resultOf (Hcu.Attention.Raw.two 0x923602ff 256) 54 = some 3840 ∧
+    resultOf 0x923602ff 54 = none ∧
+    resultOf 0x92182088 24 = some 32768 ∧
+    resultOf (Hcu.Attention.Raw.two 0x92182088 0) 24 = none ∧
+    Interior.pc 63 = 2497 ∧ Interior.pc 64 = 2508 ∧
+    (model 10 1).base + Interior.voff 15 4096 511 127 + 2 =
+      Entry.output+2*2816*4096 ∧
+    buffers #[] seed = none ∧ vector #[] 0 0 = none ∧ changed #[] = false := by
+  decide +kernel
+#print axioms result
+""")
+
     def test_producer(self):
         src = contiguous.source([])
         for term in ("GridProducer.Mapped", "GridProducer.Supplied", "GridProducer.Altered",
@@ -234,6 +257,9 @@ theorem result :
         src = contiguous.source([], True)
         self.assertIn("Budget.certify", src)
         self.assertIn("Budget.readResult", src)
+        self.assertIn("Budget.gridResult", src)
+        self.assertIn("Budget.GridResult code", src)
+        self.assertIn("GridWrite.location", src)
         self.assertIn("GridProducer.operands", src)
         self.assertIn("inhabitedRun", src)
         self.assertIn("NV.joined", src)
