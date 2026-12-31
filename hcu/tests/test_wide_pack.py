@@ -265,6 +265,46 @@ theorem result :
 #print axioms result
 """)
 
+    def test_wave_interleaving(self):
+        check_lean("""import Hcu.Check.BarrierFault
+open Hcu.Attention
+open Hcu.Attention.WaveMachine
+def toy : Launch := ⟨#[0x80000101,0xbf8a0000,0xbf810000],
+  #[.edge 1 1,.barrier 2,.halt],.out,0⟩
+def partialWork := single toy entry 2 1
+def atBarrier : State := fun _ => ⟨0,1,[0]⟩
+def endWork : State := fun w => advancePC toy (atBarrier w) 2
+theorem result :
+    WaveMachine.Step toy entry partialWork ∧
+    (partialWork 2).pc = 1 ∧ (partialWork 3).pc = 0 ∧
+    sync toy (partialWork 2).pc = true ∧
+    (¬ ∃ p, ∀ w, (partialWork w).pc = p) ∧
+    WaveMachine.Step toy atBarrier endWork ∧
+    Finished toy endWork ∧ (∀ s, ¬ WaveMachine.Step toy endWork s) := by
+  have done : Finished toy endWork := fun _ => rfl
+  refine ⟨.work 2 1 ⟨_,rfl,.inl rfl,rfl⟩ rfl,rfl,rfl,rfl,?_,
+    .release 1 (fun _ => 2) rfl (fun _ => rfl) (fun _ => ⟨_,rfl,rfl,rfl⟩),done,
+    fun _ => stopped done⟩
+  rintro ⟨p,h⟩
+  have bad : (1:Nat) = 0 := (h 2).trans (h 3).symm
+  contradiction
+#print axioms _root_.result
+""")
+
+    def test_divergent_barrier(self):
+        check_lean("""import Hcu.Check.BarrierFault
+open Hcu.Attention.BarrierFault
+open Hcu.Attention
+theorem result :
+    pc .out = 1640 ∧ pc .dq = 3511 ∧ pc .kv = 3694 ∧
+    (∀ w : Fin 4, CausalPath.active .dq (arm .dq) 0 w = decide (w = 0)) ∧
+    check #[] .out = false ∧ check #[] .dq = false ∧ check #[] .kv = false ∧
+    (edit (Array.replicate 1641 0xbf800000) .out)[1640]? = some 0xbf8a0000 ∧
+    (edit (Array.replicate 1641 0xbf800000) .out)[1639]? = some 0xbf800000 := by
+  decide +kernel
+#print axioms _root_.result
+""")
+
     def test_causal_loop_certificate(self):
         check_lean("""import Hcu.Check.CausalK
 open Hcu.Attention

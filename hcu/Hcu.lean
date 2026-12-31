@@ -49,6 +49,8 @@ import Hcu.Check.MaskGate
 import Hcu.Check.MaskOperands
 import Hcu.Check.StoreMask
 import Hcu.Check.MaskTrace
+import Hcu.Check.WaveMachine
+import Hcu.Check.BarrierFault
 import Hcu.Check.Counterexamples
 import Hcu.Check.ReductionInput
 import Hcu.Check.LSE

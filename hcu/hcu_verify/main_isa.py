@@ -558,6 +558,7 @@ def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
         "import Hcu.Check.Accumulator",
         "import Hcu.Check.StoreValue",
         "import Hcu.Check.MaskTrace",
+        "import Hcu.Check.BarrierFault",
         "import Hcu.Check.StoreJoin",
         "import Hcu.Check.LSE",
         "import Hcu.Check.Wide",
@@ -921,6 +922,13 @@ def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
                 path_term = f"(CausalPath.certify hpath{i}.1)"
                 claims.append(f"MaskTrace.Certified {path_args} {name}")
                 terms.append(f"MaskTrace.certify {exact_gate} {path_term} ({choice})")
+                workgroup = f"WaveMachine.certify hkloop{i}.1.1 {path_term} ({choice}) {exact_gate}"
+                claims.append(f"WaveMachine.Certified {path_args} {name}")
+                terms.append(workgroup)
+                goals.append(f"BarrierFault.check {path_args}")
+                pattern = f"⟨{pattern},hbar{i}⟩"
+                claims.append(f"BarrierFault.Deadlock {path_args}")
+                terms.append(f"BarrierFault.certify ({workgroup}) hbar{i}")
                 if key == dq:
                     goals.append(f"MaskOperands.delta code{i} {label}")
                     pattern = f"⟨{pattern},hchange{i}⟩"
@@ -1115,6 +1123,14 @@ def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
                                inactive_lanes=True, dq_erased_immediates=[542, 2445],
                                dq_changed_threads=[[], [], [], [0, 16, 32, 48]],
                                dq_changed_row=192, dq_branch=dict(pc=3616, original=3722, edited=3617)),
+            workgroups=dict(waves=4, launches=dict(out=3, dq=1, kv=2), max_steps=127996,
+                            scheduling="arbitrary non-stuttering local steps and joint barrier release",
+                            progress_from_all_prefixes=True,
+                            barrier_faults=dict(out=1640, dq=3511, kv=3694, block=0, waiting_wave=0,
+                                                bypass_waves=[1, 2, 3], offline_only=True,
+                                                status="deadlock_in_four_wave_model",
+                                                other_waves_halted=True,
+                                                completion_if_last_wave_can_release_alone=True)),
             causal_gradient_last_issues=3*129*2*128, causal_double_issues=2*64*2*128,
             dense_dot_reads=128*2*64 if dot_root is not None else 0,
             causal_dot_reads=129*2*128 if wide_dot else 0,
