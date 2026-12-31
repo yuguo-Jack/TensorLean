@@ -391,3 +391,21 @@ SM90 的 1D×1D 取 α=1 并加原值，1D×2D 按 `⌊j/128⌋` 选择 B 的缩
 * #3162 的第 0、1 个 lane 分别复现前向 LSE 写和反向 LSE 读。第 31 个 lane 复现填充后 dPsum 步长达到 2³¹。第 40 个 lane 在调度器最后一个块把 2³¹ 误判为小于 2147483585。64 个 lane 中各有 25 处窄地址不同、比较结果不同。
 * #3096 每次回退 128 行，Lean 证明有符号 32 位步长恰好在行跨度 ≤ 2²⁴ 时正确。第 40 个 lane 使用 2²⁴+8，得到向前 4294965248 字节，与预期的向后 4294969344 字节相差 8 GiB。
 * #3190 在一行 LSE 上向第 1 行写入时，两种寻址都得到 24580。此时应检查逻辑行号。#3075 还需要扣除左填充。两者都不能仅靠拓宽索引解决。
+
+## Dense 主核到 FA2 数值规格
+
+执行 `python tools/accept.py --deepgemm --upstream --attention-isa <包含 main-*.asm 的目录>`。无反汇编时可以用 `python tools/integrate.py` 只检查通用定理。私有模式在内存中生成一个联合命题，先检查指令，再把 [StoreJoin.Checked](Hcu/Check/StoreJoin.lean) 的实例交给 [Fold.forward、keyValue 和 query](integration/Dense.lean)。三者的输入为真实的三段 gfx938 程序，覆盖 B=1、长度 128、2 头、头维 64、单分片。验收 JSON 的 `dense_fa2_bounds` 标志只表示已经完成了这一步。闭合实例的布尔计算使用 native_decide，通用定理只依赖 propext、Quot.sound 和 Classical.choice。
+
+以 dK 的第 r 行、第 h 头、第 d 列为例。写回前读取 8 次 MMAC，每次包含 16 项。第 i 次第 t 项的查询行为
+
+$$j(i,t) = 16\big((i+4)\bmod 8\big)+t.$$
+
+[ReductionInput.reads](Hcu/Check/ReductionInput.lean) 从发射顺序定位 Q 的 BUFFER 包、生产线程和包内半字。它证明地址正好是 `Q + 256*j + 128*h + 2*d`，还证明该半字处在这次 8 字节加载的范围内。前四次读 64 至 127 行，后四次读 0 至 63 行。反函数保证每行恰好一次。dV、dQ、O 分别改读 dO、K、V。联合定理同时给出该输出的写回地址、恰好一次的写指令和该坐标的累加历史。
+
+理想 dK 每项取 FA2 的 dS 乘 Q，内积前除以非零比例，写回前再乘回。dV 取 P 乘 dO。dQ 比较 FA2 反向主核的分片累加经 convert_dq 后的值，要求 softcap 为零。O 的前四次以第一个移位量 a 计算，后四次以最终移位量 b 计算，中途乘 exp(a−b)。Lean 证明两次移位和最终分母共同消去，恰好得到 FA2 的 softmax 加权和。
+
+对有限实数观测，`Fold.tracked` 在实际累加值上计算逐步残差。另一条定理 `Fold.limit` 接受各槽乘积偏差上界、单指令舍入界、重缩放误差界和写回误差界。以每次 MMAC 的乘积偏差之和加其本地舍入界为 Eᵢ，重缩放因子为 α，最终增益为 g，前向总误差满足
+
+$$|y-y_{FA2}| \le |g|\left(|\alpha|\sum_{i=0}^3 E_i+E_{shift}+\sum_{i=4}^7 E_i\right)+E_{store}.$$
+
+反向省去中间重缩放。这里没有假设最终输出已经正确。也没有由指令字自动得到 Eᵢ 的数值。逐槽输入观测、硬件 MMAC 舍入、非线性函数、统计量 LSE 和 Δ 的生成及 BF16 写回仍需独立给出局部界。证明中的观测函数由调用者提供，不等同于从 ELF 执行出真实浮点位串。该定理不涵盖 NaN、Inf、其它形状、附加 sink 的参考语义或所有输入的固定容差。

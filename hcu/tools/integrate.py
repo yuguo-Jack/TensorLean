@@ -96,6 +96,16 @@ def main():
             if not set(filter(None, deps.split(", "))) <= ALLOWED:
                 raise RuntimeError(f"unapproved axioms for {name}: {deps}")
 
+    from hcu_verify.main_isa import fold_source
+
+    elaborate(
+        fold_source(),
+        ["Hcu.Attention." + name for name in (
+            "equivalent", "empty", "backward", "queryKey",
+            "Fold.forward", "Fold.keyValue", "Fold.query",
+        )],
+        specs,
+    )
     attention = (HCU / "integration/Attention.lean").read_text(encoding="utf8")
     combine = (HCU / "integration/Combine.lean").read_text(encoding="utf8")
     marker = "-- Insert the checked Attention.lean definitions after imports when elaborating."

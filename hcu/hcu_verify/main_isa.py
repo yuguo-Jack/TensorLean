@@ -476,9 +476,20 @@ def certificate(fixture):
     )
 
 
-def with_words(root, fixture):
+def fold_source():
+    """Use the same definitions for independent adapter and concrete proofs."""
+    root = DATA.parents[1] / "integration"
+    template = (root / "Dense.lean").read_text(encoding="utf8")
+    attention = (root / "Attention.lean").read_text(encoding="utf8")
+    marker = "-- Insert Attention.lean here."
+    require(template.count(marker) == 1, "missing dense integration marker")
+    return template.replace(marker, attention)
+
+
+def with_words(root, fixture, *, upstream=False):
     """Check the private code in memory only. No vendor words in the archive."""
     from . import control_archive, dense, machine, payload, synchrony
+    import os
     import subprocess
 
     data = archive()
@@ -660,6 +671,12 @@ def with_words(root, fixture):
             terms.append(f"⟨Raw.certify h{i}.1,Sync.certify h{i}.2⟩")
         if i:
             pattern = f"⟨{pattern},h{i}⟩"
+    if upstream:
+        for ix, name in enumerate(("Forward", "KeyValue", "Query")):
+            i = sorted(data).index(dense_keys[ix])
+            claims.append(f"Fold.{name} code{i} dense{ix}")
+            lemma = name[0].lower() + name[1:]
+            terms.append(f"Fold.{lemma} (StoreJoin.combined h{i}.2.2.2.2.1)")
     combined = " ∧\n    ".join(claims)
     lines += [
         "def accepted := " + " &&\n    ".join(goals),
@@ -672,9 +689,19 @@ def with_words(root, fixture):
         "#print axioms result",
     ]
     src = "\n".join(lines) + "\n"
+    cwd = machine.ROOT
+    env = os.environ.copy()
+    if upstream:
+        # Print only the two combined declarations here. The universal
+        # theorems are also audited separately in tools/integrate.py.
+        bridge = re.sub(r"^#print axioms .*?$", "", fold_source(), flags=re.M)
+        src = src.replace("open Hcu.Attention.Dense", bridge + "\nopen Hcu.Attention.Dense", 1)
+        cwd = machine.ROOT.parent / "specs"
+        env["LEAN_PATH"] = str(machine.ROOT / ".lake/build/lib/lean")
     proc = subprocess.run(
         machine.backend(),
-        cwd=machine.ROOT,
+        cwd=cwd,
+        env=env,
         input=src,
         capture_output=True,
         encoding="utf8",
@@ -707,6 +734,13 @@ def with_words(root, fixture):
         dense_direct_panels=[2, 8, 8],
         dense_buffer_per_active_wave=[12, 24, 16],
         accumulator_halves=2 * sum(map(len, pairs.values())),
+        dense_fa2_bounds=upstream,
+        dense_fa2_conditions=(
+            "finite real observation of each dynamic MMAC, rescale and store; "
+            "predicted bounds require per-slot operand, MMAC, shift and cast limits; "
+            "reference LSE and Delta are inputs, single split, nonzero gradient scale, no dQ cap"
+            if upstream else None
+        ),
         dense_entry_cuts=[779, 1071, 822],
         dense_mmac_per_active_wave=[64, 256, 192],
         scope="private row boundaries, branch targets, all MMAC sites and projected LDS waits, FMA, EXP2, SUB, MUL and packing words, dense scalar registers, liveness masks, EXEC restoration, entry-to-epilogue symbolic scalar and vector addresses with carry, tile index operations and affine direct A-panel, BUFFER descriptors and per-lane vector offsets, LSE and Delta addresses including ADDC and signed prefetch offsets and operand provenance from the selected global and LDS reads through QK, dP, P, dS and BF16 packing, both 64-wide MMAC passes from zero with forward max support, exchange waits, exp2 rescaling, multiplicity-checked row sums, optional sink arithmetic and guarded normalization or backward scaling, BF16 conversion and store operands",
@@ -717,9 +751,10 @@ def with_words(root, fixture):
 if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("root", type=Path, help="private directory with main-*.asm")
+    cli.add_argument("--upstream", action="store_true", help="bind FA2 value bounds after tools/integrate.py")
     args = cli.parse_args()
     fixture = json.loads(DATA.with_name("attention.json").read_bytes())
-    private = with_words(args.root, fixture)
+    private = with_words(args.root, fixture, upstream=args.upstream)
     print(
         "critical guards",
         sum(len(r["guards"]) for r in private.pop("synchrony").values()),

@@ -98,6 +98,9 @@ def main():
         single["results_sha256"] = sha256(capture).hexdigest()
         single["scope"] = "single-instruction finite samples, not an ISA bound"
         print("grouped rounding", numeric["mismatches"])
+    if args.upstream:
+        call(sys.executable, "-X", "utf8", "tools/inventory.py")
+        call(sys.executable, "-X", "utf8", "tools/integrate.py")
     if args.attention:
         from examples.attention.exchange import archived as exchange
         from examples.protocol.dense_check import archive as dense_stream
@@ -113,23 +116,20 @@ def main():
             from hcu_verify import attention_archive, main_isa
 
             fixture = json.loads(attention_archive.DATA.read_bytes())
-            private = main_isa.with_words(args.attention_isa, fixture)
-            if private != main_isa.with_words(args.attention_isa, fixture):
+            private = main_isa.with_words(args.attention_isa, fixture, upstream=args.upstream)
+            if private != main_isa.with_words(args.attention_isa, fixture, upstream=args.upstream):
                 raise SystemExit("private word replay mismatch")
             results["attention"]["private"] = private
-    if args.upstream:
-        call(sys.executable, "-X", "utf8", "tools/inventory.py")
-        call(sys.executable, "-X", "utf8", "tools/integrate.py")
-        if args.deepgemm:
-            bounds = target / "bounds"
-            call(
-                sys.executable,
-                "-X",
-                "utf8",
-                "examples/masked/grid_bounds.py",
-                "--out",
-                str(bounds),
-            )
+    if args.upstream and args.deepgemm:
+        bounds = target / "bounds"
+        call(
+            sys.executable,
+            "-X",
+            "utf8",
+            "examples/masked/grid_bounds.py",
+            "--out",
+            str(bounds),
+        )
     # The same generated statement may import different definitions after
     # an upgrade. Bind the receipt to the source of the checker as well.
     roots = ("Hcu", "hcu_verify", "tools") + (("integration",) if args.upstream else ())
