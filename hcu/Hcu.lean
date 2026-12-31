@@ -38,3 +38,5 @@ import Hcu.Check.LSE
 import Hcu.Check.Delta
 import Hcu.Check.Wide
 import Hcu.Check.Contiguous
+import Hcu.Check.DotWait
+import Hcu.Check.DotGrid

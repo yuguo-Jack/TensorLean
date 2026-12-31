@@ -39,7 +39,15 @@ class Local(unittest.TestCase):
     def test_paired(self):
         for width, dtype in [(8, "fp16"), (8, "bf16"), (16, "bf16")]:
             ops, roots = inputs(width, dtype)
-            projection = local_products(ops, roots)
+            trees = []
+            projection = local_products(ops, roots, trees=trees)
+            self.assertEqual(len(trees), 4)
+            for row, (root, tr) in enumerate(zip(sorted(roots), trees, strict=True)):
+                for i in range(width - 1, -1, -1):
+                    self.assertEqual(tr[:4], ("fma" if i else "mul", root - 1 - 3*(width-1-i),
+                                              row*width+i, (row+4)*width+i))
+                    if i:
+                        tr = tr[4]
             self.assertEqual(projection["dtype"], dtype)
             self.assertEqual(projection["width"], width)
             self.assertEqual(

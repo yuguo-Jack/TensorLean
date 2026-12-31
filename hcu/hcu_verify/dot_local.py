@@ -26,6 +26,7 @@ class Operand:
 @dataclass(frozen=True)
 class Terms:
     pairs: tuple
+    tree: tuple
 
 
 def half(x, high, dtype):
@@ -35,15 +36,21 @@ def half(x, high, dtype):
             return Operand(source, dtype)
 
 
-def product(x, y):
+def product(x, y, pc):
     if isinstance(x, Operand) and isinstance(y, Operand):
         require(x.dtype == y.dtype, "mixed packed operands")
-        return Terms(((min(x.source, y.source), max(x.source, y.source), x.dtype),))
+        a, b = sorted((x.source, y.source))
+        return Terms(((a, b, x.dtype),), ("mul", pc, a, b))
 
 
-def add(x, y):
+def add(x, y, pc, fused=False):
     if isinstance(x, Terms) and isinstance(y, Terms):
-        return Terms(x.pairs + y.pairs)
+        if fused:
+            require(x.tree[:2] == ("mul", pc), "nonlocal FMA")
+            tree = ("fma", pc, *x.tree[2:], y.tree)
+        else:
+            tree = ("add", pc, x.tree, y.tree)
+        return Terms(x.pairs + y.pairs, tree)
 
 
 def vector(reg):
@@ -55,7 +62,7 @@ def vector(reg):
     return [reg]
 
 
-def local_products(text, roots):
+def local_products(text, roots, *, trees=None):
     regs = {}
     pending = {}
     count = 0
@@ -91,11 +98,13 @@ def local_products(text, roots):
             total = regs.get(src[1])
             require(isinstance(total, Terms), f"unknown dot partial at {i}")
             rows.append(total.pairs)
+            if trees is not None:
+                trees.append(total.tree)
         if op == "v_pk_mul_f32":
             require(len(targets) == 2 and "op_sel" not in rest, "unknown packed select")
             left, right = map(vector, src)
             require(len(left) == len(right) == 2, "packed width")
-            results = [product(regs.get(a), regs.get(b)) for a, b in zip(left, right)]
+            results = [product(regs.get(a), regs.get(b), i) for a, b in zip(left, right)]
             regs.update(zip(targets, results))
             continue
         a, b, c = ([regs.get(t) for t in src] + [None] * 3)[:3]
@@ -118,15 +127,15 @@ def local_products(text, roots):
             require(rest.endswith("op_sel_hi:[1,1,0]"), "mix mode")
             high = " op_sel:[1,1,0]" in rest
             require(high or " op_sel:" not in rest, "mix select")
-            value = add(product(half(a, high, "fp16"), half(b, high, "fp16")), c)
+            value = add(product(half(a, high, "fp16"), half(b, high, "fp16"), i), c, i, True)
         elif op == "v_mul_f32_e32":
-            value = product(a, b)
+            value = product(a, b, i)
         elif op == "v_fma_f32":
-            value = add(product(a, b), c)
+            value = add(product(a, b, i), c, i, True)
         elif op == "v_fmac_f32_e32":
-            value = add(product(a, b), regs.get(dst))
+            value = add(product(a, b, i), regs.get(dst), i, True)
         elif op == "v_add_f32_e32":
-            value = add(a, b)
+            value = add(a, b, i)
         for name in targets:
             regs.pop(name, None)
         if value is not None:

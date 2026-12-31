@@ -126,7 +126,7 @@ def evidence(kernel):
     if kernel == "flash_bwd_dot_do_o_kernel":
         return (
             "Dot",
-            "FA2 D64 联合，D128 长度 129 有效行与填充写，三个变体的局部配对",
+            "D64 联合，D128 长度 129，两个实例的字节写互斥和归约误差，三个变体的等待",
             "其他变体的寻址、动态掩码与浮点误差",
         )
     if kernel in {"FlashAttnFwdCombine", "FlashAttentionForwardCombine"}:
@@ -289,6 +289,22 @@ def obligation(record, name):
             raise ValueError(theorem)
     elif negative:
         target = key
+    elif record["family"] == "FA2" and "clear_dq" in record.get("fa2", {}):
+        # The original universally quantified goal stays open. This link
+        # describes which part has a D128 instance on the gfx938 launch.
+        evidence = {
+            "DRF": ("Hcu/Check/DotGrid.lean", "disjoint", "任意两个访存的字节互斥"),
+            "DLF": ("Hcu/Check/DotGrid.lean", "safe", "投影路径有限且不发生组内阻塞"),
+            "Concrete": ("Hcu/Check/DotGrid.lean", "frame", "任意访存事件排列的最终字节与保留区"),
+            "Functional": ("integration/WideDot.lean", "value", "有效行公式与唯一写者"),
+            "Numerics": ("integration/DotTree.lean", "wideFit", "逐 PC 舍入传至实数点积的条件界"),
+        }
+        path, theorem, note = evidence[role]
+        if f"theorem {theorem} " not in (HCU / path).read_text(encoding="utf8"):
+            raise ValueError(theorem)
+        target = f"长度 129 的行点积部分 {theorem} 证明{note}。待覆盖原形状域及 ISA 条件"
+        if record["fa2"]["clear_dq"]:
+            target += "，还缺 dQ 清零"
     elif record.get("mode"):
         target = record["mode"] + " " + target
     if path and not (HCU / path).is_file():
@@ -370,7 +386,7 @@ def cases(records):
     lines += ["", "FA2 54 个 Goal 均为 BF16、头维 128。按 Structural 实际引用的符号核对，"
               "表中 M×N 来自对应 kernel_traits。8 个行点积入口按是否清零 dQ 累加区分为 4+4。"
               "头维 128 的 [gfx938 行点积](integration/WideDot.lean) 对照长度 129 的有效行数学值和填充写范围，"
-              "不替代任意长度或清零义务。头维 64 的[联合证明](integration/Chain.lean)独立列示。"]
+              "正向列链接到对应的 HCU 部分证据，均不替代任意长度或清零义务。头维 64 的[联合证明](integration/Chain.lean)独立列示。"]
     for kind in ("BugDisproof", "Goal"):
         lines += ["", "## " + kind, "", "| 上游特化 | 正向导出 | 反例、范围及证据 |",
                   "|---|---|---|"]
@@ -392,7 +408,10 @@ def cases(records):
             for o in r["obligations"]:
                 name = o["name"].split(".")[-1]
                 if not o["negative"]:
-                    positive.append(o["role"] + "." + name)
+                    label = o["role"] + "." + name
+                    if o["witness"]:
+                        label = f"[{label}]({o['witness']})"
+                    positive.append(label)
                     continue
                 detail = f"`{name}`"
                 if o["status"] == "ptx-specific":

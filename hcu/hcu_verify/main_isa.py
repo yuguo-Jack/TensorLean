@@ -490,10 +490,11 @@ def chain_source():
     root = DATA.parents[1] / "integration"
     dot = (root / "Dot.lean").read_text(encoding="utf8")
     chain = (root / "Chain.lean").read_text(encoding="utf8")
+    tree = (root / "DotTree.lean").read_text(encoding="utf8")
     transfer = (root / "Transfer.lean").read_text(encoding="utf8")
     wide = (root / "WideDot.lean").read_text(encoding="utf8")
     return ("import Hcu.Check.Wide\n" + fold_source() + "\n"
-            + re.sub(r"^import .*?$", "", dot, flags=re.M) + "\n" + chain + "\n" + transfer + "\n" + wide)
+            + re.sub(r"^import .*?$", "", dot, flags=re.M) + "\n" + chain + "\n" + transfer + "\n" + wide + "\n" + tree)
 
 
 def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
@@ -517,6 +518,8 @@ def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
         "import Hcu.Check.StoreJoin",
         "import Hcu.Check.LSE",
         "import Hcu.Check.Wide",
+        "import Hcu.Check.DotGrid",
+        "import Hcu.Check.DotWait",
         "open Hcu.Attention.Dense",
         "open Hcu.Attention",
         "set_option maxRecDepth 65536",
@@ -710,6 +713,8 @@ def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
         pattern = f"⟨{pattern},hDot⟩"
         claims.extend(["Delta.Checked dotCode dotPairs", "dotNegatives = true"])
         terms.extend(["Delta.certify hDot.1", "hDot.2"])
+        claims.append("DotGrid.Safe false dotCode")
+        terms.append("DotGrid.safe (w := false) (c := dotCode) (Delta.certify hDot.1).1")
         for ix in (1, 2):
             i = ids[ix]
             claims.append(f"Delta.Uses dotCode code{i} dense{ix} {ix}")
@@ -730,9 +735,34 @@ def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
         pattern = f"⟨{pattern},hWide⟩"
         claims.extend(["Wide.Checked wideCode widePairs", "wideNegatives = true"])
         terms.extend(["Wide.certify hWide.1", "hWide.2"])
+        claims.append("DotGrid.Safe true wideCode")
+        terms.append("DotGrid.safe (w := true) (c := wideCode) (Wide.certify hWide.1).1")
         if upstream:
             claims.append("Wide.Value wideCode widePairs")
             terms.append("Wide.value (Wide.certify hWide.1)")
+    dot_waits = {}
+    if dot_root is not None:
+        from . import dot_wait
+        programs = [(delta.KEY, "dot")]
+        if wide_dot:
+            programs.append((delta.WIDE, "wide"))
+        for key, prefix in programs:
+            name = prefix + "Waits"
+            defs, dot_waits[key] = dot_wait.certificate(dot_root, key, name)
+            lines.extend(defs)
+            goals.append(f"(DotWait.check {name} && {name}Reject)")
+            pattern = f"⟨{pattern},h{name}⟩"
+            claims.extend([f"DotWait.Safe {name}", f"{name}Reject = true"])
+            terms.extend([f"DotWait.safe h{name}.1", f"h{name}.2"])
+            if upstream:
+                lines.extend(dot_wait.trees(dot_root, key, prefix))
+                goals.append(f"(DotTree.matchesPairs {prefix}Pairs {prefix}Trees {prefix}Roots)")
+                pattern = f"⟨{pattern},h{prefix}Tree⟩"
+                claims.append(f"DotTree.Fit {prefix}Pairs {prefix}Trees")
+                terms.append(f"DotTree.fit h{prefix}Tree")
+                if prefix == "wide":
+                    claims.append("DotTree.WideFit wideCode wideTrees")
+                    terms.append("DotTree.wideFit (Wide.certify hWide.1) (DotTree.fit hwideTree)")
     if upstream:
         for ix, name in enumerate(("Forward", "KeyValue", "Query")):
             i = sorted(data).index(dense_keys[ix])
@@ -814,6 +844,12 @@ def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
         dense_buffer_per_active_wave=[12, 24, 16],
         accumulator_halves=2 * sum(map(len, pairs.values())),
         dense_fa2_bounds=upstream,
+        dot_waits=dot_waits,
+        dot_grid_safety=(dict(byte_frame=True, conflict_free=True, projected_progress=True,
+                              local_expression_bounds=upstream,
+                              requires="DTK register and branch projection, no input-output aliasing, "
+                                       "finite wait and wave exchange progress, zero-count retirement")
+                         if dot_root is not None else None),
         dense_delta_to_ds=upstream and dot_root is not None,
         dense_fa2_conditions=(
             "finite real observation of each dynamic MMAC, rescale and store; "
