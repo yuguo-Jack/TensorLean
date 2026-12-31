@@ -190,7 +190,9 @@ def main():
         sources.extend(ROOT / "examples/protocol" / name for name in ("kv_visit.hip", "kv_visit.sh"))
     if args.contiguous is not None:
         sources.extend(ROOT / "examples/protocol" / name
-                       for name in ("rotate.hip", "rotate.sh", "quotient.hip", "quotient.sh"))
+                       for name in ("rotate.hip", "rotate.sh", "quotient.hip", "quotient.sh",
+                          "bindex.hip", "bindex.sh", "bindex_check.py"))
+        sources.extend(ROOT / "tests" / name for name in ("test_bindex.py", "bindex.text.hex"))
         sources.extend([ROOT / "tests/contiguous.widths", ROOT / "tests/test_contiguous.py"])
         sources.extend(ROOT / "examples/contiguous" / name for name in
                        ("group_probe.cpp", "dispatch_probe.py", "scale_probe.py", "run.sh",

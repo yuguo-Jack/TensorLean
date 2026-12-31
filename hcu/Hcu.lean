@@ -68,5 +68,6 @@ import Hcu.Check.GridScale
 import Hcu.Check.GridLDS
 import Hcu.Check.GridFold
 import Hcu.Check.GridBuffer
+import Hcu.Check.BIndex
 import Hcu.Check.GridProducer
 import Hcu.Check.GridWrite

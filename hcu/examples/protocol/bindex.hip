@@ -12,7 +12,7 @@ using Pair = U __attribute__((ext_vector_type(2)));
 using Quad = U __attribute__((ext_vector_type(4)));
 constexpr U guard=64, threads=512, slots=4, words=threads*slots*4;
 constexpr U allocated=4*1024*1024;
-__global__ void fetch(const U* data, U* out, U gen, U limit) {
+__global__ void __launch_bounds__(threads) fetch(const U* data, U* out, U gen, U limit) {
     const U t=threadIdx.x, wave=t/64, l=t%64;
     const auto addr=reinterpret_cast<uintptr_t>(data+guard-4+32*gen);
     Quad desc{U(addr),U(addr>>32)|0x50000000u,limit,0x20000u};
@@ -36,6 +36,10 @@ int main() {
     hipDeviceProp_t dev{};
     HIP(hipGetDeviceProperties(&dev,0));
     if(std::strncmp(dev.gcnArchName,"gfx938",6) || dev.warpSize!=64) return 2;
+    hipFuncAttributes attr{};
+    HIP(hipFuncGetAttributes(&attr,reinterpret_cast<const void*>(fetch)));
+    if(attr.maxThreadsPerBlock < int(threads) || dev.maxThreadsPerBlock < int(threads)) return 2;
+    std::printf("arch=gfx938 threads=%u wave=%d bound=%d\n",threads,dev.warpSize,attr.maxThreadsPerBlock);
     std::vector<U> tags(allocated), check(allocated), got(words+2*guard);
     for(U i=0;i<allocated;++i) tags[i]=0x40000000u+i;
     U *in,*out;
@@ -73,5 +77,6 @@ int main() {
     HIP(hipMemcpy(check.data(),in,4*tags.size(),hipMemcpyDeviceToHost));
     if(check!=tags) return 3;
     HIP(hipFree(in)); HIP(hipFree(out));
+    std::printf("guards=ok inputs=ok mismatch=%u\n",bad);
     return bad!=0;
 }

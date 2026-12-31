@@ -1065,3 +1065,20 @@ Lean 先证四个区间两两不交，再从输入地址、归约和写回推出
 | 256 行均为 3，仅将下标 1 改为 -1、37 改为 2 | 1044480 | 4096 | 4096 |
 
 最后一行的第一个冲突坐标为 $(37,0)$。两套标签对应的中心值分别为 16384 和 12288。以上为公开 CO 的离线模型检查结果。
+
+## B 预取探针的启动条件
+
+旧版探针一次启动 512 个线程，DTK 在本次编译中按最多 256 个线程生成代码。启动时出现上限警告，后 256 个线程观测到重复的索引。这次运行不作为硬件语义证据。现在 [bindex.hip](examples/protocol/bindex.hip) 显式指定 512 线程的启动上限，并在启动前查询已编译函数和设备的上限。
+
+核对 DTK 反汇编发现，旧代码用 0x60 屏蔽右移一位的本地线程号，新代码使用 0xe0。两者的差别是原线程号的第 8 位。[BIndex](Hcu/Check/BIndex.lean) 把该运算和四个槽位的偏移代入整核使用的 [GridBuffer.request](Hcu/Check/GridBuffer.lean)。对 512 个线程、4 个槽位、0 至 64 代及任意限长证明地址或屏蔽条件，并证明即使忽略屏蔽，测试数据仍在分配内。负对照单独复现旧掩码下线程 256 和线程 0 取到同一索引。静态检查绑定到 [280 字节机器码](tests/bindex.text.hex)，换编译器后若不同，需重新审阅。
+
+在带有 DTK 的目录内，先按以下命令编译和核对设备代码。只有确认指定物理卡无人使用后才执行后两行，`CARD` 设为刚确认空闲的单卡编号。
+
+```bash
+bash examples/protocol/bindex.sh
+python examples/protocol/bindex_check.py hygon_tmp/bindex --static
+HIP_VISIBLE_DEVICES="${CARD:?select an idle card}" ./hygon_tmp/bindex/probe > hygon_tmp/bindex/run.txt
+python examples/protocol/bindex_check.py hygon_tmp/bindex
+```
+
+[检查器](examples/protocol/bindex_check.py) 对比宿主程序的嵌入代码对象，复核指令与等待、线程上限、36 组设备观测和保护区。每组应有 $32(256-\min(256,\lceil limit/2\rceil))$ 个零，忽略限长的解释应恰在这些位置与结果不同。[解析器测试](tests/test_bindex.py) 中的合成文本只测试拒绝条件。
