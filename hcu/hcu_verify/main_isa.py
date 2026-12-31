@@ -499,7 +499,7 @@ def chain_source():
 
 def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
     """Check the private code in memory only. No vendor words in the archive."""
-    from . import control_archive, delta, dense, machine, payload, queue_age, synchrony
+    from . import control_archive, delta, dense, machine, payload, queue_age, reconverge, synchrony
     import os
     import subprocess
 
@@ -521,6 +521,7 @@ def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
         "import Hcu.Check.DotGrid",
         "import Hcu.Check.DotWait",
         "import Hcu.Check.QueueAge",
+        "import Hcu.Check.Reconverge",
         "open Hcu.Attention.Dense",
         "open Hcu.Attention",
         "set_option maxRecDepth 65536",
@@ -538,6 +539,7 @@ def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
     terms = []
     controls = control_archive.archive()
     conditions = {}
+    masks = {}
     queue_stats = {}
     pattern = "h0"
     for i, key in enumerate(sorted(data)):
@@ -713,6 +715,13 @@ def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
         pattern = f"⟨{pattern},hq{i}⟩"
         claims.append(f"QueueAge.Checked {name} {name}Edits")
         terms.append(f"QueueAge.certify (Eq.mpr (Bool.and_eq_true _ _) hq{i})")
+        label = f"warps{i}"
+        extra, masks[key] = reconverge.certificate(rows, label, f"code{i}")
+        lines.extend(extra)
+        goals.append(f"(Reconverge.accepts code{i} {label} && {label}Reject)")
+        pattern = f"⟨{pattern},hm{i}⟩"
+        claims.extend([f"Reconverge.FullWave code{i}", f"{label}Reject = true"])
+        terms.extend([f"Reconverge.certify hm{i}.1", f"hm{i}.2"])
     ids = [sorted(data).index(key) for key in dense_keys]
     claims.append("LSE.Linked " + " ".join(f"code{i} dense{ix}" for ix, i in enumerate(ids)))
     terms.append("LSE.link " + " ".join(f"(StoreJoin.combined h{i}.2.2.2.2.1)" for i in ids))
@@ -819,6 +828,11 @@ def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
         soundness_axioms=clean,
         closed_instance_axioms=closed,
         synchrony=conditions,
+        full_wave=masks,
+        full_wave_requires=(
+            "full initial EXEC, projected mask actions and scalar clobbers, DTK words; "
+            "all paths reaching MMAC/barrier, independent of barrier liveness"
+        ),
         register_waits=queue_stats,
         register_wait_assumptions=(
             "DTK explicit register and CFG projection; younger same-class issues count, "
