@@ -126,6 +126,7 @@ def source(rows, upstream=False, layout=None):
     for pc in GRID_EDITS:
         checks.append(f"!Dispatch.guards (code.set! {pc} (code[{pc}]! ^^^ 1))")
     checks.append(f"({ENTRY_EDITS} : List Nat).all (Entry.lost code)")
+    checks.append("Entry.labelEdits code")
     header = "import Hcu.Check.GridEntry"
     proof = "theorem sound (ok : core = true) : Claims"
     close = "theorem result : Claims := sound (by native_decide)"
@@ -158,14 +159,15 @@ def code : Hcu.Attention.Raw.Code := #{rows}
 def negatives := {" && ".join(checks)}
 {extra}def core := Dispatch.guards code && Feed.check code && Interior.check code && ((List.range 64).all fun j => accepted code (j+1)) && (Entry.check code && negatives)
 def verify := core{test}
-def Claims := Interior.Stores code ∧ (∀ n, 0 < n → n ≤ 64 → Dispatch.Grid code n) ∧ Entry.Whole code ∧ Entry.FirstLane ∧ negatives = true
+def Claims := Interior.Stores code ∧ (∀ n, 0 < n → n ≤ 64 → Dispatch.Grid code n) ∧ Entry.Whole code ∧ Entry.Reading code ∧ Entry.FirstLane ∧ negatives = true
 {proof} := by
   simp only [core,Bool.and_eq_true,List.all_eq_true,List.mem_range] at ok
   have grid (n : Nat) (lo : 0 < n) (hi : n ≤ 64) : Dispatch.Grid code n := by
     obtain ⟨k,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (by omega : n ≠ 0)
     exact Dispatch.grid ok.1.1.1.1
       (Feed.refineTile ok.1.1.1.2 (certify (ok.1.2 k (by omega))) (Interior.stores ok.1.1.2))
-  exact ⟨Interior.stores ok.1.1.2,grid,Entry.certify ok.2.1 (grid 64 (by decide) (by decide)),Entry.sufficient,ok.2.2⟩
+  have whole := Entry.certify ok.2.1 (grid 64 (by decide) (by decide))
+  exact ⟨Interior.stores ok.1.1.2,grid,whole,Entry.reading whole,Entry.sufficient,ok.2.2⟩
 {bind}#print axioms sound
 {close}
 #print axioms result
@@ -196,9 +198,11 @@ def verify(image, asm=None, upstream=False, layout=None):
                                                 "satisfy Alignment.Run, finite BF16 store bound")
                                   if upstream else None),
                 soundness_axioms=clean, closed_instance_axioms=closed,
-                tile=[256, 256, 64], waves=12, depths=64, negative_edits=len(EDITS) + len(TAIL_EDITS) + len(FEED_EDITS) + len(GRID_EDITS) + len(ENTRY_EDITS),
+                tile=[256, 256, 64], waves=12, depths=64, negative_edits=len(EDITS) + len(TAIL_EDITS) + len(FEED_EDITS) + len(GRID_EDITS) + len(ENTRY_EDITS) + 7,
                 entry=dict(m=[256, 2048, 2816], n=4096, k=4096, modes=2, experts=4, wave_runs=30720,
-                           scalar_nop_rejections=len(ENTRY_EDITS), fixed_virtual_bases=True),
+                           scalar_nop_rejections=len(ENTRY_EDITS), fixed_virtual_bases=True,
+                           table_load=dict(pc=227, transfer_pc=230, rejections=7,
+                                           changed_expert=2, from_memory=True)),
                 scope="PC 0-2633 for the three entry shapes; core 474-2633 with setup slices, K=64..4096 step 64, interior, alpha=1, beta=0, "
                       "projected branches, operand order, phase progress, DS and B routing, 256x256 stores, BF16 pack, "
                       "exact integer per-channel expression, K permutation, grid writers N=4096 M=256*m",

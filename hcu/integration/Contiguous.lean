@@ -307,12 +307,13 @@ def Switch (c : Attention.Raw.Code) :=
   S100.Pre (prior 256) ⟨problem switched 64 256,.identity⟩ ∧
   ∃ g, Entry.graph c = some g ∧ ∀ (i : Fin 256) (j : Fin 4096), 128 ≤ i.val →
     switched.layout i = 1 ∧ switched.layout (base i) = 0 ∧
+    Entry.FromTable c g true 1 i j switched.layout ∧
     Entry.Cell c g true 1 0 i j ∧ value switched 0 64 i j = 4096 ∧
     nv90 switched 64 256 0 i j = 8192 ∧ nv100 switched 64 256 0 i j = 8192
 
 set_option maxRecDepth 8192 in
 theorem switchCase {c : Attention.Raw.Code} (ok : Entry.Whole c) : Switch c := by
-  obtain ⟨grid,_,g,hg,_,cells⟩ := ok
+  obtain ⟨grid,_,g,hg,steps,cells⟩ := ok
   refine ⟨switchPre.1,switchPre.2,g,hg,?_⟩
   intro i j hi
   have idx : switched.layout i = 1 := by change i.val/128 = 1; omega
@@ -320,7 +321,9 @@ theorem switchCase {c : Attention.Raw.Code} (ok : Entry.Whole c) : Switch c := b
     change i.val/128*128/128 = 1; omega
   have first : switched.layout (base i) = 0 := by change i.val/256*256/128 = 0; omega
   obtain ⟨a,b⟩ := upstream switched 1 64 i j head (by decide)
-  refine ⟨idx,first,cells 1 (by simp) true 0 i j (by decide) i.isLt j.isLt,?_⟩
+  have run := Entry.fromTable (i:=i) (j:=j) (m:=1) steps (by simp) true switched.layout
+    i.isLt j.isLt (by change switched.layout (base i) < 4; rw [first]; decide)
+  refine ⟨idx,first,run,cells 1 (by simp) true 0 i j (by decide) i.isLt j.isLt,?_⟩
   rw [projected switched 0 64 i j grid.2.1,idx,a,b,switchDot,switchDot]
   norm_num
 
@@ -331,22 +334,25 @@ def Routing (code : Attention.Raw.Code) :=
   ∃ g, Entry.graph code = some g ∧ ∀ m, m ∈ [1,8,11] →
     ∀ (i : Fin (256*m)) (j : Fin 4096) (l : ℕ → ℕ) (e r : Fin 4),
       l (base i) = e.val → l i = r.val →
+      Entry.FromTable code g true m i j l ∧
       Entry.Cell code g true m e.val i j ∧
       ((∀ a : Input 4, a.layout = l → value a e 64 i j = ideal a r 64 i j) ↔ e = r) ∧
       (let a := { switched with layout := l }
        value a e 64 i j = 4096*((e.val:ℝ)+1) ∧ ideal a r 64 i j = 4096*((r.val:ℝ)+1))
 
 theorem routing {code : Attention.Raw.Code} (ok : Entry.Whole code) : Routing code := by
-  obtain ⟨grid,_,g,hg,_,cells⟩ := ok
+  obtain ⟨grid,_,g,hg,steps,cells⟩ := ok
   refine ⟨g,hg,?_⟩
-  intro m hm i j l e r _ row
+  intro m hm i j l e r head row
   have valid : l i ≠ 0xffffffff := by rw [row]; omega
   let a := { switched with layout := l }
   have hit : value a e 64 i j = 4096*((e.val:ℝ)+1) := by
     rw [projected a e 64 i j grid.2.1,ite_eq_right valid]
     exact switchDot e 0 j
   have ref : ideal a r 64 i j = 4096*((r.val:ℝ)+1) := switchDot r 0 j
-  refine ⟨cells m hm true e.val i j e.isLt i.isLt j.isLt,⟨?_,?_⟩,hit,ref⟩
+  have run := Entry.fromTable steps hm true l i.isLt j.isLt
+    (show l (base i) < 4 by rw [head]; exact e.isLt)
+  refine ⟨run,cells m hm true e.val i j e.isLt i.isLt j.isLt,⟨?_,?_⟩,hit,ref⟩
   · intro good
     have eq := good a rfl
     rw [hit,ref] at eq
@@ -370,6 +376,7 @@ def Audited (c : Attention.Raw.Code) (a : Array Nat) (bad : List Nat) (m : Nat) 
   a.size = 256*m ∧ ∃ g, Entry.graph c = some g ∧
     ∀ (i : Fin (256*m)) (j : Fin 4096), lookup a i ≠ 0xffffffff →
     ∃ e r : Fin 4, lookup a (base i) = e.val ∧ lookup a i = r.val ∧
+      Entry.FromTable c g true m i j (lookup a) ∧
       Entry.Cell c g true m e.val i j ∧
       ((∀ z : Input 4, z.layout = lookup a → value z e 64 i j = ideal z r 64 i j) ↔ i.val ∉ bad) ∧
       (let z := {switched with layout := lookup a}
@@ -387,8 +394,8 @@ theorem audited {c a bad m} (proof : Routing c) (h : audit a bad m = true) :
   have entry := valid _ hsize
   let e : Fin 4 := ⟨_,entry.2⟩
   let r : Fin 4 := ⟨_,entry.1.resolve_left active⟩
-  obtain ⟨cell,iff,vals⟩ := rule m hm i j (lookup a) e r rfl rfl
-  refine ⟨e,r,rfl,rfl,cell,iff.trans ?_,vals⟩
+  obtain ⟨run,cell,iff,vals⟩ := rule m hm i j (lookup a) e r rfl rfl
+  refine ⟨e,r,rfl,rfl,run,cell,iff.trans ?_,vals⟩
   rw [← report]
   simp only [List.mem_filter,List.mem_range,hsize,Bool.and_eq_true,bne_iff_ne,
     active,ne_eq,not_false_eq_true,true_and,not_not]

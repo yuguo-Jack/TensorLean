@@ -195,7 +195,7 @@ theorem disagree {code : Attention.Raw.Code} (ok : Entry.Whole code) :
   refine ⟨sw,?_⟩
   intro i j hi y close
   obtain ⟨_,_,_,_,cells⟩ := sw
-  obtain ⟨_,_,_,head,n90,n100⟩ := cells i j hi
+  obtain ⟨_,_,_,_,head,n90,n100⟩ := cells i j hi
   have group : (magnitude active).blockGroup i = (1:Fin 4).val := by
     change active.blockGroup i = _
     have small : i.val/128*128 < 256 := by omega

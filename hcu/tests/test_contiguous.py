@@ -132,6 +132,31 @@ theorem result :
 #print axioms _root_.result
 """)
 
+    def test_label_request(self):
+        check_lean("""import Hcu.Check.GridEntry
+open Hcu.Contiguous.Entry Hcu.Attention.Raw
+def sg (n : Nat) := put (put (both {} 44 layout) 46 n) 47 0x20000
+def readReq (n imm v wait barrier tr : Nat) :=
+  issue (sg n) (0x7e140280+v) (two (0xe0501000+imm) 0x800bfa0a) wait barrier tr
+def atOffset (n imm v : Nat) :=
+  readReq n imm v 0xbf8c0f70 0xbf8a0000 0x7ec005fa
+def tableRead (q : Option Request) :=
+  q.bind fun r => memory 1 (fun i => if i < 128 then 3 else 1) r.addr
+theorem result :
+    atOffset 4 0 0 = some ⟨layout,250,96⟩ ∧
+    tableRead (atOffset 1024 508 0) = some 3 ∧
+    tableRead (atOffset 1024 508 4) = some 1 ∧
+    tableRead (atOffset 1024 1020 0) = some 1 ∧
+    tableRead (atOffset 1028 1024 0) = none ∧
+    atOffset 1024 1024 0 = none ∧ atOffset 1024 2 0 = none ∧
+    atOffset 3 0 0 = none ∧ memory 1 id (layout-4) = none ∧
+    memory 1 id (layout+2) = none ∧
+    readReq 4 0 0 0xbf8c0f71 0xbf8a0000 0x7ec005fa = none ∧
+    readReq 4 0 0 0xbf8c0f70 0xbf800000 0x7ec005fa = none ∧
+    readReq 4 0 0 0xbf8c0f70 0xbf8a0000 0x7ec005fb = none := by decide +kernel
+#print axioms _root_.result
+""")
+
     def test_expert_selection(self):
         from pathlib import Path
         import json

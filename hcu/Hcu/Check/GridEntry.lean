@@ -212,13 +212,15 @@ def macros (c : Code) :=
     0x8e448126,two 0xd285000a 0x20e44,0x33f81509,0x69f9f890,
     0x8e448126,two 0xd285000a 0x20e44,0x33fa1512,0x69fbfa90]
 
--- Each invocation models a single wave in a physical block. `expert`
--- is the value stored at the selected head of the layout vector.
-def run (c : Code) (g : Sync.Graph) (ext : Bool) (m b wave expert : Nat) : Except Nat File := do
-  let mut f := put (both {} 0 args) 2 b
-  let mut pc := 0
+-- Stop on the first visit to the requested PC. The label fetch is a
+-- separate transition. Neither segment can silently cross that fetch.
+def segment (c : Code) (g : Sync.Graph) (ext : Bool) (m wave start stop : Nat)
+    (initial : File) : Except Nat File := do
+  let mut f := initial
+  let mut pc := start
   for _ in [:474] do
-    if pc == 474 then return f
+    if pc == stop then return f
+    if pc == 226 || pc ≥ 474 then throw pc
     let some word := c[pc]? | throw pc
     let hi := word/65536%65536
     if Raw.branch (word%radix) then
@@ -258,13 +260,6 @@ def run (c : Code) (g : Sync.Graph) (ext : Bool) (m b wave expert : Nat) : Excep
         let some (q,r) := divAt f 57 d | throw pc
         f := put (put f 2 q) 3 r
         pc := 216
-      | 226 =>
-        let some p := pair f 44 | throw pc
-        let some limit := rd f 46 | throw pc
-        if p < layout || p+4 > layout+4*(256*m) || limit < 4 ||
-            rd f 47 != some 0x20000 then throw pc
-        f := put {f with groupAddr := p, sync := f.sync+1} 96 expert
-        pc := 231
       | 231 => pc := 291
       | 312 => pc := 348
       | 463 =>
@@ -275,6 +270,106 @@ def run (c : Code) (g : Sync.Graph) (ext : Bool) (m b wave expert : Nat) : Excep
         f := next
         pc := pc+1
   throw pc
+
+-- PC 226 writes a uniform inline constant to a VGPR. Decode the
+-- following OFFEN load independently of the fixed-word image check.
+-- A completed request carries its byte address, VGPR destination and
+-- the SGPR selected by readfirstlane. The only supported wait drains
+-- VM entirely and the barrier must occur before the transfer.
+structure Request where
+  addr : Nat
+  vgpr : Nat
+  sgpr : Nat
+  deriving Repr, DecidableEq
+
+def issue (f : File) (mov buf wait barrier transfer : Nat) : Option Request := do
+  let v := mov/2^17%256
+  let a := mov%512
+  guard (mov == 0x7e000200 + v*2^17 + a && 128 ≤ a && a ≤ 192)
+  let lo := buf%radix
+  let hi := buf/radix-1
+  let dst := hi/256%256
+  let s := hi/65536%32*4
+  guard (buf ≥ radix && lo/4096 == 0xe0501 && hi/2^21 == 1024 && hi%256 == v)
+  let base ← pair f s
+  let limit ← rd f (s+2)
+  let offset := (a-128)+lo%4096
+  let p := base+offset
+  guard (offset+4 ≤ limit && rd f (s+3) == some 0x20000 && p%4 == 0)
+  let out := transfer/2^17%256
+  guard (wait == 0xbf8c0f70 && barrier == 0xbf8a0000 && out < 102 &&
+    transfer == 0x7e000500 + out*2^17 + dst)
+  return ⟨p,dst,out⟩
+
+def request (c : Code) (f : File) (m : Nat) : Option Request := do
+  let q ← issue f (← c[226]?) (← c[227]?) (← c[228]?) (← c[229]?) (← c[230]?)
+  guard (layout ≤ q.addr && q.addr+4 ≤ layout+4*(256*m))
+  return q
+
+abbrev Memory := Nat → Option Nat
+
+-- An unmapped or unaligned dword cannot supply a default label.
+def memory (m : Nat) (rows : Nat → Nat) (p : Nat) : Option Nat :=
+  if layout ≤ p ∧ p+4 ≤ layout+4*(256*m) ∧ p%4 = 0 then
+    some (rows ((p-layout)/4))
+  else none
+
+theorem readRow {m i : Nat} (rows : Nat → Nat) (bound : i < 256*m) :
+    memory m rows (layout+4*i) = some (rows i) := by
+  unfold memory
+  split
+  · rw [show (layout+4*i-layout)/4 = i by omega]
+  · unfold layout at *; omega
+
+def resume (c : Code) (g : Sync.Graph) (ext : Bool) (m wave : Nat)
+    (f : File) (q : Request) (response : Option Nat) : Except Nat File :=
+  match response with
+  | none => .error 227
+  | some d =>
+    if d ≥ radix then .error 227 else
+    let v := readFirst (-1) (fun _ => d)
+    match v with
+    | none => .error 230
+    | some x =>
+      match segment c g ext m wave 231 474 (put {f with sync := f.sync+1} q.sgpr x) with
+      | .ok z => .ok {z with groupAddr := q.addr}
+      | .error pc => .error pc
+
+def runWith (c : Code) (g : Sync.Graph) (ext : Bool) (m b wave : Nat)
+    (mem : Memory) : Except Nat File :=
+  match segment c g ext m wave 0 226 (put (both {} 0 args) 2 b) with
+  | .error pc => .error pc
+  | .ok f =>
+    match request c f m with
+    | none => .error 226
+    | some q => resume c g ext m wave f q (mem q.addr)
+
+-- Enumerate the four possible responses once. Lift to an arbitrary row
+-- table by substitution at the address actually requested by the wave.
+def run (c : Code) (g : Sync.Graph) (ext : Bool) (m b wave expert : Nat) :=
+  runWith c g ext m b wave (fun _ => some expert)
+
+theorem substituted {c g ext m b w e f} (h : run c g ext m b w e = .ok f)
+    {mem : Memory} (same : mem f.groupAddr = some e) :
+    runWith c g ext m b w mem = .ok f := by
+  unfold run runWith at h
+  unfold runWith
+  split at h
+  · contradiction
+  next pre _ =>
+    split at h
+    · contradiction
+    next q _ =>
+      have addr : f.groupAddr = q.addr := by
+        simp only [resume,first] at h
+        split at h
+        · contradiction
+        split at h
+        · cases h; rfl
+        · contradiction
+      rw [addr] at same
+      rw [same]
+      exact h
 
 def aStart (e x : Nat) := weight+2*4096*(4096*e+256*x)
 def bStart (y : Nat) := token+2*4096*(256*y)
@@ -471,6 +566,76 @@ def Whole (c : Code) :=
 theorem certify {c} (ok : check c = true) (grid : Grid c 64) : Whole c := by
   obtain ⟨flags,g,graph,h⟩ := launched ok
   exact ⟨grid,flags,g,graph,complete h grid,fun _ hm ext _ _ _ => cell h grid hm ext⟩
+
+-- Every producer and consumer in this workgroup uses the same
+-- immutable m_indices backing. The final file is exactly the one
+-- used by Prepared, so fetch/store and finish refer to this run.
+def FromTable (c : Code) (g : Sync.Graph) (ext : Bool)
+    (m i j : Nat) (rows : Nat → Nat) :=
+  let b := block m (i/256) (j/256)
+  let p := layout+4*(i/256*256)
+  let e := rows (i/256*256)
+  ∀ w, w < 12 → ∃ f,
+    runWith c g ext m b w (memory m rows) = .ok f ∧
+    Prepared c g ext m b w e f ∧ f.groupAddr = p ∧
+    memory m rows p = rd f 96 ∧ rd f 96 = some e ∧
+    finish c f = some {expected w 64 with barriers := #[229] ++ (expected w 64).barriers}
+
+theorem fromTable {c g m i j} (ok : Complete c g) (hm : m ∈ [1,8,11]) (ext : Bool)
+    (rows : Nat → Nat) (hi : i < 256*m) (hj : j < 4096) (he : rows (i/256*256) < 4) :
+    FromTable c g ext m i j rows := by
+  intro w hw
+  obtain ⟨hb,_,hy⟩ := onto (m:=m) (i:=i/256) (j:=j/256) (by omega) (by omega)
+  obtain ⟨f,ready,done⟩ := ok m hm ext _ w _ hb hw he
+  have postcond := readBack ready.2
+  simp only [post,Bool.and_eq_true,beq_iff_eq] at postcond
+  have addr : f.groupAddr = layout+4*(i/256*256) := by rw [postcond.1.2,hy]; omega
+  have hit := readRow (i:=i/256*256) (m:=m) rows (by omega)
+  exact ⟨f,substituted ready.1 (by rw [addr]; exact hit),ready,addr,
+    hit.trans postcond.2.symm,postcond.2,done⟩
+
+-- The two existential witnesses for an operand and for the row load
+-- cannot choose different register files for the same dynamic wave.
+theorem unique {c g ext m b w e f z}
+    (one : Prepared c g ext m b w e f) (two : Prepared c g ext m b w e z) :
+    f = z := Except.ok.inj (one.1.symm.trans two.1)
+
+#print axioms fromTable
+#print axioms unique
+
+def Reading (c : Code) :=
+  ∃ g, graph c = some g ∧ ∀ m, m ∈ [1,8,11] → ∀ ext i j rows,
+    i < 256*m → j < 4096 → (rows : Nat → Nat) (i/256*256) < 4 →
+    FromTable c g ext m i j rows ∧ Cell c g ext m (rows (i/256*256)) i j
+
+theorem reading {c} (ok : Whole c) : Reading c := by
+  obtain ⟨_,_,g,hg,steps,cells⟩ := ok
+  refine ⟨g,hg,?_⟩
+  intro m hm ext i j rows hi hj he
+  exact ⟨fromTable steps hm ext rows hi hj he,cells m hm ext _ i j he hi hj⟩
+
+#print axioms reading
+
+-- Bypass the image guard in these mutations. A four-byte displacement
+-- must still execute and pick expert 1 from the supplied table. An
+-- unaligned/OOB access or a broken register or wait link must fail.
+def probe (c : Code) : Option (Nat × Nat × Nat) := do
+  let g ← graph c
+  let f ← (runWith c g true 1 0 7 (memory 1 (fun i => i%4))).toOption
+  return (f.groupAddr, ← rd f 96, ← pair f 44)
+
+def labelEdits (c : Code) : Bool :=
+  let moved := some (layout+4,1,aStart 1 0-16)
+  probe c == some (layout,0,aStart 0 0-16) &&
+  probe (c.set! 226 0x7e140284) == moved &&
+  probe (c.set! 227 (two 0xe0501004 0x800bfa0a)) == moved &&
+  probe (c.set! 227 (two 0xe0501001 0x800bfa0a)) == none &&
+  probe (c.set! 227 (two 0xe0501400 0x800bfa0a)) == none &&
+  probe (c.set! 227 (two 0xe0501000 0x800bfa0b)) == none &&
+  probe (c.set! 227 (two 0xe0501000 0x800bfb0a)) == none &&
+  probe (c.set! 228 0xbf800000) == none &&
+  probe (c.set! 229 0xbf800000) == none &&
+  probe (c.set! 230 0x7ec005fb) == none
 
 -- Replace one scalar instruction at a time, preserving instruction
 -- length. This deliberately bypasses the fixed-word guards: rejection
