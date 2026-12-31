@@ -498,11 +498,12 @@ def chain_source():
     scheduled = (root / "ScheduledDot.lean").read_text(encoding="utf8")
     log_stat = (root / "LogStatistic.lean").read_text(encoding="utf8")
     gradient = (root / "ScheduledGradient.lean").read_text(encoding="utf8")
-    return ("import Hcu.Check.NormalPath\nimport Hcu.Check.DeltaUse\nimport Mathlib.Tactic.Linarith\n"
+    probability = (root / "QueryProbability.lean").read_text(encoding="utf8")
+    return ("import Hcu.Check.NormalPath\nimport Hcu.Check.QBias\nimport Mathlib.Tactic.Linarith\n"
             "import Hcu.Check.OutputGrid\nimport Reconstruct.Numerics.StandardModel\n"
             "import Spec.Numerics.FloatFormat\nimport Hcu.Check.CausalTail\n" + fold_source() + "\n"
             + re.sub(r"^import .*?$", "", dot, flags=re.M) + "\n" + chain + "\n" + transfer + "\n" + wide + "\n" + tree + "\n" + handoff
-            + "\n" + word + "\n" + scheduled + "\n" + log_stat + "\n" + gradient)
+            + "\n" + word + "\n" + scheduled + "\n" + log_stat + "\n" + gradient + "\n" + probability)
 
 
 def loading(rows, record):
@@ -571,6 +572,7 @@ def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
         "import Hcu.Check.QueryStats",
         "import Hcu.Check.KVStats",
         "import Hcu.Check.DeltaUse",
+        "import Hcu.Check.QBias",
         "import Hcu.Check.StoreJoin",
         "import Hcu.Check.LSE",
         "import Hcu.Check.Wide",
@@ -968,6 +970,19 @@ def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
                     scalar_proof = "(QueryStats.Scalar.formed hQS.2)"
                     terms.extend([query_proof, "QueryStats.mistake hQS.1", scalar_proof,
                                   f"QueryStats.Scalar.addressed {query_proof} {scalar_proof}"])
+                    qbias_args = f"code{i} paths{i} {label} asyncRegs{i}"
+                    qfault_args = f"code{i} program{i} paths{i} {label} asyncRegs{i}"
+                    goals.append(f"(QBias.accepts QBias.standard {qbias_args} && QBias.mutation {qfault_args})")
+                    pattern = f"⟨{pattern},hQBias⟩"
+                    safe = f"(QueueAge.certify (Eq.mpr (Bool.and_eq_true _ _) hq{i})).1"
+                    qbias = (f"QBias.certify hQBias.1 hm{i}.1 {safe} "
+                             f"(QueryStats.Scalar.addressed {query_proof} {scalar_proof})")
+                    variant = f"QBias.fault hQBias.2 {safe}"
+                    claims.extend([f"QBias.Delivered QBias.standard code{i} paths{i}", f"QBias.Fault {qfault_args}"])
+                    terms.extend([qbias, variant])
+                    if upstream and dot_root is not None:
+                        claims.append(f"QueryProbability.Fault code{i} program{i} paths{i}")
+                        terms.append(f"QueryProbability.fault ({qbias}) ({variant})")
                     goals.append(f"MaskOperands.delta code{i} {label}")
                     pattern = f"⟨{pattern},hchange{i}⟩"
                     claims.append(f"MaskOperands.Difference code{i}")
@@ -1004,7 +1019,8 @@ def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
                         claims.append(f"LogStatistic.Fault code{i}")
                         terms.append(f"LogStatistic.fault hnorm{i}")
                         claims.append(f"LogStatistic.Schedule code{i}")
-                        terms.append(f"LogStatistic.scheduled {stat_proof} (NormalPath.certify hnorm{i})")
+                        log_schedule = f"LogStatistic.scheduled {stat_proof} (NormalPath.certify hnorm{i})"
+                        terms.append(log_schedule)
                     grid_fwd = f"OutputGrid.forward ({workgroup}) ({cell_proof})"
                     output_group, output_code = name, f"code{i}"
                     claims.extend([f"OutputGrid.Forward {cell} {name}", f"OutputGrid.FullO code{i} {name}"])
@@ -1118,8 +1134,13 @@ def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
                                      f"{checked} (DeltaUse.allUses {operands}) (Wide.certify hWide.1) hwideTree")
                         claims.append(f"ScheduledGradient.Schedule {output_code} {output_group} "
                                       f"{use_args} wideCode wideTrees")
-                        terms.append(f"ScheduledGradient.schedule (ScheduledDot.schedule ({grid_link}) "
-                                     f"(Wide.certify hWide.1) hwideTree) (DeltaUse.allUses {operands})")
+                        grad_schedule = (f"ScheduledGradient.schedule (ScheduledDot.schedule ({grid_link}) "
+                                         f"(Wide.certify hWide.1) hwideTree) (DeltaUse.allUses {operands})")
+                        terms.append(grad_schedule)
+                        if query:
+                            claims.append(f"QueryProbability.Schedule {output_code} {output_group} "
+                                          f"code{j} program{j} paths{j} wideCode wideTrees")
+                            terms.append(f"QueryProbability.schedule ({log_schedule}) ({grad_schedule}) ({qbias})")
                     claims.append("ScheduledDot.Fault wideCode wideTrees")
                     terms.append("ScheduledDot.fault (Wide.certify hWide.1) hwideTree")
                     claims.append(f"Wide.Transfer {tail} wideCode wideTrees")
@@ -1237,7 +1258,10 @@ def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
             query_statistics=dict(lse_pc=[638, 651, 2529, 2542], dot_pc=[664, 665, 2555, 2556],
                                   heads=2, lse_rows=129, dot_rows=256, readers_per_row=4,
                                   scalar_replay=True, scheduled_writers=bool(wide_dot),
-                                  wrong_row_if_pc651_offset_zero=64),
+                                  wrong_row_if_pc651_offset_zero=64, bias_inputs=64,
+                                  checked_waits_and_vcc=True, changed_sign_pc=706, changed_fma=1035,
+                                  sign_separation=bool(upstream and dot_root is not None),
+                                  scheduled_probability=bool(upstream and wide_dot)),
             causal_lse=dict(store_pc=1635, scalar_branches=[1574, 1577, 1583, 1589, 1592, 1598],
                             gate_pc=1616, cndmask_sources=[1496, 1536], fp32_coordinates=258,
                             unique_writers=True, bytes=1032, shared_forward_history=True,

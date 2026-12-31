@@ -110,6 +110,8 @@ def main():
             "LogStatistic.rounded", "LogStatistic.evaluation", "LogStatistic.compare", "LogStatistic.distinguish",
             "LogStatistic.post", "LogStatistic.causal", "LogStatistic.reference", "LogStatistic.against",
             "LogStatistic.scheduled", "LogStatistic.margin", "LogStatistic.fault",
+            "QueryProbability.probability", "QueryProbability.separate", "QueryProbability.fault",
+            "QueryProbability.schedule",
             "ScheduledGradient.arithmetic", "ScheduledGradient.lookup", "ScheduledGradient.accuracy",
             "ScheduledGradient.used", "ScheduledGradient.schedule", "ScheduledGradient.distinct",
             "ScheduledGradient.contrast", "ScheduledGradient.fault",

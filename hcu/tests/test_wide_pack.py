@@ -4,6 +4,38 @@ from hcu_verify.pipeline import check_lean
 
 
 class WidePackTest(unittest.TestCase):
+    def test_query_lse_sign_and_dominance(self):
+        check_lean("""import Hcu.Check.QBias
+open Hcu.Attention Hcu.Attention.QBias
+def original : Raw.Code :=
+  let c := Array.replicate 780 0xbf800000
+  let d := c.set! 701 (Raw.two 0xbe8d00ff 0xff800000)
+  let e := d.set! 706 (Raw.two 0x0a1008ff 0xbfb8aa3b)
+  let f := e.set! 710 0x7c9a080d
+  (f.set! 717 0x01841109).set! 778 0x7f8603c2
+def lo := QueryStats.lower
+#guard QBias.encoded scaleWord original lo
+#guard !QBias.encoded scaleWord (QBias.edit original) lo
+#guard QBias.encoded (changed lo) (QBias.edit original) lo
+#guard !QBias.encoded scaleWord (original.set! 710 0x7c9a0a0d) lo
+#guard !QBias.encoded scaleWord (original.set! 717 0x01841108) lo
+#guard !QBias.encoded scaleWord (original.set! 778 0x7f8603c4) lo
+def parents : CausalSource.Pred := #[[],[0],[1],[2]]
+def code : Raw.Code := #[0xbf800000,0x7c9a080d,0xbf800000,0x01841109]
+def flag : Link := ⟨1,3,106⟩
+#guard QBias.link code parents flag
+#guard !QBias.link (code.set! 2 0x7c9a0a0d) parents flag
+#guard !QBias.link code (parents.set! 3 [0,2]) flag
+def branch : CausalSource.Pred := (Array.replicate 660 []).set! 639 [638,636]
+#guard CausalSource.pred (QBias.window lo branch) 639 == [638]
+#guard CausalSource.pred (QBias.window QueryStats.upper branch) 639 == [638,636]
+theorem result : QueryStats.enabled ⟨true,false⟩ 0 = true ∧
+    QueryStats.enabled ⟨true,false⟩ 1 = false ∧
+    WaveMachine.qLive 0 true false = true ∧ WaveMachine.qLive 1 true false = false ∧
+    scaleWord ^^^ changed lo = 0x80000000 := by decide +kernel
+#print axioms result
+""")
+
     def test_statistics_wait_and_routing(self):
         check_lean("""import Hcu.Check.DeltaUse
 open Hcu.Attention

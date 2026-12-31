@@ -190,6 +190,11 @@ def main():
                         and (readers["lse_rows"], readers["dot_rows"]) == (129,256)
                         and readers["wrong_row_if_pc651_offset_zero"] == 64):
                     raise SystemExit("missing dQ proof of row statistics or displacement fault")
+                if not (readers["checked_waits_and_vcc"] and readers["bias_inputs"] == 64
+                        and (readers["changed_sign_pc"], readers["changed_fma"]) == (706, 1035)
+                        and readers["sign_separation"] == args.upstream
+                        and readers["scheduled_probability"] == args.upstream):
+                    raise SystemExit("missing dQ LSE propagation or sign fault")
             results["attention"]["private"] = private
     if args.upstream and args.deepgemm:
         bounds = target / "bounds"

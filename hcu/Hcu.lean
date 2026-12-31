@@ -57,6 +57,7 @@ import Hcu.Check.NormalPath
 import Hcu.Check.QueryStats
 import Hcu.Check.KVStats
 import Hcu.Check.DeltaUse
+import Hcu.Check.QBias
 import Hcu.Check.Counterexamples
 import Hcu.Check.ReductionInput
 import Hcu.Check.LSE
