@@ -557,7 +557,7 @@ def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
         "import Hcu.Check.DynamicChain",
         "import Hcu.Check.Accumulator",
         "import Hcu.Check.StoreValue",
-        "import Hcu.Check.StoreCell",
+        "import Hcu.Check.StoreMask",
         "import Hcu.Check.StoreJoin",
         "import Hcu.Check.LSE",
         "import Hcu.Check.Wide",
@@ -904,6 +904,24 @@ def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
                          f"(CausalGrid.certify hj{i}.1 (CausalGrad.certify hg{i}.1 hm{i}.1 "
                          f"(WidePack.certify hp{i}.1))) ({payload_proof}) (by simp)")
             terms.append(cell_proof)
+            if key in (fwd, dq, dkv):
+                mask = f"code{i} {kind} {name}"
+                goals.append(f"(StoreMask.check {mask} && StoreMask.erase {mask})")
+                pattern = f"⟨{pattern},hspan{i}⟩"
+                claims.append(f"StoreMask.erase {mask} = true")
+                terms.append(f"hspan{i}.2")
+                if key == fwd:
+                    claims.append(f"StoreMask.Output {cell}")
+                    cell_proof = (f"StoreMask.output hspan{i}.1 (CausalPath.certify hpath{i}.1) "
+                                  f"({tail_proof}) ({payload_proof})")
+                    terms.append(cell_proof)
+                else:
+                    arms = f"CausalGrad.certify hg{i}.1 hm{i}.1 (WidePack.certify hp{i}.1)"
+                    grid = f"CausalGrid.certify hj{i}.1 ({arms})"
+                    final = (f"FinalCell.certify (q := {is_q}) (CausalPath.certify hpath{i}.1) "
+                             f"({loop}) ({arms}) ({grid}) ({payload_proof}) (by simp) (by simp)")
+                    claims.append(f"StoreMask.Gradients {cell} {name} {is_q}")
+                    terms.append(f"StoreMask.gradients (q := {is_q}) hspan{i}.1 ({grid}) ({final})")
             cells[key] = (cell, cell_proof)
     require(len(wide_packing) == 3, "missing causal BF16 packing proof")
     ids = [sorted(data).index(key) for key in dense_keys]
@@ -945,8 +963,8 @@ def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
         claims.append("DotGrid.Safe true wideCode")
         terms.append("DotGrid.safe (w := true) (c := wideCode) (Wide.certify hWide.1).1")
         cell, cell_proof = cells[fwd]
-        claims.append(f"StoreCell.ToWide {cell} wideCode")
-        terms.append(f"StoreCell.wide ({cell_proof}) (Wide.certify hWide.1).1")
+        claims.append(f"StoreMask.ToWide {cell} wideCode")
+        terms.append(f"StoreMask.wide ({cell_proof}) (Wide.certify hWide.1).1")
         if upstream:
             claims.append("Wide.Value wideCode widePairs")
             terms.append("Wide.value (Wide.certify hWide.1)")
@@ -1062,11 +1080,14 @@ def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
         ),
         store_cells=dict(
             functions=len(cells), dense_coordinates=4*128*2*64, causal_coordinates=4*129*2*128,
+            causal_mask_paths=16+64+64, causal_exec_edits=1+4+4,
+            causal_gradient_last_issues=3*129*2*128, causal_double_issues=2*64*2*128,
             dense_dot_reads=128*2*64 if dot_root is not None else 0,
             causal_dot_reads=129*2*128 if wide_dot else 0,
             requires=("Dense raw Entry choices, causal completed counter traces, SCC/EXEC "
-                      "for normalization, enabled lane and local ISA semantics. Last writer "
-                      "under per-thread order. Dot handoff assumes the two stored halves "
+                      "for normalization, dense enabled lane, causal row mask at gate and local ISA semantics. Last issued "
+                      "causal gradient store follows from the completed history. Device "
+                      "visibility still requires per-thread order. Dot handoff assumes the two stored halves "
                       "are visible. No conclusion on numerical accuracy of the recurrence."),
         ),
         stored_accumulators=dict(

@@ -102,6 +102,43 @@ theorem result :
 #print axioms result
 """)
 
+    def test_latest_dynamic_gradient(self):
+        check_lean("""import Hcu.Check.FinalCell
+open Hcu.Attention
+open Hcu.Attention.FinalCell
+def aliasPC (i : Nat) := i = 10 ∨ i = 15
+def image : Raw.Code := (Array.replicate 16 0).set! 15 (Raw.two 0xdc708000 0x7f0d01)
+def data : DynamicChain.Wave (BitVec 32) :=
+  fun lane pre r _ => if lane = 4 ∧ r = 13 ∧ pre = [10,0] then 0xcafe0001 else 0xdead0002
+theorem result :
+    latest aliasPC [21,15,10,0] = some (15,[10,0]) ∧
+    latest aliasPC [21,10,15,0] = some (10,[15,0]) ∧
+    latest aliasPC [21,15,10,15,0] = some (15,[10,15,0]) ∧
+    latest aliasPC [21,11,0] = none ∧
+    read image aliasPC data 4 1 [21,15,10,0] = some 0xcafe ∧
+    read image aliasPC data 4 1 [21,15,10,15,0] = some 0xdead ∧
+    read image aliasPC data 4 0 [21,15,10,0] = some 1 := by
+  simp [FinalCell.read,latest,aliasPC]
+  decide +kernel
+#print axioms result
+""")
+
+    def test_store_exec_window(self):
+        check_lean("""import Hcu.Check.StoreMask
+open Hcu.Attention
+open Hcu.Attention.StoreMask
+def graph : Sync.Graph := #[.edge 1 1, .edge 2 4, .edge 3 3, .edge 4 4, .halt]
+def code : Raw.Code := #[0xbf800000,0xbf880002,0x80050001,0xdc708000,0xbf810000]
+theorem result :
+    span code graph 1 3 = true ∧ span code graph 3 3 = false ∧
+    span (code.set! 2 0xbefe0106) graph 1 3 = false ∧
+    span (code.set! 2 0xbe802000) graph 1 3 = false ∧
+    span code (graph.set! 0 (.edge 1 3)) 1 3 = false ∧
+    span code (graph.set! 1 (.edge 2 3)) 1 3 = false ∧
+    check #[] .out [] = false := by decide +kernel
+#print axioms result
+""")
+
     def test_output_half_trace_edges_and_store_log(self):
         check_lean("""import Hcu.Check.StoreCell
 open Hcu.Attention
