@@ -57,4 +57,37 @@ def size (n : Nat) := 5+167*n
 
 def stream (n : Nat) := ((List.range (size n)).map fun q => word (event q)).toArray
 
+
+-- At each scalar write or comparison affecting the B descriptor, save
+-- the number of preceding vector events, the executed PC and its word.
+abbrev Update := Nat × Nat × Nat
+
+def touchesB (row : Nat) :=
+  [0x80306430,0x82318031,0x80858105,0xbf058105,0xbf058205,
+   0xbeb20280,0xbee40280].contains row
+
+def start (cohort g : Nat) :=
+  if g = 0 then 692 else 806+363*cohort+181*((g-1)%2)
+
+def changeAt (cohort g j : Nat) : Update :=
+  let pc := start cohort g
+  if j = 5 then (5+167*g,pc+74,0x80858105)
+  else
+    let q := if g = 0 then 5 else 5+167*(g-1)+101
+    let w := match j with
+      | 0 => 0x80306430
+      | 1 => 0x82318031
+      | 2 => if g = 0 then 0xbf058105 else 0xbf058205
+      | 3 => 0xbeb20280
+      | _ => 0xbee40280
+    (q,pc+j,w)
+
+def changeIndex (k : Nat) :=
+  if k < 5 then (0,k) else (1+(k-5)/6,(k-5)%6)
+
+def updates (w n : Nat) : Array Update :=
+  ((List.range (5+6*n)).map fun k =>
+    let (g,j) := changeIndex k
+    changeAt (w/4) g j).toArray
+
 end Hcu.Contiguous.Port

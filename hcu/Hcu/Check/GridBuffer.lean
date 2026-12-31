@@ -1,0 +1,353 @@
+import Hcu.Check.GridFold
+
+namespace Hcu.Contiguous.GridBuffer
+open Attention Raw Feed
+open Entry (rd scalar bStart sourceB)
+
+-- Restrict the live scalar state at each B load to the descriptor,
+-- the signed remaining-count comparison and the byte increment.
+structure State where
+  base : Nat
+  bound : Nat
+  format : Nat
+  remain : Nat
+  incr : Nat
+  deriving DecidableEq, Repr
+
+def file (d : State) : Entry.File :=
+  let f := Entry.both {} 48 d.base
+  Entry.put (Entry.put (Entry.put (Entry.put f 50 d.bound) 51 d.format) 5 d.remain) 100 d.incr
+
+def read (f : Entry.File) : Option State := do
+  return ⟨← Entry.pair f 48,← rd f 50,← rd f 51,← rd f 5,← rd f 100⟩
+
+def initial (f : Entry.File) : Option State := do
+  return ⟨← Entry.pair f 48,← rd f 50,← rd f 51,(← rd f 23)/64,← rd f 100⟩
+
+-- g=0 is the prologue. The following four loop bodies alternate
+-- pages in two cohorts. The final speculative load still executes.
+open Port (start)
+
+def advance (c : Code) (cohort g : Nat) (d : State) : Option State := do
+  let pc := start cohort g
+  let mut f := file d
+  for i in [pc:pc+5] do
+    let w ← c[i]?
+    if w/65536 == 0xbf05 then
+      let x ← Entry.src f (w%256) 0
+      let y ← Entry.src f (w/256%256) 0
+      f := {f with scc := decide ((BitVec.ofNat 32 x).toInt ≤ (BitVec.ofNat 32 y).toInt)}
+    else
+      f ← scalar f false 0 w
+  if g != 0 then f ← scalar f false 0 (← c[pc+74]?)
+  read f
+
+def model (m y g : Nat) : State :=
+  ⟨bStart y-16+0x50000000*radix+128*min g 64,
+   if g < 64 then 2*(256*m-256*y) else 0,0x20000,
+   64-(g-1),if g < 64 then 128 else 0⟩
+
+def replay (c : Code) (cohort : Nat) (f : Entry.File) : Nat → Option State
+  | 0 => initial f
+  | g+1 => (replay c cohort f g).bind (advance c cohort g)
+
+def check (c : Code) :=
+  [1,8,11].all fun m => (List.range m).all fun y =>
+    (List.range 2).all fun cohort => (List.range 65).all fun g =>
+      advance c cohort g (model m y g) == some (model m y (g+1))
+
+variable {c : Code} {m y w s l g b e : Nat} {f : Entry.File}
+
+theorem first (ok : Entry.inspect f m b w e = true) :
+    initial f = some (model m (Dispatch.y m b) 0) := by
+  simp only [Entry.inspect,Bool.and_eq_true,List.all_cons,beq_iff_eq] at ok
+  have base : Entry.pair f 48 = some (bStart (Dispatch.y m b)-16+0x50000000*radix) := by grind
+  have count : rd f 23 = some 4096 := by grind
+  have bound : rd f 50 = some (2*(256*m-256*Dispatch.y m b)) := by grind
+  have fmt : rd f 51 = some 0x20000 := by grind
+  have step : rd f 100 = some 128 := by grind
+  simp [initial,model,base,count,bound,fmt,step]
+
+theorem replayed (ok : check c = true) (hm : m ∈ [1,8,11]) (hy : y < m)
+    (hw : w < 8) (entry : initial f = some (model m y 0)) (hg : g ≤ 65) :
+    replay c (w/4) f g = some (model m y g) := by
+  simp only [check,List.all_eq_true,List.mem_range,beq_iff_eq] at ok
+  induction g with
+  | zero => exact entry
+  | succ g ih =>
+    rw [replay,ih (by omega),Option.bind_some]
+    exact ok m hm y hy _ (by omega) _ (by omega)
+
+-- Model idxen+offen: stride comes from bits 61:48, index from
+-- the low VGPR, offset from the high one. Return the first byte
+-- address of a 16-byte request, or none if its index is disabled.
+def index (w s l : Nat) := 2*bRow w s l
+def off (s l : Nat) := 16+16*(l/16)+64*(s%2)
+def request (d : State) (ix delta : Nat) : Option Nat := do
+  guard (d.format == 0x20000 && ix < d.bound)
+  let p := d.base%2^48 + (d.base/2^48%16384)*ix + delta
+  guard (p+16 ≤ 2^48)
+  return p
+
+theorem packet (hm : m ≤ 11) (hy : y < m) (hg : g < 64) (hw : w < 8)
+    (hs : s < 4) (hl : l < 64) :
+    let p := bStart y + 8192*bRow w s l + 128*g + 16*(l/16)+64*(s%2)
+    request (model m y g) (index w s l) (off s l) = some p ∧
+    Entry.token ≤ p ∧ p+16 ≤ Entry.token+8192*(256*m) := by
+  have row : bRow w s l < 256 := by unfold bRow; omega
+  have idx : index w s l < 2*(256*m-256*y) := by unfold index; omega
+  have start : Entry.token ≤ bStart y ∧ bStart y = Entry.token+2097152*y := by
+    unfold bStart; omega
+  have bound : Entry.token = 8589934592 := rfl
+  have low : (model m y g).base%2^48 = bStart y-16+128*g := by
+    simp only [model,radix,Nat.min_eq_left (Nat.le_of_lt hg)]; omega
+  have stride : (model m y g).base/2^48%16384 = 4096 := by
+    simp only [model,radix,Nat.min_eq_left (Nat.le_of_lt hg)]; omega
+  have safe : (model m y g).base%2^48 + (model m y g).base/2^48%16384 * index w s l +
+      off s l + 16 ≤ 2^48 := by
+    rw [low,stride]
+    unfold index off
+    omega
+  have checked : (model m y g).format == 0x20000 && index w s l < (model m y g).bound := by
+    simp [model,hg,idx]
+  simp [request,checked,safe,guard]
+  rw [low,stride]
+  unfold index off
+  omega
+
+#print axioms replayed
+#print axioms packet
+
+theorem disabled (m y ix delta : Nat) : request (model m y 64) ix delta = none := by
+  simp [request,model,guard]
+
+-- Compare the vector ALU used for B with the descriptor fields, including
+-- a zeroed final bound. Inputs to the address calculation are exactly
+-- the pair generated by the lane interpreter (not a direct tensor load).
+def Actual (c : Code) (g : Sync.Graph) (ext : Bool) (m b : Nat) (rows : Nat → Nat)
+    (t r u : Nat) : Option Nat := do
+  let f ← (Entry.runWith c g ext m b (t/64) (Entry.memory m rows)).toOption
+  let d ← replay c (t/64/4) f (u/64)
+  let l := lb t r u
+  let s := bSlot r u
+  let v ← ALU.lane c (64*(t/64)+l)
+  let a ← v[256+(232+2*s)]!
+  let z ← v[256+(233+2*s)]!
+  let p ← request d (a.eval 0 2 0) (z.eval 0 2 0)
+  return p+8*(u%32/16)+2*(u%4)
+
+theorem computed (ok : Feed.Aligned c)
+    (hw : w < 8) (hs : s < 4) (hl : l < 64) :
+    ∃ v, ALU.lane c (64*w+l) = some v ∧
+    v[256+(232+2*s)]! = some (bIndex w s l) ∧ v[256+(233+2*s)]! = some (bOff w s l) := by
+  have bound := ok.1 (64*w+l) (by omega)
+  have first : (64*w+l)/64 = w := by omega
+  have second : (64*w+l)%64 = l := by omega
+  simp only [projection,ite_eq_right (by omega : ¬(64*w+l) ≥ 512),Option.any_eq_true,
+    Bool.and_eq_true,List.all_eq_true,List.mem_range,same,decide_eq_true_eq,first,second] at bound
+  obtain ⟨v,run,⟨_,vec⟩,_⟩ := bound
+  exact ⟨v,run,vec s hs⟩
+
+def Core (c : Code) :=
+  ∃ g, Entry.graph c = some g ∧ ∀ m, m ∈ [1,8,11] → ∀ ext i j (rows : Nat → Nat),
+    i < 256*m → j < 4096 → rows (i/256*256) < 4 →
+    let (b,t,r) := Dispatch.writer m i j
+    (∀ u, u < 4096 → Actual c g ext m b rows t r u = some (sourceB i (logical u))) ∧
+    ∃ f d, Entry.runWith c g ext m b (t/64) (Entry.memory m rows) = .ok f ∧
+      replay c (t/64/4) f 64 = some d ∧ d.bound = 0 ∧ d.incr = 0 ∧
+      (∀ ix delta, request d ix delta = none) ∧
+      replay c (t/64/4) f 65 = some {d with remain := 0}
+
+theorem full (ok : check c = true) (alu : Aligned c) (entry : Entry.Reading c) :
+    Core c := by
+  obtain ⟨graph,hg,all⟩ := entry
+  refine ⟨graph,hg,?_⟩
+  intro m hm ext i j rows hi hj he
+  dsimp only [Dispatch.writer]
+  let t := Interior.owner (i%256) (j%256)
+  let r := Interior.source (i%256) (j%256)
+  have small : m ≤ 11 := by simp at hm; omega
+  have idx : i/256 < m := by omega
+  obtain ⟨_,_,hy⟩ := Dispatch.onto (m:=m) (i:=i/256) (j:=j/256) idx (by omega)
+  obtain ⟨ht,hr,ix,_⟩ := Interior.onto (i%256) (j%256) (by omega) (by omega)
+  change t < 512 at ht
+  change r < 128 at hr
+  change Interior.idx t r = i%256 at ix
+  obtain ⟨f,run,pre,_⟩ := (all m hm ext i j rows hi hj he).1 (t/64) (by omega)
+  have init := first pre.2
+  rw [hy] at init
+  have work := fun g => replayed (g:=g) ok hm idx (by omega : t/64 < 8) init
+  refine ⟨?_,f,_,run,work 64 (by decide),rfl,rfl,disabled m (i/256),?_⟩
+  · intro u hu
+    let l := lb t r u
+    let s := bSlot r u
+    have hl : l < 64 := by unfold l lb; omega
+    have hs : s < 4 := by unfold s bSlot; omega
+    have hw : t/64 < 8 := by omega
+    obtain ⟨v,lane,a,z⟩ := computed alu hw hs hl
+    obtain ⟨p,_,_⟩ := packet small idx (by omega : u/64 < 64) hw hs hl
+    have ai : (bIndex (t/64) s l).eval 0 2 0 = index (t/64) s l := by
+      simp [bIndex,index,ALU.Expr.eval,Nat.mul_comm]
+    have zo : (bOff (t/64) s l).eval 0 2 0 = off s l := by
+      simp [bOff,off,ALU.Expr.eval]
+    change Actual c graph ext m (Dispatch.block m (i/256) (j/256)) rows t r u = _
+    dsimp only [l,s] at lane a z ai zo p
+    simp only [Actual,run,work _ (by omega : u/64 ≤ 65),Except.toOption,Option.bind_eq_bind,
+      Option.bind_some,lane,a,z,ai,zo,p,Option.pure_def,Option.some.injEq]
+    have coords := Feed.coords t r u
+    simp only [operands,Prod.mk.injEq] at coords
+    have row : bRow (t/64) s l = i%256 := coords.2.2.1.trans ix
+    have col : bK s l u = logical u := coords.2.2.2
+    unfold bK at col
+    unfold sourceB bStart
+    rw [row]
+    omega
+  exact work 65 (by decide)
+
+#print axioms full
+
+-- Replay from the same entry file on modified code. A load by wave
+-- seven, slot two, lane fifteen selects the very last row. Slot two
+-- of wave three is inside the allocation, but belongs to row 127.
+def seed := Entry.put (file (model 1 0 0)) 23 4096
+
+def touch (c : Code) (w g : Nat) : Option Nat := do
+  let d ← replay c (w/4) seed g
+  request d (index w 2 15) (off 2 15)
+
+def erase (c : Code) (pc : Nat) := c.setIfInBounds pc 0xbf800000
+
+def negative (c : Code) :=
+  -- Missing high carry crosses the 4 GiB boundary in reverse.
+  touch (erase c 693) 0 1 == some (Entry.token-radix+8192*31+128) &&
+  touch (c.setIfInBounds 694 0xbf05c005) 0 1 == none &&
+  ([(3,808,64),(7,1171,64),(3,989,63),(7,1352,63)] : List (Nat × Nat × Nat)).all
+    (fun (w,pc,g) =>
+      let cmp := if g = 64 then 0xbf058105 else 0xbf058305
+      touch (c.setIfInBounds pc cmp) w g != touch c w g) &&
+  (replay (erase c 810) 0 seed 65).any (fun d => d.base == (model 1 0 65).base+128) &&
+  (replay (erase c 1173) 1 seed 65).any (fun d => d.base == (model 1 0 65).base+128) &&
+  touch c 3 64 == none && touch c 7 64 == none &&
+  touch (erase c 809) 3 64 == some (Entry.token+8192*128) &&
+  touch (erase c 1172) 7 64 == some (Entry.token+8192*256)
+
+def Edited (c : Code) :=
+  touch c 3 64 = none ∧ touch c 7 64 = none ∧
+  touch (erase c 809) 3 64 = some (Entry.token+8192*128) ∧
+  touch (erase c 1172) 7 64 = some (Entry.token+8192*256)
+
+theorem edited (ok : negative c = true) : Edited c := by
+  simp only [negative,Bool.and_eq_true,beq_iff_eq] at ok
+  exact ⟨ok.1.1.1.2,ok.1.1.2,ok.1.2,ok.2⟩
+
+#print axioms edited
+
+-- An additional update at PC 720 leaves every barrier, vector issue,
+-- store and MMAC intact. Its effect has to be caught by the scalar log.
+def extra (c : Code) :=
+  let d := c.setIfInBounds 720 0x80306430
+  (play d 0 3).toOption.any fun tr =>
+    {tr with changes := Port.updates 0 3} == expected 0 3 &&
+    tr.changes[5]? == some (23,720,0x80306430) &&
+    -- The page-zero body executes twice in a three-iteration loop.
+    tr.changes[18]? == some (357,720,0x80306430) &&
+    tr.changes.size == (Port.updates 0 3).size+2
+
+def log (c : Code) (n w : Nat) := ((play c w n).toOption.getD {}).changes
+
+def Ordered (c : Code) (n : Nat) :=
+  ∀ w, w < 8 → (log c n w).size = 5+6*n ∧
+    ∀ g j, g ≤ n → j < (if g = 0 then 5 else 6) →
+      (log c n w)[if g = 0 then j else 5+6*(g-1)+j]? = some (Port.changeAt (w/4) g j)
+
+theorem ordered {n} (ok : Checked c n) : Ordered c n := by
+  intro w hw
+  have same : log c n w = Port.updates w n := by
+    simp [log,ok.2.2.2.1 w (by omega),expected,consumer,hw]
+  rw [same]
+  refine ⟨by simp [Port.updates],?_⟩
+  intro g j hg hj
+  let k := if g = 0 then j else 5+6*(g-1)+j
+  have less : k < 5+6*n := by unfold k; split at hj <;> split <;> omega
+  have eq : Port.changeIndex k = (g,j) := by
+    by_cases hz : g = 0
+    · subst g
+      simp at hj
+      simp [Port.changeIndex,k,hj]
+    simp only [ite_eq_right hz] at hj
+    simp only [Port.changeIndex,k,ite_eq_right hz,ite_eq_right (by omega : ¬5+6*(g-1)+j < 5),
+      Prod.mk.injEq]
+    omega
+  change (Port.updates w n)[k]? = _
+  simp [Port.updates,less,eq]
+
+#print axioms ordered
+
+-- Fetch B through the live scalar and vector register calculation.
+-- The A address and store come from the two-wave entry interpreter.
+-- Disagreement between the independent B routes makes the read fail.
+def operands {α} (c : Code) (g : Sync.Graph) (ext : Bool) (d : GridMemory.Inputs α m)
+    (rows : Nat → Nat) (i j u : Nat) : Option (Nat × α × α) := do
+  let (b,t,r) := Dispatch.writer m i j
+  let (dst,a,z) ← GridMemory.access c g ext m rows i j u
+  let p ← Actual c g ext m b rows t r u
+  guard (p == z)
+  return (dst,← GridMemory.read d p,← GridMemory.read d a)
+
+def Supplied (c : Code) :=
+  ∃ g, Entry.graph c = some g ∧ ∀ m, m ∈ [1,8,11] → ∀ (ext : Bool) (rows : Nat → Nat)
+    (i : Fin (256*m)) (j : Fin 4096) (e : Fin 4), rows (i.val/256*256) = e.val →
+    Entry.FromTable c g ext m i j rows ∧
+    ∀ (α : Type) (d : GridMemory.Inputs α m) u, u < 4096 →
+      ∃ k : Fin 4096, k.val = logical u ∧
+        operands c g ext d rows i j u = some (Dispatch.atCell Entry.output 4096 i j,
+          d.tokens i k,d.weights e j k)
+
+theorem supplied (entry : Entry.Reading c) (valid : Core c) : Supplied c := by
+  obtain ⟨g,hg,all⟩ := entry
+  obtain ⟨g',hg',live⟩ := valid
+  obtain rfl := Option.some.inj (hg.symm.trans hg')
+  refine ⟨g,hg,?_⟩
+  intro m hm ext rows i j e label
+  have he : rows (i.val/256*256) < 4 := by rw [label]; exact e.isLt
+  obtain ⟨tbl,cell⟩ := all m hm ext i j rows i.isLt j.isLt he
+  obtain ⟨addr,_⟩ := live m hm ext i j rows i.isLt j.isLt he
+  refine ⟨tbl,?_⟩
+  intro α d u hu
+  let k : Fin 4096 := ⟨logical u,by unfold logical Masked.logicalK; omega⟩
+  refine ⟨k,rfl,?_⟩
+  have route := GridMemory.route tbl cell u hu
+  rw [label] at route
+  simp only [operands,Dispatch.writer,route,addr u hu,Option.bind_eq_bind,Option.bind_some,
+    beq_self_eq_true,guard,ite_true,Option.pure_def,← show k.val = logical u from rfl,
+    GridMemory.readA,GridMemory.readB]
+
+#print axioms supplied
+
+-- At every load, exactly the earlier generations have executed their
+-- descriptor updates. A counter decrement may occur after that load.
+def AtIssue (c : Code) (n : Nat) :=
+  ∀ w g s, w < 8 → g ≤ n → s < 4 →
+    (GridRegs.observed c n w)[GridRegs.bAt g s]? = some (Port.bWord (g%2) s) ∧
+    ∀ a j, a ≤ n → j < 5 →
+      ∃ q pc word, (log c n w)[if a = 0 then j else 5+6*(a-1)+j]? = some (q,pc,word) ∧
+        pc = start (w/4) a + j ∧ (q ≤ GridRegs.bAt g s ↔ a < g)
+
+theorem atIssue {n} (ok : Checked c n) : AtIssue c n := by
+  intro w g s hw hg hs
+  have slot := (GridRegs.rank g (by decide : 0 < 2) (by decide : 0 < 16) hs (by decide : 0 < 64)).2.2.1
+  have bound : GridRegs.bAt g s < Port.size n := by
+    unfold GridRegs.bAt Port.size
+    split <;> omega
+  constructor
+  · rw [((GridRegs.certify ok).1 w hw).2 _ bound,slot]
+    rfl
+  intro a j ha hj
+  have step := (ordered ok w hw).2 a j ha (by split <;> omega)
+  simp only [Port.changeAt,ite_eq_right (by omega : j ≠ 5)] at step
+  refine ⟨_,_,_,step,rfl,?_⟩
+  unfold GridRegs.bAt Port.size
+  split <;> split <;> omega
+
+#print axioms atIssue
+end Hcu.Contiguous.GridBuffer

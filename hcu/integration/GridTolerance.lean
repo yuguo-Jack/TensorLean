@@ -235,7 +235,7 @@ def Reads (code : Attention.Raw.Code) (g : Attention.Sync.Graph) (ext : Bool)
     {m : Nat} (a : TensorIn m) (rows : Nat → Nat) (i : Fin (256*m)) (j : Fin 4096)
     (f : Nat → ℝ) :=
   ∀ u, if u < 4096 then
-    (GridMemory.operands code g ext (buffers a) rows i j u).map
+    (GridBuffer.operands code g ext (buffers a) rows i j u).map
       (fun z => (z.1,z.2.1 * z.2.2)) = some (Dispatch.atCell Entry.output 4096 i j,f u)
   else f u = 0
 
@@ -244,14 +244,14 @@ def Source (code : Attention.Raw.Code) (g : Attention.Sync.Graph) :=
     (j : Fin 4096) (e : Fin 4), rows (i.val/256*256) = e.val →
     ∀ f, Reads code g ext a rows i j f ↔ f = physical (terms a i j e)
 
-theorem source {code} (ok : GridMemory.Supplied code) :
+theorem source {code} (ok : GridBuffer.Supplied code) :
     ∃ g, Entry.graph code = some g ∧ Source code g := by
   obtain ⟨g,hg,all⟩ := ok
   refine ⟨g,hg,?_⟩
   intro m hm ext rows a i j e first f
   have iff (u : Nat) :
       (if u < 4096 then
-        (GridMemory.operands code g ext (buffers a) rows i j u).map
+        (GridBuffer.operands code g ext (buffers a) rows i j u).map
           (fun z => (z.1,z.2.1 * z.2.2)) = some (Dispatch.atCell Entry.output 4096 i j,f u)
        else f u = 0) ↔ f u = physical (terms a i j e) u := by
     by_cases hu : u < 4096
@@ -389,9 +389,10 @@ theorem refutes {code g} (src : Source code g) (unit : UnitScales code g)
 def ReadResult (code : Attention.Raw.Code) :=
   ∃ g, Entry.graph code = some g ∧ Source code g ∧ UnitScales code g ∧ AcceptedReads code g ∧ RejectedReads code g
 
-theorem readResult {code} (ok : Entry.Whole code) (metaOk : GridScale.Certified code) :
+theorem readResult {code} (ok : Entry.Whole code) (metaOk : GridScale.Certified code)
+    (loads : GridBuffer.Core code) :
     ReadResult code := by
-  obtain ⟨g,hg,src⟩ := source (GridMemory.supplied (Entry.reading ok))
+  obtain ⟨g,hg,src⟩ := source (GridBuffer.supplied (Entry.reading ok) loads)
   have unit := unitScales metaOk hg
   exact ⟨g,hg,src,unit,agrees src unit,refutes src unit (disagree ok)⟩
 

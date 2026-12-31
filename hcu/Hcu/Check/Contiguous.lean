@@ -35,10 +35,11 @@ structure Trace where
   stop : Nat := 0
   lds : Array LdsPoint := #[]
   inputs : Array Nat := #[]
+  changes : Array Port.Update := #[]
   deriving Repr, DecidableEq, Inhabited
 
 def producer (n : Nat) : Trace :=
-  ⟨((List.replicate n [497,512]).flatten ++ [516]).toArray,8*n,0,0,0,517,(points 8 n).toArray,#[]⟩
+  ⟨((List.replicate n [497,512]).flatten ++ [516]).toArray,8*n,0,0,0,517,(points 8 n).toArray,#[],#[]⟩
 
 def pair (w i : Nat) : List Nat :=
   if w < 4 then if i%2 == 0 then [785,878] else [966,1059]
@@ -46,7 +47,7 @@ def pair (w i : Nat) : List Nat :=
 
 def consumer (w n : Nat) : Trace :=
   ⟨([689,691] ++ (List.range n).flatMap (pair w) ++ [1446,1496,1504,1538]).toArray,
-    0,128*n,128,128,2633,(points w n).toArray,Port.stream n⟩
+    0,128*n,128,128,2633,(points w n).toArray,Port.stream n,Port.updates w n⟩
 
 def expected (w n : Nat) := if w < 8 then consumer w n else producer n
 
@@ -135,8 +136,11 @@ def play (c : Raw.Code) (w n : Nat) : Except Nat Trace := do
     if [880,1061,1243,1424].contains pc then
       if remain == 0 then throw pc
       remain := remain-1
-    if 685 ≤ pc && pc < 1427 && !Port.scalarOnly row then
-      log := {log with inputs := log.inputs.push row}
+    if 685 ≤ pc && pc < 1427 then
+      if !Port.scalarOnly row then
+        log := {log with inputs := log.inputs.push row}
+      else if Port.touchesB row then
+        log := {log with changes := log.changes.push (log.inputs.size,pc,row)}
     if pc < 1447 && (word == 0xe05d1000 || (pc == 511 && row == 0xbf8c0f70) ||
         word/65536 == 0xd9fe || row == 0xbf8cc07f) then
       log := {log with lds := log.lds.push (log.barriers.size,pc)}

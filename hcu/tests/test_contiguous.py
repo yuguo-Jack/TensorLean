@@ -30,6 +30,32 @@ theorem result :
 #print axioms _root_.result
 """)
 
+    def test_b_descriptor(self):
+        for term in ("GridBuffer.Core", "GridBuffer.Supplied", "GridBuffer.Edited",
+                     "GridBuffer.Ordered", "GridBuffer.extra", "GridBuffer.negative"):
+            self.assertIn(term, contiguous.source([]))
+        check_lean("""import Hcu.Check.GridBuffer
+open Hcu.Contiguous Hcu.Contiguous.GridBuffer
+theorem result :
+    Port.changeIndex 4 = (0,4) ∧ Port.changeIndex 5 = (1,0) ∧
+    Port.changeIndex 388 = (64,5) ∧
+    Port.changeAt 0 1 3 = (106,809,0xbeb20280) ∧
+    Port.changeAt 1 63 3 = (10460,1172,0xbeb20280) ∧
+    Port.changeAt 1 64 5 = (10693,1424,0x80858105) ∧
+    request (model 1 0 0) 0 16 = some Entry.token ∧
+    request (model 1 0 63) 510 128 = some (Entry.token+2097152-16) ∧
+    request (model 11 10 63) 510 128 = some (Entry.token+11*2097152-16) ∧
+    request (model 11 10 63) 512 16 = none ∧
+    request (model 1 0 64) 0 16 = none ∧
+    request {model 1 0 64 with bound := 512} (index 7 2 15) (off 2 15) =
+      some (Entry.token+2097152) ∧
+    request {model 1 0 0 with format := 0} 0 16 = none ∧
+    request {model 1 0 0 with base := 2^48-31} 0 16 = none ∧
+    request {model 1 0 0 with base := 2^48-32} 0 16 = some (2^48-16) ∧
+    check #[] = false ∧ negative #[] = false := by decide +kernel
+#print axioms _root_.result
+""")
+
     def test_roles(self):
         check_lean("""import Hcu.Check.Contiguous
 open Hcu.Contiguous
@@ -183,7 +209,7 @@ theorem result :
         src = contiguous.source([], True)
         self.assertIn("Budget.certify", src)
         self.assertIn("Budget.readResult", src)
-        self.assertIn("GridMemory.operands", src)
+        self.assertIn("GridBuffer.operands", src)
         self.assertIn("inhabitedRun", src)
         self.assertIn("NV.joined", src)
         self.assertIn("Alignment.trace", src)
