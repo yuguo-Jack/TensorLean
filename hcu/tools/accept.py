@@ -168,7 +168,13 @@ def main():
                        ("attention_launch.json", "attention_causal_launch.json"))
         sources.extend(ROOT / "tests/dense-stream" / name
                        for name in ("hip.asm", "gfx938.hex", "run.txt"))
+    if args.attention or args.contiguous is not None:
+        sources.extend(ROOT / "tests" / name for name in ("gfx938_protocol.json", "test_device_protocol.py"))
+    if args.attention_isa is not None:
+        sources.extend(ROOT / "tests" / name for name in ("test_reconverge.py", "test_wide_pack.py"))
     if args.contiguous is not None:
+        sources.extend(ROOT / "examples/protocol" / name
+                       for name in ("rotate.hip", "rotate.sh", "quotient.hip", "quotient.sh"))
         sources.extend([ROOT / "tests/contiguous.widths", ROOT / "tests/test_contiguous.py"])
     if args.deepgemm:
         sources.extend(ROOT / "examples/masked" / name for name in ("run.cpp", "run.sh"))

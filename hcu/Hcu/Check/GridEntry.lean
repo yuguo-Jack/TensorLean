@@ -142,12 +142,65 @@ theorem recover {a d q : Nat} (size : a < 2^24) (h : 0 < d) (small : d < 2^24)
     Nat.mod_eq_of_lt (show a-q*d < radix by omega),
     Nat.mod_eq_of_lt (show q+1 < radix by omega),Dispatch.adjust]
 
+
+-- Only lane zero is selected after the captured full-EXEC restore.
+-- There is intentionally no agreement condition on lanes 1..63.
+abbrev Estimates := Fin 64 → Nat
+
+def readFirst (active : BitVec 64) (values : Estimates) :=
+  (List.finRange 64).find? (fun (l : Fin 64) => active.getLsbD l.val) |>.map values
+
+theorem first (v : Estimates) : readFirst (-1) v = some (v 0) := by rfl
+
+def corrected (a d : Nat) (qs : Estimates) :=
+  (readFirst (-1) (fun l => (split24 a d (qs l)).1),
+   readFirst (-1) (fun l => (split24 a d (qs l)).2))
+
+theorem firstOnly (a d : Nat) (qs : Estimates) (size : a < 2^24)
+    (h : 0 < d) (small : d < 2^24)
+    (lo : qs 0*d ≤ a) (hi : a ≤ qs 0*d+d) :
+    corrected a d qs = (some (a/d),some (a%d)) := by
+  unfold corrected
+  rw [first,first,recover size h small lo hi]
+
+-- PCs 75..98 use (r != 0) rather than (r = d) for a ceiling.
+-- Both sizes are exact multiples of 256 for every supported launch.
+def ceil256 (a q : Nat) :=
+  let r := (radix + a - ((q%2^24)*256)%radix)%radix
+  if r != 0 then (q+1)%radix else q
+
+theorem firstCeil (n : Nat) (qs : Estimates) (size : 256*n < 2^24)
+    (lo : qs 0*256 ≤ 256*n) (hi : 256*n ≤ qs 0*256+256) :
+    readFirst (-1) (fun l => ceil256 (256*n) (qs l)) = some n := by
+  rw [first]
+  have w : radix = 4294967296 := rfl
+  have small : qs 0 < 2^24 := by omega
+  have product : qs 0 * 256 < radix := by omega
+  have rem : (radix + 256*n - qs 0*256)%radix = 256*(n-qs 0) := by
+    rw [show radix + 256*n - qs 0*256 = 256*(n-qs 0)+radix by omega,
+        Nat.add_mod_right,Nat.mod_eq_of_lt (by omega)]
+  rw [ceil256,Nat.mod_eq_of_lt small,Nat.mod_eq_of_lt product,rem]
+  rw [Nat.mod_eq_of_lt (show qs 0 + 1 < radix by omega)]
+  by_cases eq : n = qs 0
+  · simp [eq]
+  · rw [ite_eq_left (by simp only [bne_iff_ne]; omega)]
+    congr 1; omega
+
+def FirstLane :=
+  (∀ a d qs, a < 2^24 → 0 < d → d < 2^24 →
+    (qs : Estimates) 0*d ≤ a → a ≤ qs 0*d+d →
+    corrected a d qs = (some (a/d),some (a%d))) ∧
+  ∀ n (qs : Estimates), 256*n < 2^24 → qs 0*256 ≤ 256*n → 256*n ≤ qs 0*256+256 →
+    readFirst (-1) (fun l => ceil256 (256*n) (qs l)) = some n
+
+theorem sufficient : FirstLane := ⟨firstOnly,firstCeil⟩
+
 def divAt (f : File) (r d : Nat) : Option (Nat × Nat) := do
   let a ← rd f r
   guard (0 < d && d < 2^24 && a < 2^24)
   return (a/d,a%d)
 
--- Uniform vector blocks are contracted only under the exact opcode
+-- Uniform-input vector blocks are contracted only under the exact opcode
 -- guards below. Nonuniform address ALU is checked in Feed.Aligned.
 def macros (c : Code) :=
   Dispatch.guards c && Feed.headers c &&
@@ -427,6 +480,7 @@ def lost (c : Code) (pc : Nat) : Bool :=
   c[pc]?.any (· < radix) && (graph z).any fun g =>
     [false,true].all fun ext => !valid z g ext 11 145 9 2
 
+#print axioms sufficient
 #print axioms recover
 #print axioms certify
 end Hcu.Contiguous.Entry

@@ -295,7 +295,7 @@ python -m hcu_verify.dot replay hygon_tmp/fa1 hygon_tmp/fa1/linked
 python -m hcu_verify.attention_archive export hygon_tmp/fa1/public.json --from-run hygon_tmp/fa1
 ```
 
-同时提供 `--dot-root` 和 `--upstream` 时，额外执行[四核联合定理](integration/Chain.lean)。`--dot-root` 指向 `dot-*.asm` 所在目录，可与主核目录不同。省略它就不会检查 Δ 的实际生产者。`--wide-dot` 还要求同一目录包含头维 128、长度 129 的 BF16 行点积反汇编，用来检查有效行与填充写。新增的 `dot_layout` 回调要求 O、dO、Δ 跨核指针一致、点积比例为 1 且布局正确。密集用例已再次上卡通过 12 项检查。复测时需要重新编译观察器。
+同时提供 `--dot-root` 和 `--upstream` 时，额外执行[四核联合定理](integration/Chain.lean)。`--dot-root` 指向 `dot-*.asm` 所在目录，可与主核目录不同。省略它就不会检查 Δ 的实际生产者。`--wide-dot` 还要求同一目录包含头维 128、长度 129 的 BF16 行点积反汇编，用来检查有效行与填充写。新增的 `dot_layout` 回调要求 O、dO、Δ 跨核指针一致、点积比例为 1 且布局正确。密集和因果用例均已再次上卡通过 12 项检查。`--attention-isa` 本身还检查因果 D128 三个主核的 144 个 BF16 写点，详见[验证范围](STATUS.md#因果-d128-的写回打包)。复测时需要重新编译观察器。
 
 使用 `--attention-isa` 时还会在内存里把完整的指令字交给 Lean 核对，两次计算必须一致。原始汇编不会写入验收目录。记录中 `private` 标明该步骤额外的编译器信任。去掉该选项并使用 `--attention` 即只运行可公开重放的部分。
 
@@ -325,7 +325,7 @@ python tools/accept.py --deepgemm --contiguous contiguous.co
 
 M0 轮转的[独立探针](examples/protocol/rotate.hip)在 gfx938 的 DTK 环境下用 `bash examples/protocol/rotate.sh` 编译。这条命令禁用设备执行并打印 LDS 加载、等待、屏障和读取的反汇编。确认目标卡无进程、空闲、显存无占用且健康，间隔后复查，再只暴露该卡运行 `HIP_VISIBLE_DEVICES="$idle" hygon_tmp/rotate/probe`。idle 应为检查过的单个设备号。若轮转模型吻合，16 行输出均应有 mismatches=0，rotation 为 0 时 linear=0，非零时 linear=262144。探针不执行公开 CO。DTK 对保留寄存器 m0 的 clobber 会给出警告，请核对内联汇编中设置和恢复 m0 的指令。
 
-[估商探针](examples/protocol/quotient.hip) 用 `bash examples/protocol/quotient.sh` 编译。确认所选卡再次通过两次空闲检查后运行 `HIP_VISIBLE_DEVICES="$idle" hygon_tmp/quotient/probe`。它检查所有条带高度和 144 种网格，共 1,030,896 次估商，逐个验证估商前提与修正后的商余。任何 bad 非零都需要保留输入和指令字继续分析。
+[估商探针](examples/protocol/quotient.hip) 用 `bash examples/protocol/quotient.sh` 编译。确认所选卡再次通过两次空闲检查后运行 `HIP_VISIBLE_DEVICES="$idle" hygon_tmp/quotient/probe`。每种模式覆盖全部条带高度和 144 种网格，共 1,030,896 组输入。模式 0 故意让不同 lane 使用不同输入且指令紧邻，实测出现错误。模式 1 加 `s_nop 3` 作对照。模式 2–5 复核同一 wave 使用相同输入时首 lane 的值，任何 `bad` 非零都会导致失败。`split` 非零表示其他 lane 有分歧。见[六组观测和首 lane 的证明条件](STATUS.md#估商对首个活跃-lane-的依赖)。
 
 ### 因果行点积的实机启动检查
 
@@ -337,4 +337,4 @@ HIP_VISIBLE_DEVICES=${IDLE_DEVICE:?} python -B examples/attention/abi.py --wide-
 cmp tests/attention_causal_launch.json hygon_tmp/fa1/causal-launch.json
 ```
 
-[设备记录](tests/attention_causal_launch.json) 的网格为 2×1×2，块为 256×1×1。12 项标志覆盖点积比例、参数、地址范围、跨核 O/dO/Δ 对应关系、行跨度 256 和头跨度 128。两个 66,048 字节的输入区间均与 2,048 字节的 Δ 区间分离。O、dQ、dK 和 dV 各 33,024 个元素，本次运行均在脚本的回归阈值内。另加的 `sequence` 检查四个选定符号的提交顺序、流句柄和 Q/K/V、LSE 地址是否相同。它的结果只在终端报告，旧记录没有保存这些条件。它不能证明异步执行完成或者中间没有其他写入。
+[设备记录](tests/attention_causal_launch.json) 的网格为 2×1×2，块为 256×1×1。12 项标志覆盖点积比例、参数、地址范围、跨核 O/dO/Δ 对应关系、行跨度 256 和头跨度 128。两个 66,048 字节的输入区间均与 2,048 字节的 Δ 区间分离。O、dQ、dK 和 dV 各 33,024 个元素，本次运行均在脚本的回归阈值内。另加的 `sequence` 检查四个选定符号的提交顺序、流句柄和 Q/K/V、LSE 地址是否相同。旧版回执不含该字段，现将终端复测结果单独保存在[设备观测](tests/gfx938_protocol.json)的 `abi` 中。它不能证明异步执行完成或者中间没有其他写入。

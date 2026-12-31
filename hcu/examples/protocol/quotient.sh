@@ -12,4 +12,4 @@ clang-offload-bundler --type=o --unbundle --targets=hipv4-amdgcn-amd-amdhsa--gfx
     --input=hip.bundle --output=hip.co
 /opt/dtk/aillvm/bin/llvm-objdump --mcpu=gfx938 -d hip.co > hip.asm
 sha256sum probe hip.co hip.asm
-grep -B1 -A6 'v_rcp_iflag_f32' hip.asm
+grep -B2 -A11 'v_rcp_iflag_f32' hip.asm

@@ -9,7 +9,7 @@ from . import main_isa as isa, dense
 from .capture import require
 
 
-def routes(code):
+def routes(code, *, skip=(875,), counts=(8, 16, 32)):
     dc = list(map(isa.instr, code))
     parents = isa.edges(code)
 
@@ -24,7 +24,7 @@ def routes(code):
 
     out = []
     for i, (op, _, regs) in enumerate(dc):
-        if op != "global_store_dword" or i == 875:
+        if op != "global_store_dword" or i in skip:
             continue
         d = regs[-1]
         pack = source(i, d, "v_or_b32_sdwa")
@@ -39,8 +39,38 @@ def routes(code):
             "jump into packing window",
         )
         out.append([i, d, pack, lo, hi, left, x, right, y])
-    require(len(out) in (8, 16, 32), "unexpected number of BF16 outputs")
+    require(len(out) in counts, "unexpected number of BF16 outputs")
     return out
+
+
+
+def wide_groups(code, forward):
+    """Partition by the address VGPR pair, including interleaved dK/dV."""
+    skip = {1635, 1858, 1870} if forward else set()
+    pairs = routes(code, skip=skip, counts=(16,) if forward else (64,))
+    groups = []
+    for record in pairs:
+        lo, hi = isa.words(code[record[0]])
+        addr = hi % 256
+        if lo % 4096 == 0:
+            groups.append((addr, []))
+        active = next((xs for reg, xs in reversed(groups) if reg == addr), None)
+        require(active is not None and lo % 4096 == 16 * len(active),
+                "inconsistent dword offsets in wide output")
+        active.append(record)
+    require(all(len(xs) == 16 for _, xs in groups), "incomplete wide output")
+    return groups
+
+
+def wide_decl(code, forward, name):
+    groups = wide_groups(code, forward)
+    blocks = []
+    for addr, rs in groups:
+        start = min(min(r[5], r[7]) for r in rs)
+        items = ",".join("⟨" + ",".join(map(str, r)) + "⟩" for r in rs)
+        blocks.append(f"⟨{start},{rs[0][0]},{rs[-1][0]},{addr},#[{items}]⟩")
+    return (f"def {name} : List WidePack.Group := [" + ",".join(blocks) + "]",
+            dict(groups=len(groups), pairs=16 * len(groups), edits=64 * len(groups)))
 
 
 def decl(i, records):

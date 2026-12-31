@@ -123,14 +123,14 @@ set_option maxHeartbeats 8000000
 def code : Hcu.Attention.Raw.Code := #{rows}
 def negatives := {" && ".join(checks)}
 def verify := Dispatch.guards code && Feed.check code && Interior.check code && ((List.range 64).all fun j => accepted code (j+1)) && (Entry.check code && negatives)
-def Claims := Interior.Stores code ∧ (∀ n, 0 < n → n ≤ 64 → Dispatch.Grid code n) ∧ Entry.Whole code ∧ negatives = true
+def Claims := Interior.Stores code ∧ (∀ n, 0 < n → n ≤ 64 → Dispatch.Grid code n) ∧ Entry.Whole code ∧ Entry.FirstLane ∧ negatives = true
 {proof} := by
   simp only [verify,Bool.and_eq_true,List.all_eq_true,List.mem_range] at ok
   have grid (n : Nat) (lo : 0 < n) (hi : n ≤ 64) : Dispatch.Grid code n := by
     obtain ⟨k,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (by omega : n ≠ 0)
     exact Dispatch.grid ok.1.1.1.1
       (Feed.refineTile ok.1.1.1.2 (certify (ok.1.2 k (by omega))) (Interior.stores ok.1.1.2))
-  exact ⟨Interior.stores ok.1.1.2,grid,Entry.certify ok.2.1 (grid 64 (by decide) (by decide)),ok.2.2⟩
+  exact ⟨Interior.stores ok.1.1.2,grid,Entry.certify ok.2.1 (grid 64 (by decide) (by decide)),Entry.sufficient,ok.2.2⟩
 {bind}#print axioms sound
 {close}
 #print axioms result
@@ -160,7 +160,7 @@ def verify(image, asm=None, upstream=False):
                       "projected branches, operand order, phase progress, DS and B routing, 256x256 stores, BF16 pack, "
                       "exact integer per-channel expression, K permutation, grid writers N=4096 M=256*m",
                 requires="DTK row split and live-ins, phase barriers with retirement; "
-                         "one GEMM, batch=split=1, quotient estimates within correction domain; M0 bits 18:17 rotate 32B units in each KiB; wave64 MMAC layout; "
+                         "one GEMM, batch=split=1, lane-zero estimates within correction domain, full EXEC at readfirstlane; M0 bits 18:17 rotate 32B units in each KiB; wave64 MMAC layout; "
                          "projected descriptor, ALU, packed scales, pitch and no-wrap conditions; "
                          "no full memory, floating-point value, unrestricted dispatch or device execution claim")
 

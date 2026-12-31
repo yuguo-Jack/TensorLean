@@ -27,13 +27,18 @@ instance (r : Route) : Decidable (ordered r) := by unfold ordered; infer_instanc
 def unaffected (w v : Nat) : Bool :=
   let op := w/2^25
   let d := w/2^17%256
-  if w/65536 == 0xdc70 then true
+  -- Scalar address preparation may interleave two independent BF16
+  -- store streams. No vector destination and no write to EXEC.
+  let hi := w/65536
+  if hi == 0xdc70 || (hi == 0xd289 && w%256 < 104) then true
+  else if [0x8000,0x8100,0x8200,0x8e80,0x9200,0x9600].contains (hi-hi%128)
+      && hi%128 < 103 then true
   else if [0xd1e8,0xd28f].contains (w/65536) then
     let z := w%256
     v != z && v != z+1
   else if op == 63 then
     [1,83].contains (w/512%256) && v != d
-  else [5,18,20,25,28,52].contains op && v != d
+  else [5,18,19,20,25,28,52].contains op && v != d
 
 def keeps (c : Raw.Code) (start use v : Nat) : Bool :=
   (List.range use).all fun pc => pc ≤ start || unaffected (Raw.fst c pc) v

@@ -123,6 +123,9 @@ theorem result :
     (advanced.bind fun f => pair f 44) = some (weight+112) ∧
     (dec.bind fun f => pair f 28) ≠ some (weight-16) ∧
     (advance.bind fun f => pair f 44) ≠ some (weight+112) ∧
+    readFirst (-1) (fun k => k.val) = some 0 ∧
+    readFirst 256 (fun k => k.val) = some 8 ∧
+    corrected 45 3 (fun k => if k = 0 then 14 else 4294967295) = (some 15,some 0) ∧
     split24 45 3 14 = (15,0) ∧ split24 47 3 15 = (15,2) ∧
     split24 45 3 13 ≠ (15,0) ∧ split24 45 3 16 ≠ (15,0) ∧
     check #[] = false := by decide +kernel
