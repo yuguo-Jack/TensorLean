@@ -259,6 +259,7 @@
         ]
       ],
       "forward_flags": 255,
+      "zero_window_flags": 13,
       "output_flags": 65535
     },
     "dense": {

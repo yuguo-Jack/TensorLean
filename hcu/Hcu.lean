@@ -36,6 +36,8 @@ import Hcu.Check.WidePack
 import Hcu.Check.CausalTail
 import Hcu.Check.CausalGrad
 import Hcu.Check.CausalGrid
+import Hcu.Check.CausalPath
+import Hcu.Check.CausalChoice
 import Hcu.Check.Counterexamples
 import Hcu.Check.ReductionInput
 import Hcu.Check.LSE

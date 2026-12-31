@@ -30,7 +30,7 @@ struct Argument {
     unsigned size;
 };
 bool invalid_field{};
-unsigned forward_flags{};
+unsigned forward_flags{}, zero_window{};
 
 template <typename T> T read_field(Argument arg, unsigned offset) {
     if (offset > arg.size || sizeof(T) > arg.size-offset) {
@@ -75,6 +75,7 @@ void observe(uint32_t domain, uint32_t id, const void *payload, void *) {
                           read_field<uint64_t>(arg,head)};
         };
         if (i != 1) {
+            if (read_field<uint32_t>(arg,0x1d8)==0) zero_window |= 1u << i;
             for (unsigned j=0; j<3; ++j)
                 inputs[i][j] = tensor(j*8, 0x30+j*8, 0x48+j*8);
             if (i >= 2) inputs[i][3] = tensor(0x280, 0x2c0, 0x2c8);
@@ -127,7 +128,7 @@ extern "C" int begin_probe(const char *const *symbols) {
         std::memset(inputs, 0, sizeof(inputs));
         std::memset(fields, 0, sizeof(fields));
         std::memset(statistics, 0, sizeof(statistics));
-        count = forward_flags = 0;
+        count = forward_flags = zero_window = 0;
         invalid_field = false;
         ordered = shared_stream = true;
         dot_abi = dot_width = dot_pitch = 0;
@@ -217,6 +218,11 @@ static unsigned check_dot(unsigned width, unsigned pitch, unsigned input_bytes) 
             flags |= 1024u << j;
     }
     return flags;
+}
+
+extern "C" unsigned causal_zero_window() {
+    std::lock_guard<std::mutex> guard(lock);
+    return invalid_field ? 0 : zero_window;
 }
 
 extern "C" unsigned causal_forward_layout() {

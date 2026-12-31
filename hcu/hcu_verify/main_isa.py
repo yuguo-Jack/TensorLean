@@ -520,6 +520,8 @@ def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
         "import Hcu.Check.CausalTail",
         "import Hcu.Check.CausalGrad",
         "import Hcu.Check.CausalGrid",
+        "import Hcu.Check.CausalPath",
+        "import Hcu.Check.CausalChoice",
         "import Hcu.Check.StoreJoin",
         "import Hcu.Check.LSE",
         "import Hcu.Check.Wide",
@@ -746,6 +748,19 @@ def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
             claims.extend([f"WidePack.Checked code{i} {name}",
                            f"WidePack.rejects code{i} {name} = true"])
             terms.extend([f"WidePack.certify hp{i}.1", f"hp{i}.2"])
+            kind = ".out" if key == fwd else ".dq" if key == dq else ".kv"
+            path_args = f"code{i} {kind}"
+            goals.append(f"(CausalPath.valid {path_args} {name} && CausalPath.rejects {path_args})")
+            pattern = f"⟨{pattern},hpath{i}⟩"
+            claims.extend([f"CausalPath.Certified {path_args} {name}",
+                           f"CausalPath.rejects {path_args} = true"])
+            terms.extend([f"CausalPath.certify hpath{i}.1", f"hpath{i}.2"])
+            goals.append(f"(CausalChoice.accepts {path_args} {label} && CausalChoice.rejects {path_args})")
+            pattern = f"⟨{pattern},hchoice{i}⟩"
+            claims.extend([f"CausalChoice.Certified {path_args} {name}",
+                           f"CausalChoice.rejects {path_args} = true"])
+            terms.extend([f"CausalChoice.certify hchoice{i}.1 hm{i}.1 "
+                          f"(CausalPath.certify hpath{i}.1)", f"hchoice{i}.2"])
             if key == fwd:
                 tail = f"code{i} {name}"
                 tail_proof = f"CausalTail.certify ht.1 hm{i}.1 (WidePack.certify hp{i}.1)"
@@ -889,6 +904,14 @@ def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
             requires=("entry ABI and CausalTail.Live, reaching the normal output arm, "
                       "projected ISA and Pack.Sem, committed O visible at dot load; "
                       "no claim for the input arithmetic or the zero arm"),
+        ),
+        causal_paths=dict(
+            branches=dict(output=3, query=7, key_value=7), store_groups=9, gate_cases=18,
+            feasible_block_wave_pairs=24, branch_edits=17, bypass_reentry_fill_edits=27,
+            scalar_and_mask_edits=109, window_edits=3,
+            requires=("terminating wave trace, slice inputs (129, window 0, restored spills "
+                      "and block indices), projected registers and SCC preserved between sites, "
+                      "EXEC consistent with row masks; no hardware progress conclusion"),
         ),
         causal_backward=dict(
             query=dq, key_value=dkv, address_groups=8, dependencies=dict(query=51, key_value=32),

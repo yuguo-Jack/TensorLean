@@ -40,6 +40,7 @@ class DeviceProtocol(unittest.TestCase):
             self.assertTrue(data["sequence"])
             if tag == "causal":
                 self.assertEqual(data["forward_flags"], 255)
+                self.assertEqual(data["zero_window_flags"], (1 << 0) | (1 << 2) | (1 << 3))
                 self.assertEqual(data["output_flags"], 65535)
                 self.assertEqual([r[1:4] for r in data["launches"][2:]], [[2, 2, 1], [1, 2, 1]])
                 self.assertEqual(data["launches"][0][1:4], [2, 1, 3])

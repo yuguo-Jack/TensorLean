@@ -108,3 +108,40 @@ theorem result :
         obs = {k: int(v) for k, v in (field.split("=") for field in fields)}
         self.assertEqual(obs, dict(trials=128, waves=128 * 16, failed=0, words=128 * 129 * 128,
                                    bad=0, middle=128 * 64 * 128, stale=0, outside=0))
+
+    def test_causal_visits_and_decisions(self):
+        check_lean("""import Hcu.Check.CausalChoice
+open Hcu.Attention
+open Hcu.Attention.CausalChoice
+open Hcu.Attention.CausalPath
+def g : Sync.Graph := #[.edge 1 2, .edge 1 2, .halt]
+def f := (Array.replicate 104 Raw.radix).set! 1 0xffffffff
+def q := (Array.replicate 104 Raw.radix).set! 4 129
+theorem result :
+    (∃ j ys, Walk g .out 0 0 j ys ∧ g[j]? = some .halt) ∧
+    search g .out 0 0 1 0 = false ∧
+    allowed .kv 0 true 3923 = false ∧
+    flow .dq 0 true 0 1678 = false ∧
+    flow .dq 0 true 1750 1678 = false ∧
+    flow .dq 0 true 1678 1680 = false ∧
+    flow .dq 0 true 1678 1679 = true ∧
+    flow .dq 0 false 1645 1750 = true ∧
+    flow .dq 0 false 1645 1646 = false ∧
+    permitted .kv 1 3 545 743 = true ∧
+    permitted .kv 1 3 545 546 = false ∧
+    permitted .kv 1 3 744 2026 = false ∧
+    permitted .kv 0 3 3688 3907 = true ∧
+    permitted .kv 0 3 3688 3689 = false ∧
+    permitted .kv 1 3 3688 3689 = true ∧
+    active .out 0 0 0 = true ∧ active .out 0 0 1 = false ∧
+    active .dq 3 0 0 = false ∧ active .dq 2 0 0 = true ∧
+    active .dq 2 0 1 = false ∧ active .kv 2 1 3 = true ∧
+    (step f 0xb7010001).bind (fun t => CausalGrid.get t 1 0) = some 0 ∧
+    (step q 0x81818004).bind (fun t => CausalGrid.get t 1 0) = some 129 ∧
+    cmp #[0xbf028001] 0 f = some false ∧
+    cmp #[0xbf058001] 0 f = some true ∧
+    cmp #[0xbf060001] 0 f = none ∧
+    step q 0xbf800000 = none ∧ taken #[] .dq 0 511 = none := by
+  exact ⟨found (fuel := 2) (by decide +kernel) .start,by decide +kernel⟩
+#print axioms result
+""")

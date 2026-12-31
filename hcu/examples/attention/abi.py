@@ -170,6 +170,11 @@ def observe(symbols, lib, wide=False):
         if outputs != 0xffff or rows[2][1:] != [2, 2, 1, 256, 1, 1, 129, 129, 1, 1, 1] or (
                 rows[3][1:] != [1, 2, 1, 256, 1, 1, 129, 129, 1, 1, 1]):
             raise ValueError(f"unexpected D128 output flags {outputs:04x} or launches {rows[2:]}")
+        callback.causal_zero_window.restype = ctypes.c_uint
+        window = callback.causal_zero_window()
+        if window != 0b1101:
+            raise ValueError(f"unexpected zero window flags {window:04b}")
+        print("zero window flags", window, "checked at 0x1d8 in O, dK/dV and dQ")
         print("causal forward flags", forward, "grid from HIP, hidden packet unobserved")
         print("causal output flags", outputs, "O, dK, dV, dQ intervals checked")
         return rows, [flags]
