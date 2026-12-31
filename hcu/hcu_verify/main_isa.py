@@ -556,6 +556,7 @@ def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
         "import Hcu.Check.CausalFlow",
         "import Hcu.Check.DynamicChain",
         "import Hcu.Check.Accumulator",
+        "import Hcu.Check.StoreValue",
         "import Hcu.Check.StoreJoin",
         "import Hcu.Check.LSE",
         "import Hcu.Check.Wide",
@@ -584,6 +585,9 @@ def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
     wide_packing = {}
     sources = {}
     fwd, _, dkv, dq = fixture["calls"][1]
+    # Normalize with either a scalar-vector or a packed multiply. Both
+    # forward images save an all-ones mask across the first branch.
+    normalizers = {dense_keys[0]: (695, 748, 779), fwd: (1429, 1498, 1537)}
     full_at = {
         fwd: (1637,),
         dkv: (425, 429, 433, 437, 745, 750, 1798, 2377, 2389, 2393, 2401, 2653, 2658, 3687),
@@ -766,9 +770,12 @@ def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
         claims.append(f"QueueAge.Checked {name} {name}Edits")
         terms.append(f"QueueAge.certify (Eq.mpr (Bool.and_eq_true _ _) hq{i})")
         label = f"warps{i}"
-        extra, masks[key] = reconverge.certificate(
-            rows, label, f"code{i}", extra_full=full_at.get(key, ())
-        )
+        full = full_at.get(key, ())
+        if key in normalizers:
+            _, mask_pc, limit = normalizers[key]
+            full += (mask_pc,) + tuple(pc for pc in range(mask_pc + 2, limit)
+                                      if words(rows[pc])[0] >> 8 == 0xd39540)
+        extra, masks[key] = reconverge.certificate(rows, label, f"code{i}", extra_full=full)
         lines.extend(extra)
         goals.append(f"(Reconverge.accepts code{i} {label} && {label}Reject)")
         pattern = f"⟨{pattern},hm{i}⟩"
@@ -796,7 +803,7 @@ def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
                    f"(CausalSource.certify hsrc{i}.1 (Raw.certify {raw_ok}) hm{i}.1) "
                    f"(CausalFlow.certify hflow{i}.1 hm{i}.1) hm{i}.1")
         terms.extend([dynamic, f"hdyn{i}.2"])
-        counter = "true" if key == dq else "false"
+        counter = ".query" if key == dq else ".ordinary"
         acc_args = f"code{i} {label} {counter} program{i}"
         goals.append(f"(Accumulator.accepts {acc_args} && Accumulator.rejects {acc_args})")
         pattern = f"⟨{pattern},hacc{i}⟩"
@@ -863,6 +870,20 @@ def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
                 terms.append(f"CausalK.backward (CausalPath.certify hpath{i}.1) "
                              f"(CausalGrid.certify hj{i}.1 (CausalGrad.certify hg{i}.1 "
                              f"hm{i}.1 (WidePack.certify hp{i}.1)))")
+        if key in dense_keys or key in (fwd, dkv, dq):
+            require(bf == "true", "store conversion requires BF16")
+            routes = (f"routes{dense_keys.index(key)}" if key in dense_keys
+                      else f"(StoreValue.allRoutes pairs128_{i})")
+            view = counter
+            if key in normalizers:
+                start, mask_pc, limit = normalizers[key]
+                view = f"(.norm {start} {mask_pc} {limit})"
+            out_args = f"code{i} {label} {view} program{i} {routes}"
+            goals.append(f"(StoreValue.check {out_args} && StoreValue.rejects {out_args})")
+            pattern = f"⟨{pattern},hout{i}⟩"
+            claims.extend([f"StoreValue.Certified code{i} {label} {view} program{i} paths{i} {routes}",
+                           f"StoreValue.rejects {out_args} = true"])
+            terms.extend([f"StoreValue.certify hout{i}.1 hm{i}.1 ({dynamic})", f"hout{i}.2"])
     require(len(wide_packing) == 3, "missing causal BF16 packing proof")
     ids = [sorted(data).index(key) for key in dense_keys]
     claims.append("LSE.Linked " + " ".join(f"code{i} dense{ix}" for ix, i in enumerate(ids)))
@@ -1011,6 +1032,17 @@ def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
                       "Local move, packed multiply, frame and wave64 arithmetic semantics. "
                       "Reconstructs the seed from zero, prior chain visits and scale operands. "
                       "Scale factors and tile correspondence to tensors remain separate."),
+        ),
+        stored_accumulators=dict(
+            dense_pairs=sum(map(len, pairs.values())),
+            causal_pairs=sum(p["pairs"] for p in wide_packing.values()),
+            normalizers=normalizers, erased_gate_words=8, removed_exec_labels=2,
+            removed_path_rules=3,
+            requires=("Six BF16 main kernels. Reached and enabled stores, local arithmetic, "
+                      "register frame, SDWA/pack and active mask semantics. "
+                      "Forward SCC/EXEC transfer and D128 dQ counter path. "
+                      "This derives the expression read by the store. It does not prove "
+                      "scale values, input tensor correspondence or memory visibility."),
         ),
         nonlinear_delivery=dict(
             functions=len(data), probability=304, gradient=288, source_edges=2336,

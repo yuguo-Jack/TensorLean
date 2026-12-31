@@ -43,6 +43,7 @@ import Hcu.Check.CausalSource
 import Hcu.Check.CausalFlow
 import Hcu.Check.DynamicChain
 import Hcu.Check.Accumulator
+import Hcu.Check.StoreValue
 import Hcu.Check.Counterexamples
 import Hcu.Check.ReductionInput
 import Hcu.Check.LSE

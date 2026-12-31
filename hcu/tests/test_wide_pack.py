@@ -311,24 +311,52 @@ def l := Array.replicate 9 Reconverge.Fact.full
 def c : Code := #[0xbe880080,0xbe890008,0x7e087008,0x7e0c7104,
     two 0xffd40008 (triplet 0 2 4),two 0xd3954004 (0x18000000+264+512*270),
     0x7e0c710a,two 0xffd4000c (triplet 16 18 4),0xbf810000]
-def validate (z : Code) := Accumulator.accepts z l false [first,second]
+def validate (z : Code) := Accumulator.accepts z l .ordinary [first,second]
 set_option maxRecDepth 8192
 set_option maxHeartbeats 2000000
 -- Hash set operations require the evaluator. Keep the decoder and
 -- paired-branch checks as kernel reductions.
-#guard validate c && Accumulator.rejects c l false [first,second]
+#guard validate c && Accumulator.rejects c l .ordinary [first,second]
 #guard !validate (c.set! 0 0xbe880081)
 #guard !validate (c.set! 1 0xbe890007)
 #guard !validate (c.set! 3 0xbf800000)
 #guard !validate (c.set! 5 (two 0xd3954004 (0x18000000+304+512*270)))
-#guard !Accumulator.accepts c l false [second]
-#guard !Accumulator.accepts c l false [first,{second with transposed := false}]
-#guard !Accumulator.accepts c (l.set! 2 .free) false [first,second]
+#guard !Accumulator.accepts c l .ordinary [second]
+#guard !Accumulator.accepts c l .ordinary [first,{second with transposed := false}]
+#guard !Accumulator.accepts c (l.set! 2 .free) .ordinary [first,second]
 theorem result :
     decode c l 0 8 = .zero ∧ decode c l 2 261 = .copy 9 ∧
     decode c l 5 261 = .scale 265 271 ∧ decode c l 6 263 = .copy 267 ∧
-    mark true 3311 3427 false = true ∧ mark true 3310 3311 true = true ∧
-    allowed true 3213 3310 true = false ∧ allowed true 3309 3310 true = true ∧
-    allowed false 3213 3310 true = true := by decide +kernel
+    mark .query 3311 3427 false = true ∧ mark .query 3310 3311 true = true ∧
+    allowed .query 3213 3310 true = false ∧ allowed .query 3309 3310 true = true ∧
+    allowed .ordinary 3213 3310 true = true := by decide +kernel
+#print axioms result
+""")
+
+    def test_store_recurrence(self):
+        check_lean("""import Hcu.Check.StoreValue
+open Hcu.Attention Hcu.Attention.Raw Hcu.Attention.StoreValue
+def rs : Code := #[0xbe8001c1,0xbf850001,0xbe800180,0x86807e00,
+    0xbf840001,0xbf800000,0xbf810000]
+def labels := Array.replicate 7 Reconverge.Fact.full
+def passes (z : Code) := (Sync.graph z).any fun g => gate z g labels 1 3 6
+def muls : Code := #[mulWord 5 33 9,0xbf800000,0x7e00a705,0xbf810000]
+def ops : Ops Nat := ⟨fun _ _ _ => 0,id,Nat.sub,fun x y => 10*x+y,id⟩
+def expr (left : Bool) : List Accumulator.Event := [.scale [] 260 left]
+def interp (left : Bool) := Accumulator.value (fun _ _ _ _ => 7)
+  (fun _ _ => 0) ops (fun _ _ => 0) 3 0 (expr left)
+theorem result :
+    passes rs = true ∧ passes (rs.set! 0 0xbe800180) = false ∧
+    passes (rs.set! 3 0xbf800000) = false ∧
+    Accumulator.mark (.norm 1 3 6) 4 6 false = true ∧
+    Accumulator.mark (.norm 1 3 6) 3 4 true = true ∧
+    Accumulator.allowed (.norm 1 3 6) 1 3 true = false ∧
+    Accumulator.allowed (.norm 1 3 6) 2 3 true = true ∧
+    site muls ⟨2,5⟩ = 0 ∧ src muls ⟨2,5⟩ = 9 ∧ factor muls ⟨2,5⟩ = 33 ∧
+    site muls ⟨2,6⟩ = 2 ∧ history 9 [8,7,6,5,4] 6 = [5,4] ∧
+    interp false = 37 ∧ interp true = 73 ∧
+    Accumulator.decode #[0x0a10291d] labels 0 264 = .scale 276 285 ∧
+    Accumulator.decode #[two 0xd2890004 0x137ee] labels 0 260 = .copy 260 := by
+  decide +kernel
 #print axioms result
 """)

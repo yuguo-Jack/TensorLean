@@ -297,7 +297,7 @@ python -m hcu_verify.attention_archive export hygon_tmp/fa1/public.json --from-r
 
 同时提供 `--dot-root` 和 `--upstream` 时，额外执行[四核联合定理](integration/Chain.lean)。`--dot-root` 指向 `dot-*.asm` 所在目录，可与主核目录不同。省略它就不会检查 Δ 的实际生产者。`--wide-dot` 还要求同一目录包含头维 128、长度 129 的 BF16 行点积反汇编，用来检查有效行与填充写。新增的 `dot_layout` 回调要求 O、dO、Δ 跨核指针一致、点积比例为 1 且布局正确。密集和因果用例均已再次上卡通过 12 项检查。`--attention-isa` 本身还检查因果 D128 三个主核的 144 个 BF16 写点，详见[验证范围](STATUS.md#因果-d128-的写回打包)。复测时需要重新编译观察器。
 
-私有实码回放还会对 412 条链的 1648 个累加分量追溯清零、搬运、缩放与上轮结果。详见[两个实际指令例子与证明边界](STATUS.md#attention-累加器从哪里开始)。
+私有实码回放还会对 412 条链的 1648 个累加分量追溯清零、搬运、缩放与上轮结果。六个 BF16 主核另检查 200 条写指令的 400 个半字如何由同一次执行的累加结果得到。详见[初值与递推](STATUS.md#attention-累加器从哪里开始)和[写回表达式](STATUS.md#attention-从累加器到-bf16-写回)。
 
 使用 `--attention-isa` 时还会在内存里把完整的指令字交给 Lean 核对，两次计算必须一致。原始汇编不会写入验收目录。记录中 `private` 标明该步骤额外的编译器信任。去掉该选项并使用 `--attention` 即只运行可公开重放的部分。
 
