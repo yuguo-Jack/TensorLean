@@ -225,6 +225,125 @@ theorem disagree {code : Attention.Raw.Code} (ok : Entry.Whole code) :
 
 #print axioms disagree
 
+-- A product stream is constrained by the flat image and the two
+-- executed wave files. No logical K or expert is given to the reader.
+abbrev TensorIn (m : ℕ) := MGroupedContiguousIn ℝ (256*m) 4096 4096 4
+
+def buffers {m} (a : TensorIn m) : GridMemory.Inputs ℝ m := ⟨a.a,a.b⟩
+
+def Reads (code : Attention.Raw.Code) (g : Attention.Sync.Graph) (ext : Bool)
+    {m : Nat} (a : TensorIn m) (rows : Nat → Nat) (i : Fin (256*m)) (j : Fin 4096)
+    (f : Nat → ℝ) :=
+  ∀ u, if u < 4096 then
+    (GridMemory.operands code g ext (buffers a) rows i j u).map
+      (fun z => (z.1,z.2.1 * z.2.2)) = some (Dispatch.atCell Entry.output 4096 i j,f u)
+  else f u = 0
+
+def Source (code : Attention.Raw.Code) (g : Attention.Sync.Graph) :=
+  ∀ m, m ∈ [1,8,11] → ∀ ext (rows : Nat → Nat) (a : TensorIn m) (i : Fin (256*m))
+    (j : Fin 4096) (e : Fin 4), rows (i.val/256*256) = e.val →
+    ∀ f, Reads code g ext a rows i j f ↔ f = physical (terms a i j e)
+
+theorem source {code} (ok : GridMemory.Supplied code) :
+    ∃ g, Entry.graph code = some g ∧ Source code g := by
+  obtain ⟨g,hg,all⟩ := ok
+  refine ⟨g,hg,?_⟩
+  intro m hm ext rows a i j e first f
+  have iff (u : Nat) :
+      (if u < 4096 then
+        (GridMemory.operands code g ext (buffers a) rows i j u).map
+          (fun z => (z.1,z.2.1 * z.2.2)) = some (Dispatch.atCell Entry.output 4096 i j,f u)
+       else f u = 0) ↔ f u = physical (terms a i j e) u := by
+    by_cases hu : u < 4096
+    · obtain ⟨k,hk,read⟩ := (all m hm ext rows i j e first).2 ℝ (buffers a) u hu
+      rw [ite_eq_left hu,read]
+      simp only [Option.map_some,Option.some.injEq,Prod.mk.injEq,true_and,physical,extend,← hk,
+        dite_eq_left k.isLt]
+      exact eq_comm
+    · have large : ¬Feed.logical u < 4096 := by unfold Feed.logical Masked.logicalK; omega
+      simp only [ite_eq_right hu,physical,extend,dite_eq_right large]
+  exact ⟨fun h => funext fun u => (iff u).mp (h u),fun eq u =>
+    (iff u).mpr (congrFun eq u)⟩
+
+def Arithmetic (f : ℕ → ℝ) (y : ℝ) :=
+  ∃ c u, 0 ≤ u ∧ u ≤ 1/2^18 ∧ Alignment.Run f c 256 u ∧
+    |y-c 256| ≤ rel16 * |c 256| + floor16
+
+-- Existence in the conditional model, not a claim that a particular
+-- device implements exact eight-product groups.
+theorem inhabitedRun (f : ℕ → ℝ) :
+    Arithmetic f (FloatFormat.bf16.round (grouped f 8 512)) := by
+  let c := fun n => grouped f 8 (2*n)
+  refine ⟨c,0,le_rfl,by norm_num,⟨?_,?_⟩,?_⟩
+  · simp [c,grouped]
+  · intro k _
+    have one (t : ℕ) : Alignment.Half f t 0 (grouped f 8 t) (grouped f 8 (t+1)) := by
+      apply Alignment.witness f (e:=0)
+      · simp
+      · rw [grouped,add_zero]
+    exact ⟨_,one (2*k),by simpa only [c,mul_add,mul_one,add_assoc] using one (2*k+1)⟩
+  · exact ErrorBound.abs_roundTo_sub_le FloatFormat.bf16.p FloatFormat.bf16.emin (c 256)
+
+def AcceptedReads (code : Attention.Raw.Code) (g : Attention.Sync.Graph) :=
+  ∀ m, m ∈ [1,8,11] → ∀ ext (rows : Nat → Nat) (a : TensorIn m) (i : Fin (256*m))
+    (j : Fin 4096) (e : Fin 4), rows (i.val/256*256) = e.val →
+      rows i = e.val → a.blockGroup i = e.val → a.grouped_layout i = e.val →
+      ∀ f y, Reads code g ext a rows i j f → Arithmetic f y →
+        fits y (sm90 a i j) (sm90 (magnitude a) i j) ∧
+        fits y (sm100 a i j) (sm100 (magnitude a) i j)
+
+theorem agrees {code g} (src : Source code g) : AcceptedReads code g := by
+  intro m hm ext rows a i j e first _ head _ f y data run
+  obtain rfl := (src m hm ext rows a i j e first f).mp data
+  obtain ⟨c,u,pos,hi,run,cast⟩ := run
+  exact within a i j e head c u y pos hi run cast
+
+def RejectedReads (code : Attention.Raw.Code) (g : Attention.Sync.Graph) :=
+  ∀ (i : Fin 256) (j : Fin 4096), 128 ≤ i.val →
+    (∃ f y, Reads code g true (m:=1) active NV.switched.layout i j f ∧ Arithmetic f y) ∧
+    ∀ f y, Reads code g true (m:=1) active NV.switched.layout i j f → Arithmetic f y →
+      ¬ fits y (sm90 active i j) (sm90 (magnitude active) i j) ∧
+      ¬ fits y (sm100 active i j) (sm100 (magnitude active) i j)
+
+set_option maxRecDepth 16384 in
+set_option maxHeartbeats 1600000 in
+theorem refutes {code g} (src : Source code g) (bad : Disagreement code) :
+    RejectedReads code g := by
+  intro i j hi
+  obtain ⟨_,_,_,_,cells⟩ := bad.1
+  obtain ⟨_,first,_,_,val,_⟩ := cells i j hi
+  have lift := src 1 (by simp) true NV.switched.layout active i j 0 first
+  refine ⟨⟨_,_,(lift _).mpr rfl,inhabitedRun _⟩,?_⟩
+  intro f y record arith
+  obtain rfl := (lift f).mp record
+  obtain ⟨c,u,pos,hiu,run,cast⟩ := arith
+  apply bad.2 i j hi
+  have bound := scaled _ _ _ _ pos hiu run cast
+  have one (k : Fin 4096) : terms active i j 0 k = 1 := by
+    change ((1:ℤ):ℝ) * (((0:ℤ)+1:ℤ):ℝ) = _
+    norm_num
+  have dot : (∑ k, terms active i j 0 k) = 4096 := by
+    simp only [one,Finset.sum_const,Finset.card_univ,Fintype.card_fin]
+    norm_num
+  have eq : (fun k => |physical (terms active i j 0) k|) = physical (terms active i j 0) := by
+    funext k
+    unfold physical extend
+    split
+    · rw [one,abs_one]
+    exact abs_zero
+  rw [eq,reorder,dot] at bound
+  rw [val]
+  simpa only [fits,abs_of_pos (by norm_num : (0:ℝ)<4096)] using bound
+
+def ReadResult (code : Attention.Raw.Code) :=
+  ∃ g, Entry.graph code = some g ∧ Source code g ∧ AcceptedReads code g ∧ RejectedReads code g
+
+theorem readResult {code} (ok : Entry.Whole code) : ReadResult code := by
+  obtain ⟨g,hg,src⟩ := source (GridMemory.supplied (Entry.reading ok))
+  exact ⟨g,hg,src,agrees src,refutes src (disagree ok)⟩
+
+#print axioms readResult
+
 #print axioms within
 end Hcu.Contiguous.Budget
 end

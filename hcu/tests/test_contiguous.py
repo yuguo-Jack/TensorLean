@@ -95,11 +95,42 @@ theorem result :
 #print axioms _root_.result
 """)
 
+    def test_inverse_flat_image(self):
+        self.assertIn("GridMemory.Supplied", contiguous.source([]))
+        check_lean("""import Hcu.Check.GridMemory
+open Hcu.Contiguous
+open Hcu.Contiguous.Entry
+def buf : GridMemory.Inputs Nat 1 :=
+  ⟨fun i k => 100000000 + i.val*4096+k.val,
+   fun e j k => e.val*16777216+j.val*4096+k.val⟩
+theorem result :
+    GridMemory.read buf (weight-2) = none ∧
+    GridMemory.read buf weight = some 0 ∧
+    GridMemory.read buf (weight+1) = none ∧
+    GridMemory.read buf (weight+2) = some 1 ∧
+    GridMemory.read buf (weight+8192) = some 4096 ∧
+    GridMemory.read buf (weight+33554432) = some 16777216 ∧
+    GridMemory.read buf (weight+134217726) = some 67108863 ∧
+    GridMemory.read buf (weight+134217728) = none ∧
+    GridMemory.read buf (token-2) = none ∧
+    GridMemory.read buf token = some 100000000 ∧
+    GridMemory.read buf (token+1048576) = some 100524288 ∧
+    GridMemory.read buf (token+2097150) = some 101048575 ∧
+    GridMemory.read buf (token+2097152) = none ∧
+    GridMemory.read buf output = none ∧
+    GridMemory.operands #[] #[] true buf (fun _ => 1) 0 0 0 = none := by
+  decide +kernel
+#print axioms result
+""")
+
     def test_entry(self):
         self.assertEqual(len(set(contiguous.ENTRY_EDITS)), 47)
         self.assertIn("Entry.Whole code", contiguous.source([]))
         src = contiguous.source([], True)
         self.assertIn("Budget.certify", src)
+        self.assertIn("Budget.readResult", src)
+        self.assertIn("GridMemory.operands", src)
+        self.assertIn("inhabitedRun", src)
         self.assertIn("NV.joined", src)
         self.assertIn("Alignment.trace", src)
         self.assertIn("GemmIn.abs", src)

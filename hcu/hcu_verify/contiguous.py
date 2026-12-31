@@ -127,7 +127,7 @@ def source(rows, upstream=False, layout=None):
         checks.append(f"!Dispatch.guards (code.set! {pc} (code[{pc}]! ^^^ 1))")
     checks.append(f"({ENTRY_EDITS} : List Nat).all (Entry.lost code)")
     checks.append("Entry.labelEdits code")
-    header = "import Hcu.Check.GridEntry"
+    header = "import Hcu.Check.GridMemory"
     proof = "theorem sound (ok : core = true) : Claims"
     close = "theorem result : Claims := sound (by native_decide)"
     if upstream:
@@ -145,11 +145,11 @@ def source(rows, upstream=False, layout=None):
         test = " && NV.audit groups conflicts blocks"
         claim = " ∧ NV.Audited code groups conflicts blocks"
         term = ",NV.audited (NV.routing h.2.2.1) yes.2"
-    bind = f"""def ComparedTile := Claims ∧ Budget.Tolerated code ∧ Budget.Disagreement code ∧ NV.Routing code{claim}
+    bind = f"""def ComparedTile := Claims ∧ Budget.Tolerated code ∧ Budget.Disagreement code ∧ Budget.ReadResult code ∧ NV.Routing code{claim}
 theorem sound (yes : verify = true) : ComparedTile := by
   {"rw [verify,Bool.and_eq_true] at yes" if layout is not None else ""}
   let h := proveTile {"yes.1" if layout is not None else "yes"}
-  exact ⟨h,Budget.certify h.2.2.1,Budget.disagree h.2.2.1,NV.routing h.2.2.1{term}⟩
+  exact ⟨h,Budget.certify h.2.2.1,Budget.disagree h.2.2.1,Budget.readResult h.2.2.1,NV.routing h.2.2.1{term}⟩
 """ if upstream else ""
     return f"""{header}
 open Hcu.Contiguous
@@ -159,7 +159,7 @@ def code : Hcu.Attention.Raw.Code := #{rows}
 def negatives := {" && ".join(checks)}
 {extra}def core := Dispatch.guards code && Feed.check code && Interior.check code && ((List.range 64).all fun j => accepted code (j+1)) && (Entry.check code && negatives)
 def verify := core{test}
-def Claims := Interior.Stores code ∧ (∀ n, 0 < n → n ≤ 64 → Dispatch.Grid code n) ∧ Entry.Whole code ∧ Entry.Reading code ∧ Entry.FirstLane ∧ negatives = true
+def Claims := Interior.Stores code ∧ (∀ n, 0 < n → n ≤ 64 → Dispatch.Grid code n) ∧ Entry.Whole code ∧ Entry.Reading code ∧ GridMemory.Supplied code ∧ Entry.FirstLane ∧ negatives = true
 {proof} := by
   simp only [core,Bool.and_eq_true,List.all_eq_true,List.mem_range] at ok
   have grid (n : Nat) (lo : 0 < n) (hi : n ≤ 64) : Dispatch.Grid code n := by
@@ -167,7 +167,7 @@ def Claims := Interior.Stores code ∧ (∀ n, 0 < n → n ≤ 64 → Dispatch.G
     exact Dispatch.grid ok.1.1.1.1
       (Feed.refineTile ok.1.1.1.2 (certify (ok.1.2 k (by omega))) (Interior.stores ok.1.1.2))
   have whole := Entry.certify ok.2.1 (grid 64 (by decide) (by decide))
-  exact ⟨Interior.stores ok.1.1.2,grid,whole,Entry.reading whole,Entry.sufficient,ok.2.2⟩
+  exact ⟨Interior.stores ok.1.1.2,grid,whole,Entry.reading whole,GridMemory.supplied (Entry.reading whole),Entry.sufficient,ok.2.2⟩
 {bind}#print axioms sound
 {close}
 #print axioms result
@@ -189,7 +189,8 @@ def verify(image, asm=None, upstream=False, layout=None):
                 active_switch=(dict(
                     status="refuted_in_projection", alignment=128, first_row=128,
                     affected_elements=128*4096, projected=4096, reference=8192,
-                    disjoint_tolerance=True, padding=False,
+                    disjoint_tolerance=True, padding=False, input_stream_from_flat_reads=True,
+                    arithmetic_model_inhabited=True,
                     scope="NV SM90/100 grouped Pre with two consecutive 128-row experts, "
                           "unit token and scales, weight[e]=1+e, compared to the pinned HCU CO")
                     if upstream else None),
@@ -201,6 +202,8 @@ def verify(image, asm=None, upstream=False, layout=None):
                 tile=[256, 256, 64], waves=12, depths=64, negative_edits=len(EDITS) + len(TAIL_EDITS) + len(FEED_EDITS) + len(GRID_EDITS) + len(ENTRY_EDITS) + 7,
                 entry=dict(m=[256, 2048, 2816], n=4096, k=4096, modes=2, experts=4, wave_runs=30720,
                            scalar_nop_rejections=len(ENTRY_EDITS), fixed_virtual_bases=True,
+                           flat_inputs=dict(byte_addressed=True, half_bytes=2, terms_per_output=4096,
+                                            consumes_entry_files=True, inverse_address_check=True),
                            table_load=dict(pc=227, transfer_pc=230, rejections=7,
                                            changed_expert=2, from_memory=True)),
                 scope="PC 0-2633 for the three entry shapes; core 474-2633 with setup slices, K=64..4096 step 64, interior, alpha=1, beta=0, "
