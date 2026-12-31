@@ -146,35 +146,60 @@ def seed (c : Code) (v i : Nat) : Bool := Id.run do
   if w/256 == 0xd39540 then return d ≤ v && v < d+2
   return matrix w && d ≤ v && v < d+4
 
-def fallback (c : Code) (r i : Nat) :=
-  let w := fst c i
-  w == 0x7e000280+131072*r || (c.size == 1872 && 299 ≤ i && i ≤ 314 && w == 0x7e000208+131072*r)
+structure Gate where
+  pc : Nat
+  base : Nat
+  address : Nat
+  saved : Nat
+  left : Nat
+  right : Nat
+  deriving BEq, DecidableEq, Repr
 
-def aWord (c : Code) (trans : Bool) (s : Step) (a : Nat) : Demand :=
+-- A proposal, not an assumption. Full loads must prove full EXEC,
+-- cleared loads need an earlier zero for every word, and the split
+-- form must independently certify its entire masked scratch window.
+inductive Loading
+  | full | cleared | split | guarded (p : Gate)
+  deriving DecidableEq, BEq, Repr
+
+def fallback (mode : Loading) (c : Code) (r i : Nat) :=
+  let w := fst c i
+  w == 0x7e000280+131072*r || (mode == .split && 299 ≤ i && i ≤ 314 && w == 0x7e000208+131072*r)
+
+def allowedLoad (mode : Loading) (i : Nat) :=
+  match mode with
+  | .guarded p => p.pc+39 ≤ i && i ≤ p.pc+40
+  | .split => 356 ≤ i && i < 360
+  | _ => true
+
+def aWord (mode : Loading) (c : Code) (trans : Bool) (s : Step) (a : Nat) : Demand :=
   let load := if a == 0 then s.lo else s.hi
   ⟨s.pc,s.a+a,1,(fun i =>
-    (i == load && (if trans then fst c i == 0xd2130000+s.a+a
-      else fst c i / 65536 == 0xdc5c && snd c i / 2^24 ≤ s.a+a &&
-        s.a+a < snd c i / 2^24 + 4)) || (!trans && fallback c (s.a+a) i)),
-    fun i => trans || i != load⟩
+    (i == load && (if trans then (fst c i == 0xd2130000+s.a+a || fst c i == 0xd2960000+s.a+a)
+      else allowedLoad mode i && fst c i / 65536 == 0xdc5c && snd c i / 2^24 ≤ s.a+a &&
+        s.a+a < snd c i / 2^24 + 4)) || (!trans && mode != .full && fallback mode c (s.a+a) i)),
+    fun i => trans || mode == .full || i != load⟩
 
-def initWord (c : Code) (s : Step) (a : Nat) : Demand :=
-  ⟨s.lo,s.a+a,1,fallback c (s.a+a),fun _ => true⟩
+def initWord (c : Code) (s : Step) (a atPC : Nat) : Demand :=
+  ⟨atPC,s.a+a,1,fallback .cleared c (s.a+a),fun _ => true⟩
 
-def inputs (c : Code) (trans : Bool) (last : Option Step) (s : Step) : List Demand :=
+def inputs (mode : Loading) (c : Code) (trans : Bool) (last : Option Step) (s : Step) : List Demand :=
   [fixed s.pc s.b 2 s.readPC,fixed s.pc 0 0 s.waitPC,fixed s.waitPC 0 0 s.readPC,
-    aWord c trans s 0,aWord c trans s 1] ++
-  (if trans || c.size == 1872 then [] else [initWord c s 0,initWord c s 1]) ++
+    aWord mode c trans s 0,aWord mode c trans s 1] ++
+  (if trans then [] else match mode with
+    | .cleared => [initWord c s 0 s.lo,initWord c s 1 s.lo]
+    | .guarded p => [initWord c s 0 p.pc,initWord c s 1 p.pc]
+    | _ => []) ++
   match last with
   | none => (List.range 4).map fun i => ⟨s.pc,s.c+i,1,seed c (s.c+i),fun _ => true⟩
   | some prev => [fixed s.pc s.c 4 prev.pc]
 
-def requests (c : Code) (trans : Bool) (last : Option Step) : List Step → List Demand
+def requests (mode : Loading) (c : Code) (trans : Bool) (last : Option Step) : List Step → List Demand
   | [] => []
-  | s::ss => inputs c trans last s ++ requests c trans (some s) ss
+  | s::ss => inputs mode c trans last s ++ requests mode c trans (some s) ss
 
-def all (c : Code) (qs : List Chain) :=
-  qs.flatMap fun q => requests c q.transposed none q.steps
+def all (mode : Loading) (c : Code) (qs : List Chain) :=
+  qs.flatMap fun q => requests mode c q.transposed none q.steps
 
 -- The forward load reuses v5..v11 for address arithmetic before it
 -- loads v5..v20. These temporary writes are enabled only on lanes
@@ -259,16 +284,67 @@ theorem forward {c g} (ok : window c g = true) : Forward c g := by
   simp [Bool.eq_false_iff,CausalTail.live hz ht]
   split <;> split <;> first | rfl | omega
 
+-- Short masked packet. Six operands are part of the certificate.
+-- The compare reads a signed SGPR and a lane value, the saved SGPR
+-- pair must be preserved until EXEC is restored after both loads.
+def guarded (c : Code) (g : Sync.Graph) (p : Gate) :=
+  let j := p.pc
+  let d := p.saved
+  let r := p.base
+  let a := p.address
+  d < 104 && d%2 == 0 && p.left < 104 && p.right < 256 &&
+  r+8 ≤ 256 && a+2 ≤ 256 && (a+2 ≤ r || r+8 ≤ a) &&
+  c[j]? == some (two 0xd0c40000 (p.left+512*(256+p.right))) &&
+  c[j+1]? == some (0xbe802000+65536*d) && c[j+2]? == some 0xbf88002e &&
+  (List.range' (j+3) 36).all (fun i =>
+    [d,d+1,126,127].all (CausalTail.protectedReg c i) &&
+    (predicated c i || (List.range 8).all fun t => preserved c i (256+r+t))) &&
+  (List.range 2).all (fun t =>
+    c[j+39+t]? == some (two (0xdc5c8000+64*t) (0x7f0000+a+2^24*(r+4*t)))) &&
+  c[j+41]? == some (0x87fe007e+256*d) &&
+  (List.range' j 41).all (fun i =>
+    decide (g[i]? = some (.edge (i+1) (if i == j+2 then j+41 else i+1)))) &&
+  WidePack.linearIn g j (j+40)
+
+def smallRun (c : Code) (p : Gate) (active : Bool) (old packet : Bank) (u : Update) : Bank :=
+  let temp := (List.range' (p.pc+3) 36).foldl
+    (fun f i => if active && predicated c i then u i f else f) old
+  fun r => if active && p.base ≤ r && r < p.base+8 then packet r else temp r
+
+def Short (c : Code) (g : Sync.Graph) (p : Gate) :=
+  guarded c g p = true ∧
+  (∀ i xs, p.pc+39 ≤ i → i ≤ p.pc+40 → WidePack.Arrive g i xs →
+    ∀ j, p.pc ≤ j → j < i → j ∈ xs) ∧
+  ∀ r active old packet u, p.base ≤ r → r < p.base+8 → old r = 0 →
+    smallRun c p active old packet u r = if active then packet r else 0
+
+theorem short {c g p} (ok : guarded c g p = true) : Short c g p := by
+  refine ⟨ok,?_,?_⟩
+  · intro i xs _ lt path
+    exact WidePack.visit ((Bool.and_eq_true _ _).mp ok).2 path lt
+  intro r active old packet u lo hi zero
+  have identity (l : List Nat) (f : Bank) :
+      l.foldl (fun a i => if false && predicated c i then u i a else a) f = f := by
+    induction l <;> simp_all
+  cases active
+  · unfold smallRun
+    simp only [identity]
+    simp [zero]
+  · simp [smallRun,lo,hi]
+
 def sites (c : Code) (qs : List Chain) :=
   (List.range c.size).all fun i =>
     !(matrix (fst c i)) || qs.any (fun q => q.steps.any fun s => s.pc == i)
 
-def head (c : Code) (g : Sync.Graph) (l : Reconverge.Labels) :=
-  c.size != 1872 || (window c g && decide (Reconverge.label l 292 = .full))
+def head (mode : Loading) (c : Code) (g : Sync.Graph) (l : Reconverge.Labels) :=
+  match mode with
+  | .split => window c g && decide (Reconverge.label l 292 = Reconverge.Fact.full)
+  | .guarded p => guarded c g p && decide (Reconverge.label l p.pc = Reconverge.Fact.full)
+  | _ => true
 
-def accepts (c : Code) (qs : List Chain) (l : Reconverge.Labels) :=
+def accepts (mode : Loading) (c : Code) (qs : List Chain) (l : Reconverge.Labels) :=
   sites c qs && (Sync.graph c).any fun g =>
-    head c g l && covers (parents g) g && (all c qs).all (check l (parents g) c)
+    head mode c g l && covers (parents g) g && (all mode c qs).all (check l (parents g) c)
 
 -- Reverse histories store the nearest producer first. Extract the
 -- prefix belonging to any particular occurrence of a repeated PC.
@@ -283,8 +359,8 @@ theorem earlier {g i xs} (path : WidePack.Arrive g i xs) {pc a b}
       simp only [List.cons_append,List.cons.injEq] at h
       exact ih h.2
 
-theorem requestsFor {c trans prev ss s} (h : s ∈ ss) :
-    ∃ prior, ∀ d ∈ inputs c trans prior s, d ∈ requests c trans prev ss := by
+theorem requestsFor {mode c trans prev ss s} (h : s ∈ ss) :
+    ∃ prior, ∀ d ∈ inputs mode c trans prior s, d ∈ requests mode c trans prev ss := by
   induction ss generalizing prev with
   | nil => contradiction
   | cons u ss ih =>
@@ -293,24 +369,24 @@ theorem requestsFor {c trans prev ss s} (h : s ∈ ss) :
     · obtain ⟨prior,all⟩ := ih (prev:=some u) rest
       exact ⟨prior,fun d mem => List.mem_append_right _ (all d mem)⟩
 
-def Supplied (c : Code) (g : Sync.Graph) (qs : List Chain) (pc : Nat) (history : List Nat) :=
+def Supplied (mode : Loading) (bf : Bool) (c : Code) (g : Sync.Graph) (qs : List Chain) (pc : Nat) (history : List Nat) :=
   ∃ q ∈ qs, ∃ s ∈ q.steps, s.pc = pc ∧ Contracts q ∧
-    checkStep c true q.transposed s = true ∧
-    ∃ prev, ∀ d ∈ inputs c q.transposed prev s, Reaches g c d ∧
+    checkStep c bf q.transposed s = true ∧
+    ∃ prev, ∀ d ∈ inputs mode c q.transposed prev s, Reaches g c d ∧
       (d.usePC = pc → ∃ i newer older,
       d.source i = true ∧ (d.full i = true → Needs g i c) ∧
       history = newer ++ i :: older ∧
       ∀ j ∈ newer, ∀ a, a < d.width → preserved c j (256+d.reg+a) = true)
 
-def Certified (c : Code) (k : CausalPath.Kind) (qs : List Chain) :=
+def Certified (mode : Loading) (bf : Bool) (c : Code) (qs : List Chain) :=
   ∃ g, Sync.graph c = some g ∧
-    (c.size = 1872 → Forward c g ∧ Needs g 292 c) ∧
-    (∀ d ∈ all c qs, Reaches g c d) ∧
-    ∀ x w t i xs, CausalK.Trace g k x w t i xs →
-      ∀ pc a b, xs = a ++ pc :: b → matrix (fst c pc) = true → Supplied c g qs pc b
+    (mode = .split → Forward c g ∧ Needs g 292 c) ∧
+    (∀ p, mode = .guarded p → Short c g p ∧ Needs g p.pc c) ∧
+    (∀ d ∈ all mode c qs, Reaches g c d) ∧
+    ∀ pc b, WidePack.Arrive g pc b → matrix (fst c pc) = true → Supplied mode bf c g qs pc b
 
-theorem certify {c k qs fs l} (ok : accepts c qs l = true) (r : Raw.Checked c true qs fs)
-    (m : Reconverge.accepts c l = true) : Certified c k qs := by
+theorem certify {c mode bf qs fs l} (ok : accepts mode c qs l = true) (r : Raw.Checked c bf qs fs)
+    (m : Reconverge.accepts c l = true) : Certified mode bf c qs := by
   obtain ⟨_,_,_,raw,_⟩ := r
   cases graph : Sync.graph c with
   | none => simp [accepts,graph] at ok
@@ -323,14 +399,18 @@ theorem certify {c k qs fs l} (ok : accepts c qs l = true) (r : Raw.Checked c tr
       exact inv
     simp only [accepts,sites,graph,Option.any_some,Bool.and_eq_true,List.all_eq_true,
       List.mem_range] at ok
-    have every : ∀ d ∈ all c qs, Reaches g c d :=
+    have every : ∀ d ∈ all mode c qs, Reaches g c d :=
       fun d hd => reaching ex (covered ok.2.1.2) (ok.2.2 d hd)
-    refine ⟨g,graph,?_,every,?_⟩
+    refine ⟨g,graph,?_,?_,every,?_⟩
     · intro len
       have h := ok.2.1.1
-      simp only [head,len,bne_self_eq_false,Bool.false_or,Bool.and_eq_true,decide_eq_true_eq] at h
+      simp only [len,head,Bool.and_eq_true,decide_eq_true_eq] at h
       exact ⟨forward h.1,ex 292 h.2⟩
-    intro x w t i xs tr pc a b eq mm
+    · intro p eq
+      have h := ok.2.1.1
+      simp only [eq,head,Bool.and_eq_true,decide_eq_true_eq] at h
+      exact ⟨short h.1,ex p.pc h.2⟩
+    intro pc b hist mm
     have lt : pc < c.size := by
       by_cases h : pc < c.size
       · exact h
@@ -341,11 +421,10 @@ theorem certify {c k qs fs l} (ok : accepts c qs l = true) (r : Raw.Checked c tr
     simp only [mm,Bool.not_true,Bool.false_or,List.any_eq_true,beq_iff_eq] at owned
     obtain ⟨q,hq,s,hs,e⟩ := owned
     obtain ⟨contract,_,_,chk⟩ := raw q hq
-    obtain ⟨prev,mem⟩ := requestsFor (c:=c) (trans:=q.transposed) (prev:=none) hs
+    obtain ⟨prev,mem⟩ := requestsFor (mode:=mode) (c:=c) (trans:=q.transposed) (prev:=none) hs
     refine ⟨q,hq,s,hs,e,contract,chk _ hs,prev,?_⟩
     intro d hd
-    have sub : d ∈ all c qs := List.mem_flatMap.mpr ⟨q,hq,mem d hd⟩
-    have hist := earlier (CausalPath.arrive (CausalK.base tr)) eq
+    have sub : d ∈ all mode c qs := List.mem_flatMap.mpr ⟨q,hq,mem d hd⟩
     exact ⟨every d sub,fun usePC => every d sub b (by rw [usePC]; exact hist)⟩
 
 -- Mutate the graph, register writes and EXEC requirements independently
@@ -362,13 +441,18 @@ def edits (c : Code) (g : Sync.Graph) (l : Reconverge.Labels) (s : Step) :=
   check l p (c.set! (s.pc-1) other) load &&
   !check (l.set! s.readPC .free) p c load
 
-def rejects (c : Code) (qs : List Chain) (l : Reconverge.Labels) :=
+def rejects (mode : Loading) (c : Code) (qs : List Chain) (l : Reconverge.Labels) :=
   (Sync.graph c).any fun g =>
     qs.all (fun q => q.steps.head?.any (edits c g l)) &&
-    (c.size != 1872 || [292,293,294,296,298,299,314,315,316,356,357,358,359,360].all
+    (match mode with
+     | .guarded p => [0,1,2,39,40,41].all (fun a => !guarded (c.set! (p.pc+a) 0xbf800000) g p) &&
+        !guarded (c.set! (p.pc+5) (0xbe800180+65536*p.saved)) g p &&
+        !guarded (c.set! (p.pc+5) 0xbefe0180) g p
+     | .split => [292,293,294,296,298,299,314,315,316,356,357,358,359,360].all
       (fun pc => !window (c.set! pc 0xbf800000) g) &&
       window (c.set! 340 0xbe800104) g &&
       !window (c.set! 340 0xbe840180) g &&
-      !window (c.set! 344 0xbefe0180) g)
+      !window (c.set! 344 0xbefe0180) g
+     | _ => true)
 
 end Hcu.Attention.CausalSource

@@ -498,6 +498,35 @@ def chain_source():
             + re.sub(r"^import .*?$", "", dot, flags=re.M) + "\n" + chain + "\n" + transfer + "\n" + wide + "\n" + tree + "\n" + handoff)
 
 
+def loading(rows, record):
+    """Propose a direct-operand policy. Lean checks the words, mask
+    obligations and actual paths independently of this classification."""
+    from . import reconverge
+
+    direct = [s for trans, steps in record["chains"] if not trans for s in steps]
+    loads = sorted({s[5] for s in direct})
+    require(loads, "missing direct operand")
+    labels = reconverge.tag(rows, edges(rows))
+    if all(labels[i] == {-1} for i in loads):
+        mode = ".full"
+    elif loads == [356, 357, 358, 359] and words(rows[292]) == [0x7D868425]:
+        mode = ".split"
+    elif len(loads) == 2 and loads[1] == loads[0] + 1 and loads[0] >= 39:
+        pc = loads[0] - 39
+        cmp = words(rows[pc])
+        require(len(cmp) == 2 and cmp[0] == 0xD0C40000, "unrecognized load gate")
+        saved = (words(rows[pc+1])[0] >> 16) & 127
+        arg = words(rows[loads[0]])[1]
+        gate = [pc, arg >> 24, arg & 255, saved, cmp[1] & 255, (cmp[1] >> 9) & 255]
+        mode = "(.guarded ⟨" + ",".join(map(str, gate)) + "⟩)"
+    else:
+        mode = ".cleared"
+    n = sum(len(steps) for _, steps in record["chains"])
+    count = 6*n + 3*len(record["chains"]) + (0 if mode in (".full", ".split") else 2*len(direct))
+    return mode, dict(policy=mode, demands=count, chains=len(record["chains"]), steps=n,
+                      matrix_pcs=record["mmac"])
+
+
 def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
     """Check the private code in memory only. No vendor words in the archive."""
     from . import control_archive, delta, dense, machine, payload, queue_age, reconverge, synchrony
@@ -551,6 +580,7 @@ def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
     conditions = {}
     masks = {}
     wide_packing = {}
+    sources = {}
     fwd, _, dkv, dq = fixture["calls"][1]
     full_at = {
         fwd: (1637,),
@@ -742,6 +772,15 @@ def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
         pattern = f"⟨{pattern},hm{i}⟩"
         claims.extend([f"Reconverge.FullWave code{i}", f"{label}Reject = true"])
         terms.extend([f"Reconverge.certify hm{i}.1", f"hm{i}.2"])
+        mode, sources[key] = loading(rows, data[key])
+        source_args = f"{mode} code{i} program{i} {label}"
+        goals.append(f"(CausalSource.accepts {source_args} && CausalSource.rejects {source_args})")
+        pattern = f"⟨{pattern},hsrc{i}⟩"
+        claims.extend([f"CausalSource.Certified {mode} {bf} code{i} program{i}",
+                       f"CausalSource.rejects {source_args} = true"])
+        raw_ok = f"h{i}.1.1" if key in dense_keys else f"h{i}.1"
+        terms.extend([f"CausalSource.certify hsrc{i}.1 (Raw.certify {raw_ok}) hm{i}.1",
+                      f"hsrc{i}.2"])
         flow_args = f"code{i} program{i} paths{i}"
         goals.append(f"(CausalFlow.accepts {flow_args} {label} && CausalFlow.rejects {flow_args})")
         pattern = f"⟨{pattern},hflow{i}⟩"
@@ -779,13 +818,6 @@ def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
                            f"CausalK.Control {path_args}", f"CausalK.rejects {path_args} = true"])
             terms.extend([loop, f"CausalK.joint ({loop})",
                           f"CausalK.control hkloop{i}.1.2 hm{i}.1 hkloop{i}.1.1", f"hkloop{i}.2"])
-            source_args = f"code{i} program{i} {label}"
-            goals.append(f"(CausalSource.accepts {source_args} && CausalSource.rejects {source_args})")
-            pattern = f"⟨{pattern},hsrc{i}⟩"
-            claims.extend([f"CausalSource.Certified {path_args} program{i}",
-                           f"CausalSource.rejects {source_args} = true"])
-            terms.extend([f"CausalSource.certify hsrc{i}.1 (Raw.certify h{i}.1) hm{i}.1",
-                          f"hsrc{i}.2"])
             if key == fwd:
                 tail = f"code{i} {name}"
                 tail_proof = f"CausalTail.certify ht.1 hm{i}.1 (WidePack.certify hp{i}.1)"
@@ -944,6 +976,7 @@ def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
                       "and block indices), projected registers and SCC preserved between sites, "
                       "EXEC consistent with row masks; no hardware progress conclusion"),
         ),
+        matrix_sources=sources,
         nonlinear_delivery=dict(
             functions=len(data), probability=304, gradient=288, source_edges=2336,
             packed_word_uses=1792, half_uses=3584, erased_exp_or_pack=1184,

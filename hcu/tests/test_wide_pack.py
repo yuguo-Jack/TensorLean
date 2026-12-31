@@ -240,3 +240,32 @@ theorem result :
     by decide +kernel,by decide +kernel,by decide +kernel,fun _ _ h => sign h⟩
 #print axioms result
 """)
+
+    def test_guarded_packet(self):
+        check_lean("""import Hcu.Check.CausalSource
+open Hcu.Attention Hcu.Attention.Raw Hcu.Attention.CausalSource
+-- New 43-instruction window. Six two-word shifts make the true EXECZ
+-- target the restore, despite differing PC and dword offsets.
+def p : Gate := ⟨0,4,2,2,31,32⟩
+def c : Code := #[two 0xd0c40000 0x2401f,0xbe822000,0xbf88002e] ++
+    Array.replicate 6 (two 0xd28f0004 0x20881) ++ Array.replicate 30 0xbf800000 ++
+    #[two 0xdc5c8000 0x047f0002,two 0xdc5c8040 0x087f0002,0x87fe027e,0xbf810000]
+def ok (c : Code) (q : Gate) := (Sync.graph c).any (fun g => guarded c g q)
+#guard ok c p
+#guard !ok c {p with saved := 4}
+#guard !ok c {p with address := 4}
+#guard !ok (c.set! 2 0xbf88002d) p
+#guard !ok (c.set! 13 0xbe820180) p
+#guard !ok (c.set! 39 (two 0xdc5c8000 0x057f0002)) p
+#guard !ok (c.set! 40 (two 0xdc5c8000 0x087f0002)) p
+#guard !ok (c.set! 41 0x87fe047e) p
+#guard ok (c.set! 14 0x7e0a0280) p
+theorem result :
+    allowedLoad (.guarded p) 38 = false ∧
+    allowedLoad (.guarded p) 39 = true ∧
+    allowedLoad (.guarded p) 40 = true ∧
+    allowedLoad (.guarded p) 41 = false ∧
+    (∀ g, guarded c g p = true → Short c g p) := by
+  exact ⟨by decide,by decide,by decide,by decide,fun _ h => short h⟩
+#print axioms result
+""")
