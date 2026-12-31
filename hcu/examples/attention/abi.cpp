@@ -30,7 +30,7 @@ struct Argument {
     unsigned size;
 };
 bool invalid_field{};
-unsigned forward_flags{}, zero_window{};
+unsigned forward_flags{}, zero_window{}, normalization{}, stat_inputs{};
 
 template <typename T> T read_field(Argument arg, unsigned offset) {
     if (offset > arg.size || sizeof(T) > arg.size-offset) {
@@ -86,6 +86,16 @@ void observe(uint32_t domain, uint32_t id, const void *payload, void *) {
             fields[i][2] = read_field<uint32_t>(arg,0xc4);
             fields[i][3] = read_field<uint32_t>(arg,0xd4);
         }
+        if (i == 2 || i == 3) {
+            unsigned bits = (read_field<uint32_t>(arg,0x60) == 2)
+                | ((fields[i][1] == 0) << 1)
+                | ((fields[i][2] == 256) << 2)
+                | ((row[7] == 129) << 3)
+                | ((read_field<uint64_t>(arg,0x128) == 0) << 4)
+                | ((g.x == (i == 2 ? 2u : 1u) && g.y == 2 && g.z == 1) << 5)
+                | ((b.x == 256 && b.y == 1 && b.z == 1) << 6);
+            stat_inputs |= bits << (7*(i-2));
+        }
         if (i == 1) {
             inputs[1][0] = tensor(0x280, 0x2c0, 0x2c8);
             inputs[1][1] = tensor(0x70, 0x88, 0x90);
@@ -101,6 +111,11 @@ void observe(uint32_t domain, uint32_t id, const void *payload, void *) {
             const auto &o = outputs[0];
             // Check the grid through numBlocks. Byte 0x288 is supplied by
             // the runtime in the hidden segment, never by this host struct.
+            // PC 5 loads s[62:63] for the comparison at 1427.
+            // PC 14 supplies s49 for PC 1526. Compare the FP32 bits
+            // for 1/sqrt(128) without recording any host pointer.
+            normalization = (read_field<uint64_t>(arg,0x230)==0)
+                | ((read_field<uint32_t>(arg,0xd8)==0x3db504f3u) << 1);
             forward_flags =
                 (!read_field<uint64_t>(arg,0x128) && !read_field<uint64_t>(arg,0x130))
                 | ((row[9] && row[10] && row[11]) << 1)
@@ -128,7 +143,7 @@ extern "C" int begin_probe(const char *const *symbols) {
         std::memset(inputs, 0, sizeof(inputs));
         std::memset(fields, 0, sizeof(fields));
         std::memset(statistics, 0, sizeof(statistics));
-        count = forward_flags = zero_window = 0;
+        count = forward_flags = zero_window = normalization = stat_inputs = 0;
         invalid_field = false;
         ordered = shared_stream = true;
         dot_abi = dot_width = dot_pitch = 0;
@@ -220,9 +235,19 @@ static unsigned check_dot(unsigned width, unsigned pitch, unsigned input_bytes) 
     return flags;
 }
 
+extern "C" unsigned causal_stat_inputs() {
+    std::lock_guard<std::mutex> guard(lock);
+    return invalid_field || count != 4 ? 0 : stat_inputs;
+}
+
 // The causal forward kernel stores one FP32 LSE for each (head,row).
 // Check that this exact byte interval survives the selected launches.
 // These are host-side predicates, not a device pointer or allocation dump.
+extern "C" unsigned causal_normalization() {
+    std::lock_guard<std::mutex> guard(lock);
+    return invalid_field || count != 4 ? 0 : normalization;
+}
+
 extern "C" unsigned causal_lse_layout() {
     std::lock_guard<std::mutex> guard(lock);
     if (invalid_field || count != 4) return 0;

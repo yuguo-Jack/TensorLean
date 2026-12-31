@@ -568,6 +568,7 @@ def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
         "import Hcu.Check.OutputGrid",
         "import Hcu.Check.NormalPath",
         "import Hcu.Check.QueryStats",
+        "import Hcu.Check.KVStats",
         "import Hcu.Check.StoreJoin",
         "import Hcu.Check.LSE",
         "import Hcu.Check.Wide",
@@ -939,6 +940,12 @@ def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
                 pattern = f"⟨{pattern},hbar{i}⟩"
                 claims.append(f"BarrierFault.Deadlock {path_args}")
                 terms.append(f"BarrierFault.certify ({workgroup}) hbar{i}")
+                if key == dkv:
+                    kv_code, kv_work = f"code{i}", workgroup
+                    goals.append(f"KVStats.accepts code{i}")
+                    pattern = f"⟨{pattern},hKVStats⟩"
+                    claims.extend([f"KVStats.Checked code{i}", f"KVStats.Fault code{i}"])
+                    terms.extend(["KVStats.certify hKVStats", "KVStats.fault hKVStats"])
                 if key == dq:
                     query_code, query_work = f"code{i}", workgroup
                     goals.append(f"(QueryStats.accepts code{i} && QueryStats.Scalar.accepts code{i})")
@@ -1038,6 +1045,8 @@ def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
         pattern = f"⟨{pattern},hWide⟩"
         claims.extend(["Wide.Checked wideCode widePairs", "wideNegatives = true"])
         terms.extend(["Wide.certify hWide.1", "hWide.2"])
+        claims.append(f"KVStats.Linked {output_code} {kv_code} wideCode")
+        terms.append(f"KVStats.link (KVStats.certify hKVStats) {stat_proof} ({kv_work}) (Wide.certify hWide.1)")
         claims.append(f"QueryStats.Linked {output_code} {query_code} wideCode")
         terms.append(f"QueryStats.link {query_proof} {stat_proof} ({query_work}) (Wide.certify hWide.1)")
         claims.append(f"CausalTail.Handoff {tail} wideCode")
@@ -1185,6 +1194,10 @@ def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
                                                 status="deadlock_in_four_wave_model",
                                                 other_waves_halted=True,
                                                 completion_if_last_wave_can_release_alone=True)),
+            kv_statistics=dict(priming_loads=[802, 2710], last_query=128,
+                               dot_packets=[1257, 3159], reverse_prefetch=[1387, 3289],
+                               skip_on_last=[1379, 3281], trips=[[3, 1], [2, 2]],
+                               same_graph_cross_head=1387, scheduled_writers=bool(wide_dot)),
             query_statistics=dict(lse_pc=[638, 651, 2529, 2542], dot_pc=[664, 665, 2555, 2556],
                                   heads=2, lse_rows=129, dot_rows=256, readers_per_row=4,
                                   scalar_replay=True, scheduled_writers=bool(wide_dot),

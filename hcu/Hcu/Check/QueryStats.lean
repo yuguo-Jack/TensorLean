@@ -445,6 +445,7 @@ structure State where
   regs : Bank
   spills : Bank
   flag : Option Bool := none
+  spillV : Nat := 238
 
 def put (b : Bank) (i : Nat) (v : Option Nat) : Bank :=
   fun j => if i == j then v else b j
@@ -474,10 +475,10 @@ def alu (op : Nat) (z : State) : Option State := do
   let r := z.regs
   let small := op < Raw.radix
   if w/256 == 0xd28a00 && !small then
-    guard (a == 238 && y/512 ≥ 128 && y/512 < 192 && y%512 < 106)
+    guard (a == z.spillV && y/512 ≥ 128 && y/512 < 192 && y%512 < 106)
     return {z with spills := put z.spills (y/512-128) (r (y%512))}
   if w/128 == 0xd2890000/128 && !small then
-    guard (y%512 == 494 && y/512 ≥ 128 && y/512 < 192)
+    guard (y%512 == 256+z.spillV && y/512 ≥ 128 && y/512 < 192)
     return {z with regs := put r a (z.spills (y/512-128))}
   if w/65536 == 0xbf0d && small then
     let flag := do return (((← read r a) >>> ((← read r b)%32)) &&& 1) == 1
@@ -502,6 +503,8 @@ def alu (op : Nat) (z : State) : Option State := do
   let v := if b == 255 then some y else read r b
   if k == 0x92000000/2^23 then
     return {z with regs := put r d (mix u v (· * ·))}
+  if k == 0x81800000/2^23 then
+    return {z with regs := put r d (mix u v fun p q => p+Raw.radix-q), flag := none}
   if k == 0x81000000/2^23 then
     -- Overflow flag is dead for these additions. Do not propagate it.
     return {z with regs := put r d (mix u v (· + ·)), flag := none}

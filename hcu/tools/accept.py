@@ -174,6 +174,10 @@ def main():
                         and fault["log_separation"] and (fault["first_sum"], fault["edited_sum"]) == (5,4)):
                     raise SystemExit("missing conditional causal LSE or exchange fault result")
             if args.wide_dot:
+                reverse = private["store_cells"]["kv_statistics"]
+                if not (reverse["scheduled_writers"] and reverse["trips"] == [[3, 1], [2, 2]]
+                        and reverse["same_graph_cross_head"] == 1387):
+                    raise SystemExit("missing dK/dV statistic prefetch or cross-head displacement fault")
                 readers = private["store_cells"]["query_statistics"]
                 if not (readers["scalar_replay"] and readers["scheduled_writers"]
                         and (readers["lse_rows"], readers["dot_rows"]) == (129,256)

@@ -110,7 +110,7 @@ def validate(data):
     }
 
 
-def launches(calls, dense_rows, causal):
+def launches(calls, dense_rows, causal, *, require_statistics=False):
     """Recheck observed predicates against the archived dispatch identities."""
     grids = ([2, 2, 1], [1, 1, 2], [2, 2, 1], [1, 2, 1])
     inputs = ([1, 0, 256, 0, 1, 15, 15, 15, 0], None,
@@ -123,10 +123,17 @@ def launches(calls, dense_rows, causal):
             row["inputs"] = flags
         expected[key] = row
     require(dense_rows == expected, "D64 launch mismatch")
-    require(causal == dict(key=calls[1][1], flags=0xfff, lse=0xfff, forward=0xff,
-                           outputs=0xffff, window=13, sequence=31, grid=[2, 1, 2],
-                           block=[256, 1, 1], lengths=[129, 129]), "D128 launch or interval mismatch")
-    return dict(dense=sha256(encode(dense_rows)).hexdigest(),
+    layout = dict(key=calls[1][1], flags=0xfff, lse=0xfff, forward=0xff,
+                  outputs=0xffff, window=13, sequence=31, grid=[2, 1, 2],
+                  block=[256, 1, 1], lengths=[129, 129])
+    # The first archived launch predates these two measurements. Never
+    # infer them from a successful pointer comparison.
+    extended = "normalization" in causal or "stat_inputs" in causal
+    if require_statistics or extended:
+        layout.update(normalization=3, stat_inputs=0x3fff)
+    require(causal == layout, "D128 launch or interval mismatch")
+    return dict(statistic_inputs_observed=extended,
+                dense=sha256(encode(dense_rows)).hexdigest(),
                 causal_dot=sha256(encode(causal)).hexdigest())
 
 

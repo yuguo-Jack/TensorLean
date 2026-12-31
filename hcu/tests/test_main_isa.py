@@ -14,6 +14,20 @@ class MainTests(unittest.TestCase):
         dense = json.loads(DATA.with_name("attention_launch.json").read_bytes())
         wide = json.loads(DATA.with_name("attention_causal_launch.json").read_bytes())
         launches(calls, dense, wide)
+        old = {k: v for k, v in wide.items() if k not in ("normalization", "stat_inputs")}
+        self.assertFalse(launches(calls, dense, old)["statistic_inputs_observed"])
+        with self.assertRaises(Unsupported):
+            launches(calls, dense, old, require_statistics=True)
+        sample = dict(old, normalization=3, stat_inputs=0x3fff)
+        self.assertTrue(launches(calls, dense, sample, require_statistics=True)["statistic_inputs_observed"])
+        for key in ("normalization", "stat_inputs"):
+            partial = sample.copy()
+            del partial[key]
+            with self.assertRaises(Unsupported):
+                launches(calls, dense, partial)
+            for bit in range(sample[key].bit_length()):
+                with self.assertRaises(Unsupported):
+                    launches(calls, dense, {**sample, key: sample[key] ^ (1 << bit)})
         for key, value in [("flags", 0xffe), ("lse", 0xeff), ("lse", 0xff7),
                            ("forward", 0xfe), ("outputs", 0x7fff), ("window", 9), ("sequence", 15),
                            ("grid", [1, 1, 2]), ("lengths", [128, 129]),

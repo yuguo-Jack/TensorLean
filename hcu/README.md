@@ -387,3 +387,5 @@ cmp tests/attention_causal_launch.json hygon_tmp/fa1/causal-launch.json
 [因果反向重访探针](examples/protocol/kv_visit.hip) 用 `bash examples/protocol/kv_visit.sh` 离线编译并检查指令。确认目标卡健康、无进程或显存占用、负载为零，间隔后再检查一次，随后仅对该卡运行 `HIP_VISIBLE_DEVICES="${idle:?}" hygon_tmp/kv_visit/probe`。输出和 [kv_visit.txt](tests/kv_visit.txt) 对比。[写回与顺序证明](STATUS.md#因果反向的行分派与重复写入)在 `--attention-isa` 下随实码回放。
 
 [因果前向 LSE 的寄存器来源和误差界](STATUS.md#lse-是怎样算出来的)说明如何把实际写出的 v72 与 NV 的行对数规格对照，并用改变一次跨 lane 取数的变体验证检查器。
+
+[反向 dQ 的统计量地址](STATUS.md#dq-如何读取前向统计量)和 [dK/dV 的倒序预取](STATUS.md#dk-和-dv-的倒序预取)说明了两种不同的行跨度以及两个偏移错误的离线反例。新版 D128 观察器加查前向空指针与缩放字、两次反向的布局和网格。历史归档缺少这些字段，重放明确报告 `statistic_inputs_observed=false`。要求新观测时向 `attention_archive.launches` 传 `require_statistics=True`，旧记录和缺项记录都会被拒绝。

@@ -1,3 +1,4 @@
+import Hcu.Check.KVHead
 import Hcu.Check.CausalChoice
 import Hcu.Sem.Rendezvous
 
@@ -47,7 +48,8 @@ def ops : Kind → List (Nat × Nat)
     (3430,0xbf07803e),(3431,0xbf840023)]
   | .kv => [(1076,0x8682367e),(1077,0xbf85039c),(1082,0x8109c109),(1340,0xbf050609),
     (1352,0x85b680c1),(2977,0x86823a7e),(2979,0xbf85039c),(2984,0x812fc12f),
-    (3173,0xbf05432f),(3175,0x85ba80c1)]
+    (3173,0xbf05432f),(3175,0x85ba80c1),(1361,0x86ea367e),(1379,0xbf870012),
+    (3273,0x86ea3a7e),(3281,0xbf870012)] ++ KVHead.ops
 
 -- t counts executed counter updates. dQ decrements at the latch,
 -- KV immediately after the header, O increments before the exit test.
@@ -71,8 +73,9 @@ def branch (k : Kind) (x t i : Nat) : Option Bool :=
   | .dq,3213 => some (b == t+1)
   | .dq,3311 => some (b != t+1)
   | .dq,3431 => some (b == t)
-  | .kv,1077 => some (a ≤ t)
-  | .kv,2979 => some (b ≤ t)
+  | .kv,1077 | .kv,1379 => some (a ≤ t)
+  | .kv,2979 | .kv,3281 => some (b ≤ t)
+  | .kv,_ => KVHead.branch i
   | _,_ => none
 
 def keep (k : Kind) (x t i j : Nat) :=
@@ -100,7 +103,7 @@ def expected (c : Code) (k : Kind) (x : Nat) : List Nat :=
 -- only the local checks below, not completeness of the worklist.
 abbrev Labels := Array (Option Nat)
 def label (g : Sync.Graph) (l : Labels) (t i : Nat) := (l[t*g.size+i]?).join
-def propose (c : Code) (g : Sync.Graph) (k : Kind) (x : Nat) : Labels := Id.run do
+def proposeFor (observe : Nat → Bool) (g : Sync.Graph) (k : Kind) (x : Nat) : Labels := Id.run do
   let mut l := Array.replicate (4*g.size) none
   let mut todo : List (Nat × Nat × Nat) := [(0,0,0)]
   for _ in [:(8*g.size+1)] do
@@ -109,7 +112,7 @@ def propose (c : Code) (g : Sync.Graph) (k : Kind) (x : Nat) : Labels := Id.run 
     if i ≥ g.size || t ≥ 4 || (label g l t i).isSome then continue
     l := l.set! (t*g.size+i) (some r)
     let next := tick k t i
-    let len := r+(event c i).toNat
+    let len := r+(observe i).toNat
     let dst := match g[i]! with
       | .halt => []
       | .barrier j => [j]
@@ -145,20 +148,20 @@ def edgeOK (g : Sync.Graph) (l : Labels) (k : Kind) (x t i r j : Nat) :=
     decide (label g l (tick k t i) j = some r) &&
     decide (rank k t i < rank k (tick k t i) j ∧ rank k (tick k t i) j < 32000))
 
-def rule (c : Code) (g : Sync.Graph) (k : Kind) (x : Nat) (l : Labels)
+def ruleFor (observe : Nat → Bool) (g : Sync.Graph) (k : Kind) (x : Nat) (l : Labels)
     (ev : Array Nat) (t i : Nat) :=
   match label g l t i with
   | none => true
   | some r =>
-    let hit := event c i
+    let hit := observe i
     match g[i]! with
     | .halt => !hit && r == ev.size
     | n => (!hit || decide (ev[r]? = some i)) &&
       Exec.Targets (edgeOK g l k x t i (r+hit.toNat)) n
 
-def valid (c : Code) (g : Sync.Graph) (k : Kind) (x : Nat) (l : Labels) (ev : Array Nat) :=
+def validFor (observe : Nat → Bool) (g : Sync.Graph) (k : Kind) (x : Nat) (l : Labels) (ev : Array Nat) :=
   decide (0 < g.size ∧ label g l 0 0 = some 0) &&
-    (List.range 4).all fun t => (List.range g.size).all (rule c g k x l ev t)
+    (List.range 4).all fun t => (List.range g.size).all (ruleFor observe g k x l ev t)
 
 -- Reverse history follows WidePack.Arrive. Latch and header tests
 -- are applied only on the branch edges that a wave reaches.
@@ -173,24 +176,24 @@ theorem base {g k x w t i xs} (p : Trace g k x w t i xs) : Walk g k x w i xs := 
   | start => exact .start
   | next _ node e ok _ ih => exact .next ih node e ok
 
-theorem localRule {c g k x l ev t i r n} (v : valid c g k x l ev = true)
+theorem localRule {observe g k x l ev t i r n} (v : validFor observe g k x l ev = true)
     (ht : t < 4) (hi : i < g.size) (lab : label g l t i = some r)
     (node : g[i]? = some n) :
     (match n with
-    | .halt => !(event c i) && r == ev.size
-    | n => (!(event c i) || decide (ev[r]? = some i)) &&
-      Exec.Targets (edgeOK g l k x t i (r+(event c i).toNat)) n) = true := by
-  simp only [valid,Bool.and_eq_true,List.all_eq_true,List.mem_range] at v
+    | .halt => !(observe i) && r == ev.size
+    | n => (!(observe i) || decide (ev[r]? = some i)) &&
+      Exec.Targets (edgeOK g l k x t i (r+(observe i).toNat)) n) = true := by
+  simp only [validFor,Bool.and_eq_true,List.all_eq_true,List.mem_range] at v
   have h := v.2 t ht i hi
   obtain ⟨_,eq⟩ := getElem?_eq_some_iff.mp node
-  unfold rule at h
+  unfold ruleFor at h
   rw [lab,getElem!_pos g i hi,eq] at h
   cases n <;> exact h
 
-theorem invariant {c g k x l ev w t i xs} (v : valid c g k x l ev = true)
+theorem invariant {observe g k x l ev w t i xs} (v : validFor observe g k x l ev = true)
     (p : Trace g k x w t i xs) :
     t < 4 ∧ i < g.size ∧ (xs.length ≤ rank k t i ∧ rank k t i < 32000) ∧ ∃ r, label g l t i = some r ∧
-      xs.reverse.filter (event c) = ev.toList.take r := by
+      xs.reverse.filter observe = ev.toList.take r := by
   induction p with
   | start =>
     have a := of_decide_eq_true ((Bool.and_eq_true _ _).mp v).1
@@ -198,8 +201,8 @@ theorem invariant {c g k x l ev w t i xs} (v : valid c g k x l ev = true)
   | @next i t j xs n prior node e ok count ih =>
     obtain ⟨ht,hi,inv,r,lab,pre⟩ := ih
     have rule' := localRule v ht hi lab node
-    have step : (!(event c i) || decide (ev[r]? = some i)) = true ∧
-        edgeOK g l k x t i (r+(event c i).toNat) j = true := by
+    have step : (!(observe i) || decide (ev[r]? = some i)) = true ∧
+        edgeOK g l k x t i (r+(observe i).toNat) j = true := by
       cases n with
       | halt => contradiction
       | barrier h => change j = h at e; subst j; exact (Bool.and_eq_true _ _).mp rule'
@@ -211,9 +214,9 @@ theorem invariant {c g k x l ev w t i xs} (v : valid c g k x l ev = true)
         · exact ⟨hit,((Bool.and_eq_true _ _).mp rest).2⟩
     have dst := step.2
     simp only [edgeOK,count,Bool.not_true,Bool.false_or,Bool.and_eq_true,decide_eq_true_eq] at dst
-    refine ⟨dst.1.1.1,dst.1.1.2,⟨by rw [List.length_cons]; omega,dst.2.2⟩,r+(event c i).toNat,dst.1.2,?_⟩
+    refine ⟨dst.1.1.1,dst.1.1.2,⟨by rw [List.length_cons]; omega,dst.2.2⟩,r+(observe i).toNat,dst.1.2,?_⟩
     rw [List.reverse_cons,List.filter_append,pre]
-    cases eq : event c i with
+    cases eq : observe i with
     | false => simp [eq]
     | true =>
       have hit := step.1
@@ -221,15 +224,20 @@ theorem invariant {c g k x l ev w t i xs} (v : valid c g k x l ev = true)
       simp only [Bool.toNat_true,List.take_add_one,Array.getElem?_toList,hit]
       simp [eq]
 
-theorem ordered {c g k x l ev w t i xs} (v : valid c g k x l ev = true)
+theorem ordered {observe g k x l ev w t i xs} (v : validFor observe g k x l ev = true)
     (p : Trace g k x w t i xs) (halt : g[i]? = some .halt) :
-    xs.reverse.filter (event c) = ev.toList := by
+    xs.reverse.filter observe = ev.toList := by
   obtain ⟨ht,hi,inv,r,lab,pre⟩ := invariant v p
   have done := localRule v ht hi lab halt
   have eq : r = ev.toList.length := by
     simp only [Array.length_toList]
     exact eq_of_beq ((Bool.and_eq_true _ _).mp done).2
   rw [pre,eq,List.take_length]
+
+-- MMAC and barrier projection. Other projections use the same
+-- trace induction and the same branch rules with a different filter.
+abbrev propose (c : Code) := proposeFor (event c)
+abbrev valid (c : Code) := validFor (event c)
 
 def admits (k : Kind) (x w t i j : Nat) :=
   keep k x t i j && permitted k x w i j
@@ -444,12 +452,12 @@ theorem joint {c k bs} (checked : Certified c k bs) : GroupSafe c k := by
 def tests : Kind → List Nat
   | .out => [758,1114,1130,1155,1413]
   | .dq => [1323,1421,1541,3213,3311,3431]
-  | .kv => [1077,2979]
+  | .kv => [1077,1379,2979,3281]
 
 def useExec : Kind → List Nat
   | .out => [757]
   | .dq => [1420,3310]
-  | .kv => [1076,2977]
+  | .kv => [1076,1361,2977,3273,794,2702]
 
 def fullAnd (bit : Bool) :=
   let v : BitVec 64 := if bit then -1 else 0
@@ -473,8 +481,8 @@ def bits (k : Kind) (x t i : Nat) : Option Bool :=
   | .dq,3213 => some (v-n == 1)
   | .dq,3311 => some (!(fullAnd (v-n == 1)))
   | .dq,3431 => some (!(v-n != 0))
-  | .kv,1077 => some (fullAnd (((3 : BitVec 32)-n).sle (3-u)))
-  | .kv,2979 => some (fullAnd (((3 : BitVec 32)-n).sle (3-v)))
+  | .kv,1077 | .kv,1379 => some (fullAnd (((3 : BitVec 32)-n).sle (3-u)))
+  | .kv,2979 | .kv,3281 => some (fullAnd (((3 : BitVec 32)-n).sle (3-v)))
   | _,_ => none
 
 def agreeAt (k : Kind) (x t i : Nat) :=

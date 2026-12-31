@@ -4,6 +4,26 @@ from hcu_verify.pipeline import check_lean
 
 
 class WidePackTest(unittest.TestCase):
+    def test_reverse_statistics(self):
+        check_lean("""import Hcu.Check.KVStats
+open Hcu.Attention KVStats
+def raw := (Array.replicate 1388 0).set! 1387 (Raw.two 0xdc5c9f00 0x337f006f)
+#guard displacement raw false false 0 == some (-256)
+#guard displacement (edit raw) false false 0 == some 0
+#guard displacement (raw.set! 1387 (Raw.two 0xdc5c9f00 0x337f006e)) false false 0 == none
+#guard KVHead.opened 3 0 && !(KVHead.opened 3 1)
+#guard KVHead.live 207 0 && !(KVHead.live 208 0)
+#guard [0,1].all fun x => (expected x).count 1387 == 2-x && (expected x).count 3289 == x
+theorem result :
+    CausalK.branch .kv 0 2 1379 = some false ∧ CausalK.branch .kv 0 3 1379 = some true ∧
+    CausalK.branch .kv 0 1 3281 = some true ∧ CausalK.branch .kv 1 1 3281 = some false ∧
+    CausalK.branch .kv 0 0 801 = some false ∧ CausalK.branch .kv 0 0 2818 = some true ∧
+    dec (2^32 + 12) = 2^32-244 ∧ ptr (2^32+256) 2 = 2^32-256 ∧
+    addPair (2^64-4) 48 0 = 44 ∧ ((44 : Int)-256)%2^64 = 2^64-212 ∧
+    row 0 255 3 3 = 191 ∧ row 1 255 3 3 = 127 ∧ row 2 255 3 3 = 63 := by decide +kernel
+#print axioms _root_.result
+""")
+
     def test_query_statistics(self):
         check_lean("""import Hcu.Check.QueryStats
 open Hcu.Attention Hcu.Attention.QueryStats
