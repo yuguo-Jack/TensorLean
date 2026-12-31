@@ -4,6 +4,40 @@ from hcu_verify.pipeline import check_lean
 
 
 class WidePackTest(unittest.TestCase):
+    def test_statistics_wait_and_routing(self):
+        check_lean("""import Hcu.Check.DeltaUse
+open Hcu.Attention
+def g : Sync.Graph := #[.edge 1 1,.edge 2 2,.edge 3 3,.halt]
+def c : Raw.Code := #[Raw.two 0xdc508000 0xd77f0006,0xbf8c0f70,
+  Raw.binary 0x04000000 1 13 215,0xbf810000]
+def table : QueueAge.Code := #[
+  ⟨0,2^471,1,16,16,[1],[]⟩,⟨0,0,0,0,16,[2],[(0,0)]⟩,
+  ⟨2^471,0,0,16,16,[3],[]⟩,⟨0,0,0,16,16,[],[]⟩]
+def late : QueueAge.Code := table.set! 1 ⟨0,0,0,1,16,[2],[(0,0)]⟩
+#guard VMHistory.bound c g table
+#guard !VMHistory.bound (c.set! 1 0xbf8c0f71) g table
+#guard !VMHistory.bound c (g.set! 0 (.edge 1 2)) table
+#guard !VMHistory.bound (c.set! 0 0xbf800000) g table
+#guard QueueAge.check table && !QueueAge.check late
+theorem drain : VMHistory.Drained c [1] := by
+  have path : WidePack.Arrive g 2 [1,0] :=
+    .next (.next .start (n:=.edge 1 1) (by decide) (Or.inl rfl))
+      (n:=.edge 2 2) (by decide) (Or.inl rfl)
+  exact VMHistory.discharged (g:=g) (p:=0) (i:=2) (ys:=[]) (by decide +kernel)
+    (QueueAge.safe (c:=table) (by decide +kernel)) (by decide +kernel) (by decide +kernel) path
+open DeltaUse
+def lo : Slot := ⟨false,0,0⟩
+def hi : Slot := ⟨false,4,0⟩
+def nextWord : Slot := ⟨false,1,0⟩
+theorem result : VMHistory.Drained c [1] ∧
+    issue true lo = 664 ∧ issue true hi = 665 ∧ dst true lo = 215 ∧ dst true hi = 216 ∧
+    index true hi 0 0 = 64 ∧ index false lo 0 1 = 64 ∧ index false nextWord 0 1 = 65 ∧
+    issue false lo = 1257 ∧ issue false nextWord = 1257 ∧ dst false nextWord = 144 ∧
+    VMHistory.threshold #[0xbf8c4070] 0 = 16 := by
+  exact ⟨drain,by decide +kernel⟩
+#print axioms result
+""")
+
     def test_reverse_statistics(self):
         check_lean("""import Hcu.Check.KVStats
 open Hcu.Attention KVStats

@@ -497,11 +497,12 @@ def chain_source():
     word = (root / "Word.lean").read_text(encoding="utf8")
     scheduled = (root / "ScheduledDot.lean").read_text(encoding="utf8")
     log_stat = (root / "LogStatistic.lean").read_text(encoding="utf8")
-    return ("import Hcu.Check.NormalPath\nimport Mathlib.Tactic.Linarith\n"
+    gradient = (root / "ScheduledGradient.lean").read_text(encoding="utf8")
+    return ("import Hcu.Check.NormalPath\nimport Hcu.Check.DeltaUse\nimport Mathlib.Tactic.Linarith\n"
             "import Hcu.Check.OutputGrid\nimport Reconstruct.Numerics.StandardModel\n"
             "import Spec.Numerics.FloatFormat\nimport Hcu.Check.CausalTail\n" + fold_source() + "\n"
             + re.sub(r"^import .*?$", "", dot, flags=re.M) + "\n" + chain + "\n" + transfer + "\n" + wide + "\n" + tree + "\n" + handoff
-            + "\n" + word + "\n" + scheduled + "\n" + log_stat)
+            + "\n" + word + "\n" + scheduled + "\n" + log_stat + "\n" + gradient)
 
 
 def loading(rows, record):
@@ -569,6 +570,7 @@ def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
         "import Hcu.Check.NormalPath",
         "import Hcu.Check.QueryStats",
         "import Hcu.Check.KVStats",
+        "import Hcu.Check.DeltaUse",
         "import Hcu.Check.StoreJoin",
         "import Hcu.Check.LSE",
         "import Hcu.Check.Wide",
@@ -609,6 +611,7 @@ def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
              2319, 2323, 2327, 2410, 2421, 2445, 2450, 3493, 3507, 3508, 3615),
     }
     queue_stats = {}
+    delta_inputs = {}
     pattern = "h0"
     for i, key in enumerate(sorted(data)):
         size = fixture["functions"][key]["instructions"]
@@ -940,6 +943,15 @@ def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
                 pattern = f"⟨{pattern},hbar{i}⟩"
                 claims.append(f"BarrierFault.Deadlock {path_args}")
                 terms.append(f"BarrierFault.certify ({workgroup}) hbar{i}")
+                if key in (dq, dkv):
+                    lane = "true" if key == dq else "false"
+                    arg = f"code{i} {lane} program{i} paths{i}"
+                    goals.append(f"((DeltaUse.covered {arg} && DeltaUse.binds code{i} asyncRegs{i} paths{i}) "
+                                 f"&& DeltaUse.mutation {arg})")
+                    pattern = f"⟨{pattern},huse{i}⟩"
+                    claims.append(f"DeltaUse.Fault {arg}")
+                    terms.append(f"DeltaUse.fault huse{i}.2")
+                    delta_inputs[key] = (i, arg, workgroup)
                 if key == dkv:
                     kv_code, kv_work = f"code{i}", workgroup
                     goals.append(f"KVStats.accepts code{i}")
@@ -1045,6 +1057,16 @@ def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
         pattern = f"⟨{pattern},hWide⟩"
         claims.extend(["Wide.Checked wideCode widePairs", "wideNegatives = true"])
         terms.extend(["Wide.certify hWide.1", "hWide.2"])
+        gradient_inputs = []
+        for key, checked in [(dq, f"⟨{query_proof},QueryStats.Scalar.addressed {query_proof} {scalar_proof}⟩"),
+                             (dkv, "(KVStats.certify hKVStats)")]:
+            j, use_args, waves = delta_inputs[key]
+            operands = (f"huse{j}.1.2 (QueueAge.certify (Eq.mpr (Bool.and_eq_true _ _) hq{j})).1 "
+                        f"huse{j}.1.1 {checked} ({waves}) (CausalFlow.certify hflow{j}.1 hm{j}.1) "
+                        f"(Wide.certify hWide.1)")
+            gradient_inputs.append((j, key == dq, checked, use_args, operands))
+            claims.extend([f"DeltaUse.Supplied {use_args} wideCode", f"DeltaUse.AllUses {use_args} wideCode"])
+            terms.extend([f"DeltaUse.supply {operands}", f"DeltaUse.allUses {operands}"])
         claims.append(f"KVStats.Linked {output_code} {kv_code} wideCode")
         terms.append(f"KVStats.link (KVStats.certify hKVStats) {stat_proof} ({kv_work}) (Wide.certify hWide.1)")
         claims.append(f"QueryStats.Linked {output_code} {query_code} wideCode")
@@ -1088,6 +1110,16 @@ def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
                     terms.append(fit)
                     claims.append(f"ScheduledDot.Schedule {output_code} {output_group} wideCode wideTrees")
                     terms.append(f"ScheduledDot.schedule ({grid_link}) (Wide.certify hWide.1) hwideTree")
+                    for j, query, checked, use_args, operands in gradient_inputs:
+                        goals.append(f"(ScheduledGradient.redirect code{j} {str(query).lower()} paths{j})")
+                        pattern = f"⟨{pattern},hredirect{j}⟩"
+                        claims.append(f"ScheduledGradient.Fault {use_args} wideCode wideTrees")
+                        terms.append(f"ScheduledGradient.fault (DeltaUse.fault huse{j}.2) hredirect{j} "
+                                     f"{checked} (DeltaUse.allUses {operands}) (Wide.certify hWide.1) hwideTree")
+                        claims.append(f"ScheduledGradient.Schedule {output_code} {output_group} "
+                                      f"{use_args} wideCode wideTrees")
+                        terms.append(f"ScheduledGradient.schedule (ScheduledDot.schedule ({grid_link}) "
+                                     f"(Wide.certify hWide.1) hwideTree) (DeltaUse.allUses {operands})")
                     claims.append("ScheduledDot.Fault wideCode wideTrees")
                     terms.append("ScheduledDot.fault (Wide.certify hWide.1) hwideTree")
                     claims.append(f"Wide.Transfer {tail} wideCode wideTrees")
@@ -1194,6 +1226,10 @@ def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
                                                 status="deadlock_in_four_wave_model",
                                                 other_waves_halted=True,
                                                 completion_if_last_wave_can_release_alone=True)),
+            delta_consumers=dict(query_slots=64, kv_slots=32, checked_vm_history=True,
+                                 every_transposed_half=bool(wide_dot), numerical_bridge=bool(wide_dot and upstream),
+                                 wrong_row_mutations=[1212, 1581],
+                                 local_bf16_after_redirect=[0, 128] if wide_dot and upstream else None),
             kv_statistics=dict(priming_loads=[802, 2710], last_query=128,
                                dot_packets=[1257, 3159], reverse_prefetch=[1387, 3289],
                                skip_on_last=[1379, 3281], trips=[[3, 1], [2, 2]],

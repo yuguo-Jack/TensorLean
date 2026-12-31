@@ -388,4 +388,6 @@ cmp tests/attention_causal_launch.json hygon_tmp/fa1/causal-launch.json
 
 [因果前向 LSE 的寄存器来源和误差界](STATUS.md#lse-是怎样算出来的)说明如何把实际写出的 v72 与 NV 的行对数规格对照，并用改变一次跨 lane 取数的变体验证检查器。
 
-[反向 dQ 的统计量地址](STATUS.md#dq-如何读取前向统计量)和 [dK/dV 的倒序预取](STATUS.md#dk-和-dv-的倒序预取)说明了两种不同的行跨度以及两个偏移错误的离线反例。新版 D128 观察器加查前向空指针与缩放字、两次反向的布局和网格。历史归档缺少这些字段，重放明确报告 `statistic_inputs_observed=false`。要求新观测时向 `attention_archive.launches` 传 `require_statistics=True`，旧记录和缺项记录都会被拒绝。
+[反向 dQ 的统计量地址](STATUS.md#dq-如何读取前向统计量)和 [dK/dV 的倒序预取](STATUS.md#dk-和-dv-的倒序预取)说明了两种不同的行跨度以及两个偏移错误的离线反例。新版 D128 观察器加查前向空指针与缩放字、两次反向的布局和网格。[实机归档](tests/attention_causal_launch.json) 中 `normalization=3` 和 `stat_inputs=16383`，标准重放强制检查两个字段。旧记录仍可用 `attention_archive.launches` 单独查看，此时 `statistic_inputs_observed=false`。
+
+[从 Δ 到反向 MMAC 的 BF16 输入](STATUS.md#从-δ-到反向-mmac-的-bf16-输入)继续检查请求完成、行号、减法、乘法和两种精度的舍入。两例同时改指令和数据流的错误仍能通过局部解码，Lean 能证明选错行使局部结果从 0 变成 128。

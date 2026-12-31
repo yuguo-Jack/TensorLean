@@ -144,7 +144,7 @@ def verify(target, replay=False):
     stats = validate(data)
     stats["observed_abi"] = launches(
         data["calls"], json.loads(DATA.with_name("attention_launch.json").read_bytes()),
-        json.loads(DATA.with_name("attention_causal_launch.json").read_bytes()))
+        json.loads(DATA.with_name("attention_causal_launch.json").read_bytes()), require_statistics=True)
     files = certificate(data["dots"], data["inputs"])
     files["Main.lean"], main = main_isa.certificate(data)
     files["Synchrony.lean"], control = control_archive.certificate(data)

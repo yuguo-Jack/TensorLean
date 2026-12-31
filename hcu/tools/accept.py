@@ -174,6 +174,13 @@ def main():
                         and fault["log_separation"] and (fault["first_sum"], fault["edited_sum"]) == (5,4)):
                     raise SystemExit("missing conditional causal LSE or exchange fault result")
             if args.wide_dot:
+                consumers = private["store_cells"]["delta_consumers"]
+                if not (consumers["checked_vm_history"] and consumers["every_transposed_half"]
+                        and (consumers["query_slots"], consumers["kv_slots"]) == (64, 32)
+                        and consumers["wrong_row_mutations"] == [1212, 1581]
+                        and consumers["numerical_bridge"] == args.upstream
+                        and consumers["local_bf16_after_redirect"] == ([0, 128] if args.upstream else None)):
+                    raise SystemExit("missing dynamic delta consumer, numerical bridge or wrong-row fault")
                 reverse = private["store_cells"]["kv_statistics"]
                 if not (reverse["scheduled_writers"] and reverse["trips"] == [[3, 1], [2, 2]]
                         and reverse["same_graph_cross_head"] == 1387):
