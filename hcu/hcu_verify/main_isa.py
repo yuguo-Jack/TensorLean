@@ -523,6 +523,7 @@ def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
         "import Hcu.Check.CausalPath",
         "import Hcu.Check.CausalChoice",
         "import Hcu.Check.CausalK",
+        "import Hcu.Check.CausalSource",
         "import Hcu.Check.StoreJoin",
         "import Hcu.Check.LSE",
         "import Hcu.Check.Wide",
@@ -772,6 +773,13 @@ def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
                            f"CausalK.Control {path_args}", f"CausalK.rejects {path_args} = true"])
             terms.extend([loop, f"CausalK.joint ({loop})",
                           f"CausalK.control hkloop{i}.1.2 hm{i}.1 hkloop{i}.1.1", f"hkloop{i}.2"])
+            source_args = f"code{i} program{i} {label}"
+            goals.append(f"(CausalSource.accepts {source_args} && CausalSource.rejects {source_args})")
+            pattern = f"⟨{pattern},hsrc{i}⟩"
+            claims.extend([f"CausalSource.Certified {path_args} program{i}",
+                           f"CausalSource.rejects {source_args} = true"])
+            terms.extend([f"CausalSource.certify hsrc{i}.1 (Raw.certify h{i}.1) hm{i}.1",
+                          f"hsrc{i}.2"])
             if key == fwd:
                 tail = f"code{i} {name}"
                 tail_proof = f"CausalTail.certify ht.1 hm{i}.1 (WidePack.certify hp{i}.1)"
@@ -929,6 +937,14 @@ def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
             requires=("terminating wave trace, slice inputs (129, window 0, restored spills "
                       "and block indices), projected registers and SCC preserved between sites, "
                       "EXEC consistent with row masks; no hardware progress conclusion"),
+        ),
+        causal_sources=dict(
+            chains=180, static_matrix_pcs=928, step_references=960, shared_prefix_references=32,
+            demands=dict(output=1260, query=3872, key_value=1936),
+            source_edits=720, unrelated_writes=181, mask_edits=16,
+            requires=("projected VGPR and EXEC effects, row comparison live-ins and load packet "
+                      "semantics; excludes memory contents, initial seed values, inter-iteration "
+                      "arithmetic and numerical correctness"),
         ),
         causal_loops=dict(
             # Per wave, in increasing block-index order.

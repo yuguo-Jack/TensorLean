@@ -39,6 +39,7 @@ import Hcu.Check.CausalGrid
 import Hcu.Check.CausalPath
 import Hcu.Check.CausalChoice
 import Hcu.Check.CausalK
+import Hcu.Check.CausalSource
 import Hcu.Check.Counterexamples
 import Hcu.Check.ReductionInput
 import Hcu.Check.LSE

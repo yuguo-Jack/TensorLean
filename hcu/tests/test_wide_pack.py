@@ -169,3 +169,33 @@ theorem result :
     counts c [1,2,1] = (2,1) := by decide +kernel
 #print axioms result
 """)
+
+    def test_causal_reaching_definitions(self):
+        check_lean("""import Hcu.Check.CausalSource
+open Hcu.Attention
+open Hcu.Attention.CausalSource
+def g : Sync.Graph := #[.edge 1 1, .edge 2 2, .edge 3 4, .edge 4 4, .halt]
+def l := Array.replicate 5 Reconverge.Fact.full
+def c : Raw.Code := #[0xbf800000,0x7e0a0280,0xbf800000,0xbf800000,0xbf810000]
+def d := fixed 4 5 1 1
+def unsafeEdge := g.set! 0 (.edge 1 4)
+#guard check l (parents g) c d
+#guard !check l (parents g) (c.set! 3 0x7e0a0280) d
+#guard check l (parents g) (c.set! 3 0x7e0c0280) d
+#guard !check l (parents g) (c.set! 3 0xffffffff) d
+#guard !check l (parents unsafeEdge) c d
+#guard !check (l.set! 1 .free) (parents g) c d
+theorem result :
+    covers (parents g) g = true ∧
+    covers ((parents g).set! 4 [2]) g = false ∧
+    scratchOK #[0xbe800104] 0 = true ∧ scratchOK #[0xbe840180] 0 = false ∧
+    scratchOK #[0xbefe0180] 0 = false ∧
+    masks true true = (true,false,true) ∧ masks true false = (true,true,true) ∧
+    (∀ old packet u, run c true old packet u 5 = 0) ∧
+    (∀ old packet u, run c false old packet u 20 = packet 20) := by
+  refine ⟨?_,?_,?_,?_,?_,?_,?_,fun old packet u => value (r := 5) (by decide)
+    (by decide) c true old packet u,fun old packet u => value (r := 20) (by decide)
+    (by decide) c false old packet u⟩
+  all_goals decide +kernel
+#print axioms result
+""")
