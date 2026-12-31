@@ -131,7 +131,8 @@ def source(rows, upstream=False, layout=None):
     checks.append("GridLDS.rejects code")
     checks.append("GridRegs.rejects code")
     checks.append("GridBuffer.extra code")
-    header = "import Hcu.Check.GridBuffer"
+    checks.append("GridProducer.controls code")
+    header = "import Hcu.Check.GridProducer"
     proof = "theorem sound (ok : core = true) : Claims"
     close = "theorem result : Claims := sound (by native_decide)"
     if upstream:
@@ -161,9 +162,9 @@ set_option maxRecDepth 32768
 set_option maxHeartbeats 8000000
 def code : Hcu.Attention.Raw.Code := #{rows}
 def negatives := {" && ".join(checks)}
-{extra}def core := Dispatch.guards code && Feed.check code && Interior.check code && ((List.range 64).all fun j => accepted code (j+1)) && (Entry.check code && GridScale.check code && (GridScale.separated && negatives && (GridRegs.aliasCheck code && GridBuffer.check code && GridBuffer.negative code)))
+{extra}def core := Dispatch.guards code && Feed.check code && Interior.check code && ((List.range 64).all fun j => accepted code (j+1)) && (Entry.check code && GridScale.check code && (GridScale.separated && negatives && (GridRegs.aliasCheck code && GridBuffer.check code && (GridBuffer.negative code && GridProducer.check code && GridProducer.hazard code))))
 def verify := core{test}
-def Claims := Interior.Stores code ∧ (∀ n, 0 < n → n ≤ 64 → Dispatch.Grid code n) ∧ Entry.Whole code ∧ Entry.Reading code ∧ GridMemory.Supplied code ∧ GridScale.Certified code ∧ GridBuffer.Core code ∧ GridBuffer.Supplied code ∧ GridBuffer.Edited code ∧ (∀ n, 0 < n → n ≤ 64 → GridBuffer.Ordered code n ∧ GridBuffer.AtIssue code n) ∧ GridScale.Observed code ∧ (∀ n, 0 < n → n ≤ 64 → GridLDS.Certified code n) ∧ GridLDS.Delivery code ∧ (∀ n, 0 < n → n ≤ 64 → GridFold.Audited code n) ∧ GridRegs.Delivered code ∧ GridRegs.WrongBank code ∧ Entry.FirstLane ∧ negatives = true
+def Claims := Interior.Stores code ∧ (∀ n, 0 < n → n ≤ 64 → Dispatch.Grid code n) ∧ Entry.Whole code ∧ Entry.Reading code ∧ GridMemory.Supplied code ∧ GridScale.Certified code ∧ GridProducer.Supplied code ∧ GridProducer.Mapped code ∧ GridProducer.Altered code ∧ GridBuffer.Core code ∧ GridBuffer.Supplied code ∧ GridBuffer.Edited code ∧ (∀ n, 0 < n → n ≤ 64 → GridBuffer.Ordered code n ∧ GridBuffer.AtIssue code n) ∧ GridScale.Observed code ∧ (∀ n, 0 < n → n ≤ 64 → GridLDS.Certified code n) ∧ GridLDS.Delivery code ∧ (∀ n, 0 < n → n ≤ 64 → GridFold.Audited code n) ∧ GridRegs.Delivered code ∧ GridRegs.WrongBank code ∧ Entry.FirstLane ∧ negatives = true
 {proof} := by
   simp only [core,Bool.and_eq_true,List.all_eq_true,List.mem_range] at ok
   have grid (n : Nat) (lo : 0 < n) (hi : n ≤ 64) : Dispatch.Grid code n := by
@@ -173,9 +174,12 @@ def Claims := Interior.Stores code ∧ (∀ n, 0 < n → n ≤ 64 → Dispatch.G
   have whole := Entry.certify ok.2.1.1 (grid 64 (by decide) (by decide))
   have stream := GridMemory.supplied (Entry.reading whole)
   have scales := GridScale.certify ok.2.1.2 whole
-  have loads := GridBuffer.full ok.2.2.2.1.2 (grid 64 (by decide) (by decide)).2.1.2.2.1 (Entry.reading whole)
+  have aligned := (grid 64 (by decide) (by decide)).2.1.2.2.1
+  have loads := GridBuffer.full ok.2.2.2.1.2 aligned (Entry.reading whole)
+  have packets := GridProducer.mapped ok.2.2.2.2.1.2 aligned (Entry.reading whole)
   exact ⟨Interior.stores ok.1.1.2,grid,whole,Entry.reading whole,stream,scales,
-    loads,GridBuffer.supplied (Entry.reading whole) loads,GridBuffer.edited ok.2.2.2.2,
+    GridProducer.supplied (Entry.reading whole) loads packets,packets,GridProducer.altered ok.2.2.2.2.2,
+    loads,GridBuffer.supplied (Entry.reading whole) loads,GridBuffer.edited ok.2.2.2.2.1.1,
     fun n lo hi => ⟨GridBuffer.ordered (grid n lo hi).2.1.1,GridBuffer.atIssue (grid n lo hi).2.1.1⟩,
     GridScale.observed scales stream ok.2.2.1.1,
     fun n lo hi => GridLDS.certify (grid n lo hi).2.1.1,
@@ -214,7 +218,11 @@ def verify(image, asm=None, upstream=False, layout=None):
                                                 "satisfy Alignment.Run, finite BF16 store bound")
                                   if upstream else None),
                 soundness_axioms=clean, closed_instance_axioms=closed,
-                tile=[256, 256, 64], waves=12, depths=64, negative_edits=len(EDITS) + len(TAIL_EDITS) + len(FEED_EDITS) + len(GRID_EDITS) + len(ENTRY_EDITS) + 7 + 7 + 9 + 11 + 11,
+                tile=[256, 256, 64], waves=12, depths=64, negative_edits=len(EDITS) + len(TAIL_EDITS) + len(FEED_EDITS) + len(GRID_EDITS) + len(ENTRY_EDITS) + 7 + 7 + 9 + 11 + 11 + 8,
+                a_descriptor=dict(states=4*16*4*64, panels_per_wave=8, counter_exit=64,
+                                  edits=8, dead_borrow_control=502, same_lds_after_edit=483,
+                                  missed_carry=500, wrong_page=505, address_65536=[506, 508],
+                                  assumption="offen byte limit and M0 rotation"),
                 b_descriptor=dict(states=20*2*65, scalar_events=5+6*64, disabled_prefetch=64,
                                   edits=11, changed_requests=[dict(pc=809, wave=3, row=128),
                                                               dict(pc=1172, wave=7, row=256)],
@@ -239,7 +247,7 @@ def verify(image, asm=None, upstream=False, layout=None):
                       "exact integer per-channel expression, K permutation, grid writers N=4096 M=256*m",
                 requires="DTK row split and live-ins, phase barriers with retirement, VM/LGKM drain, register-packet completion and coherent LDS bytes; "
                          "one GEMM, batch=split=1, lane-zero estimates within correction domain, full EXEC at readfirstlane; M0 bits 18:17 rotate 32B units in each KiB; wave64 MMAC layout; "
-                         "projected descriptor, ALU, packed scales, pitch and no-wrap conditions; "
+                         "descriptor interpretation, ALU, packed scales, pitch and no-wrap conditions; "
                          "no full memory, floating-point value, unrestricted dispatch or device execution claim")
 
 

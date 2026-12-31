@@ -30,6 +30,31 @@ theorem result :
 #print axioms _root_.result
 """)
 
+    def test_producer(self):
+        src = contiguous.source([])
+        for term in ("GridProducer.Mapped", "GridProducer.Supplied", "GridProducer.Altered",
+                     "GridProducer.hazard", "GridProducer.check", "GridProducer.controls"):
+            self.assertIn(term, src)
+        check_lean("""import Hcu.Check.GridProducer
+open Hcu.Contiguous Hcu.Contiguous.GridProducer
+theorem result :
+    (model 0 0 0 0).base = Entry.weight-16 ∧
+    (model 0 0 0 1).base = Entry.weight+112 ∧
+    (pages 3 63)[7]? = some 457728 ∧
+    dest 457728 57 = 65520 ∧ dest 457728 58 = 64512 ∧
+    dest 65536 0 = 65536 ∧ dest 0 63 = 1008 ∧
+    request (model 3 15 3 63) (Feed.aOffset 4096 3 7 63) =
+      some (Entry.weight+4*33554432-16) ∧
+    request (model 3 15 3 63) (Feed.aOffset 4096 3 7 63 + 1) = none ∧
+    request {model 0 0 0 0 with format := 1} 16 = none ∧
+    cmp (file (model 1 3 1 63)) 0xbf040551 = some true ∧
+    cmp (file (model 1 3 1 64)) 0xbf040551 = some false ∧
+    cmp (file (model 1 3 1 64)) 0xbf048051 = some false ∧
+    initial #[] seed = none ∧ replay #[] seed 1 = none ∧
+    check #[] = false ∧ hazard #[] = false := by decide +kernel
+#print axioms _root_.result
+""")
+
     def test_b_descriptor(self):
         for term in ("GridBuffer.Core", "GridBuffer.Supplied", "GridBuffer.Edited",
                      "GridBuffer.Ordered", "GridBuffer.extra", "GridBuffer.negative"):
@@ -209,7 +234,7 @@ theorem result :
         src = contiguous.source([], True)
         self.assertIn("Budget.certify", src)
         self.assertIn("Budget.readResult", src)
-        self.assertIn("GridBuffer.operands", src)
+        self.assertIn("GridProducer.operands", src)
         self.assertIn("inhabitedRun", src)
         self.assertIn("NV.joined", src)
         self.assertIn("Alignment.trace", src)
