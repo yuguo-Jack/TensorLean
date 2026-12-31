@@ -41,6 +41,7 @@ import Hcu.Check.CausalChoice
 import Hcu.Check.CausalK
 import Hcu.Check.CausalSource
 import Hcu.Check.CausalFlow
+import Hcu.Check.DynamicChain
 import Hcu.Check.Counterexamples
 import Hcu.Check.ReductionInput
 import Hcu.Check.LSE

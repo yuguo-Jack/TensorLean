@@ -554,6 +554,7 @@ def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
         "import Hcu.Check.CausalK",
         "import Hcu.Check.CausalSource",
         "import Hcu.Check.CausalFlow",
+        "import Hcu.Check.DynamicChain",
         "import Hcu.Check.StoreJoin",
         "import Hcu.Check.LSE",
         "import Hcu.Check.Wide",
@@ -786,6 +787,13 @@ def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
         pattern = f"⟨{pattern},hflow{i}⟩"
         claims.extend([f"CausalFlow.Certified {flow_args}", f"CausalFlow.rejects {flow_args} = true"])
         terms.extend([f"CausalFlow.certify hflow{i}.1 hm{i}.1", f"hflow{i}.2"])
+        chain_args = f"code{i} {bf} {label} program{i}"
+        goals.append(f"(DynamicChain.accepts {chain_args} && DynamicChain.rejects {chain_args})")
+        pattern = f"⟨{pattern},hdyn{i}⟩"
+        claims.extend([f"DynamicChain.Certified {params}", f"DynamicChain.rejects {chain_args} = true"])
+        terms.extend([f"DynamicChain.certify hdyn{i}.1 "
+                      f"(CausalSource.certify hsrc{i}.1 (Raw.certify {raw_ok}) hm{i}.1) "
+                      f"(CausalFlow.certify hflow{i}.1 hm{i}.1) hm{i}.1", f"hdyn{i}.2"])
         if key in (fwd, dkv, dq):
             name = f"pairs128_{i}"
             decl, wide_packing[key] = payload.wide_decl(rows, key == fwd, name)
@@ -977,6 +985,13 @@ def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
                       "EXEC consistent with row masks; no hardware progress conclusion"),
         ),
         matrix_sources=sources,
+        dynamic_chains=dict(
+            histories=sum(s["chains"] for s in sources.values()),
+            broken_links=sum(s["steps"] - s["chains"] for s in sources.values()),
+            requires=("one wave history for all lanes and output components; projected ALU frame, "
+                      "retired memory, wave64 MMAC semantics with the supplied instruction operator. "
+                      "Conditional on reaching the terminal PC. No tensor address or FP guarantee."),
+        ),
         nonlinear_delivery=dict(
             functions=len(data), probability=304, gradient=288, source_edges=2336,
             packed_word_uses=1792, half_uses=3584, erased_exp_or_pack=1184,

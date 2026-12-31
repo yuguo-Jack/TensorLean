@@ -269,3 +269,33 @@ theorem result :
   exact ⟨by decide,by decide,by decide,by decide,fun _ h => short h⟩
 #print axioms result
 """)
+
+    def test_dynamic_mmac_chain(self):
+        check_lean("""import Hcu.Check.DynamicChain
+open Hcu.Attention Hcu.Attention.Raw Hcu.Attention.DynamicChain
+def a : Step := ⟨0,8,0,2,4,0,0,0,0,0,0,0⟩
+def b : Step := ⟨2,12,16,18,8,0,0,0,0,0,0,0⟩
+def c : Code := #[two 0xffd40008 (triplet 0 2 4),0xbf800000,
+                  two 0xffd4000c (triplet 16 18 8)]
+def l := Array.replicate 3 Reconverge.Fact.full
+def q : Chain := ⟨2,false,4,[a,b]⟩
+def v : Wave Int := fun lane xs reg half => (lane+reg+half+xs.length : Nat)
+def es : List Visit := [(a,[]),(b,[1,0])]
+def pickFirst (c : Int) (xs : List (Int × Int)) := c*10 + xs.head!.1
+theorem result :
+    DynamicChain.accepts c true l [q] = true ∧
+    DynamicChain.rejects c true l [q] = true ∧
+    DynamicChain.accepts c false l [q] = false ∧
+    DynamicChain.accepts c true l [{q with seed := 8}] = false ∧
+    DynamicChain.accepts c true (l.set! 0 .free) [q] = false ∧
+    DynamicChain.accepts c true l [{q with steps := []}] = false ∧
+    (stream v 0 0 es).length = 32 ∧
+    es.foldl (issueAt v pickFirst 0 0) 1 = 118 ∧
+    es.reverse.foldl (issueAt v pickFirst 0 0) 1 = 280 ∧
+    (∀ init, es.foldl (issueAt v exactMac 0 0) init =
+     init + ((stream v 0 0 es).map fun p => p.1*p.2).sum) := by
+  exact ⟨by decide +kernel,by decide +kernel,by decide +kernel,by decide +kernel,
+    by decide +kernel,by decide +kernel,count v 0 0 es,by decide +kernel,
+    by decide +kernel,exactStream v 0 0 es⟩
+#print axioms result
+""")
