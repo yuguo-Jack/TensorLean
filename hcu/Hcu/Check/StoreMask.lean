@@ -1,4 +1,4 @@
-import Hcu.Check.MaskGate
+import Hcu.Check.MaskOperands
 
 namespace Hcu.Attention.StoreMask
 open Raw CausalSource CausalFlow Accumulator WidePack DynamicChain StoreValue StoreCell
@@ -76,42 +76,50 @@ theorem stable (safe : span c g lo hi = true) (path : Arrive g hi x)
 
 #print axioms stable
 
--- Check register inputs at the actual compare. The path to the EXEC
--- bit is derived by MaskGate, including the two DWORD spills.
-def Compare (c : Code) (g : Sync.Graph) (q : Bool) (base : Nat) (w : CausalGrid.Write)
+-- Cover inactive lanes too. A store issued by an entire wave may
+-- have individual lanes that must leave their addresses untouched.
+def Precise (c : Code) (k : Kind) (bs : List Group) :=
+  ∀ g, Sync.graph c = some g → ∀ i (b : Group) (p : Nat) (r : Pack.Route), i < groups k → bs[i]? = some b →
+    b.routes[p]? = some r → ∀ block t x, block < MaskOperands.width k → t < 256 →
+      Arrive g r.store x → ∀ values a o active, Live c g values a o (t%64) active →
+        MaskOperands.Inputs c g k block t (history r.store x (gate k i)) active →
+        active x = decide (MaskOperands.logical k i block t < 129)
+
+theorem precise (exactGate : MaskOperands.Exact c k) (ok : check c k bs = true) :
+    Precise c k bs := by
+  intro g hg i b p r hi hb hr block t x hx ht path values a o active sem inp
+  obtain ⟨visit,same⟩ := stable (site ok hg hi hb hr) path sem
+  exact same.trans (exactGate g hg i block t _ active hi hx ht visit inp)
+
+#print axioms precise
+
+def Compare (c : Code) (g : Sync.Graph) (q : Bool) (w : CausalGrid.Write)
     (active : Hist → Bool) (store : Nat) (x : Hist) :=
-  let s := CausalGrid.visit q w
-  let m := CausalGrid.origin q w.alt w.x
-  ∃ e cmp, CausalGrad.Inputs e s base w.y m w.tid ∧ CausalGrad.maskRow c s = some cmp ∧
-    MaskGate.Inputs c g (CausalPath.grad q) (CausalGrid.groupIndex w) (w.tid%64)
-      (history store x (CausalGrad.gate s)) active ((129+radix-m)%radix) (Address.eval e cmp)
+  MaskOperands.Inputs c g (CausalPath.grad q) w.x w.tid
+    (history store x (gate (CausalPath.grad q) (CausalGrid.groupIndex w))) active
 
 def OutputCompare (c : Code) (g : Sync.Graph) (z t : Nat) (x : Hist) (active : Hist → Bool) :=
-  MaskGate.Inputs c g .out 0 (t%64) x active
-    ((129+radix-(((3+(radix-1-z))%radix) <<< 6)%radix)%radix) (CausalTail.row t)
+  MaskOperands.Inputs c g .out z t x active
 
-theorem gradientLive (gates : MaskGate.Certified c l (CausalPath.grad q))
-    (ok : check c (CausalPath.grad q) bs = true)
-    (hg : Sync.graph c = some g) (grid : CausalGrid.Binding c bs q)
-    (written : Stores bs w hi) (path : Arrive g hi x) (mem : base+66048 ≤ 2^64)
+theorem gradientLive (all : Precise c (CausalPath.grad q) bs)
+    (hg : Sync.graph c = some g) (written : Stores bs w hi) (path : Arrive g hi x)
     (test : CausalGrid.Active q v w)
-    (sem : Live c g values a o lane active) (cmp : Compare c g q base w active hi x) :
+    (sem : Live c g values a o (w.tid%64) active) (cmp : Compare c g q w active hi x) :
     active x = true := by
-  obtain ⟨atGate,same⟩ := stable (gradient ok hg written) path sem
-  obtain ⟨_,_,_,_,_,cmpRow,_,_,_,expr,_,_,_,_,both⟩ := grid v w base test mem
-  obtain ⟨env,cmp',inp,eq',bit⟩ := cmp
-  obtain rfl := Option.some.inj (expr.symm.trans eq')
   have idx : CausalGrid.groupIndex w < groups (CausalPath.grad q) := by
     unfold CausalGrid.groupIndex CausalPath.grad
     cases q <;> cases w.alt <;> cases w.second <;> decide
-  have eq : gate (CausalPath.grad q) (CausalGrid.groupIndex w) =
-      CausalGrad.gate (CausalGrid.visit q w) := by
-    unfold CausalGrid.groupIndex CausalPath.grad CausalGrid.visit
+  have eq : MaskOperands.logical (CausalPath.grad q) (CausalGrid.groupIndex w) w.x w.tid =
+      CausalGrid.row q w := by
+    unfold MaskOperands.logical MaskOperands.origin MaskOperands.bias CausalPath.grad
+      CausalGrid.row CausalGrid.blockRow CausalGrid.visit CausalGrid.groupIndex CausalGrad.bias
     cases q <;> cases w.alt <;> cases w.second <;> rfl
-  have path' := atGate
-  rw [← eq] at path' bit same
-  have input := (gates.2 g hg _ _ _ _ _ _ idx (by omega : w.tid%64 < 64) path' bit).2
-  exact same.trans (input.trans (both env inp).1)
+  obtain ⟨b,r,hb,hr,rfl⟩ := written
+  have bound : w.x < MaskOperands.width (CausalPath.grad q) := by
+    have h := test.1
+    cases q <;> exact h
+  exact (all g hg _ _ _ _ idx hb hr _ _ _ bound test.2.2.1 path _ _ _ _ sem cmp).trans
+    (decide_eq_true (eq.symm ▸ test.2.2.2.2.2.2))
 
 def Gradients (c : Code) (l : Reconverge.Labels) (mode : View)
     (qs : List Chain) (fs : List Flow) (bs : List Group) (q : Bool) :=
@@ -127,15 +135,13 @@ def Gradients (c : Code) (l : Reconverge.Labels) (mode : View)
           ∃ x es, FinalCell.latest hit xs = some (r.store,x) ∧
             Formula c true g l qs fs r.store x (port r (j%2)) es ∧
             ∀ values a o mac z active conv, Local c true g l values a o mac z →
-              Live c g values a o lane active → Compare c g q base w active r.store x →
+              Live c g values a o lane active → Compare c g q w active r.store x →
               Pack.Sem c (regs values lane r.store x) conv r →
               active x = true ∧
               FinalCell.read c hit values lane (j%2) xs =
                 some (conv (readValue c values a o mac z lane r.store x (port r (j%2)) es))
 
-theorem gradients (gates : MaskGate.Certified c l (CausalPath.grad q))
-    (ok : check c (CausalPath.grad q) bs = true)
-    (grid : CausalGrid.Certified c q bs) (done : FinalCell.Final c l mode qs fs bs q) :
+theorem gradients (checkedMasks : Precise c (CausalPath.grad q) bs) (done : FinalCell.Final c l mode qs fs bs q) :
     Gradients c l mode qs fs bs q := by
   refine ⟨done,?_⟩
   obtain ⟨g,hg,all⟩ := done
@@ -149,7 +155,7 @@ theorem gradients (gates : MaskGate.Certified c l (CausalPath.grad q))
   have arr := CausalPath.arrive (CausalK.base atPC)
   refine ⟨x,es,which,formula,?_⟩
   intro values a o mac z active conv sem live cmp cast
-  have on := gradientLive gates ok hg grid.2.2.1 store arr mem valid.1 live cmp
+  have on := gradientLive checkedMasks hg store arr valid.1 live cmp
   exact ⟨on,out _ _ _ _ _ _ _ sem live on cast⟩
 
 #print axioms gradients
@@ -174,7 +180,7 @@ def Output (c : Code) (l : Reconverge.Labels) (mode : View)
               (OutputCompare c g z tid (history r.store x 1638) active → active x = true)
 
 theorem output {s j e}
-    (gates : MaskGate.Certified c l .out)
+    (gates : MaskOperands.Exact c .out)
     (ok : check c .out bs = true)
     (path : CausalPath.Certified c .out bs)
     (tail : CausalTail.Certified c bs)
@@ -202,8 +208,10 @@ theorem output {s j e}
   obtain ⟨atGate,unchanged⟩ := stable safe arr live
   refine ⟨atGate,?_⟩
   intro cmp
-  have input := (gates.2 g hg 0 (tid%64) _ _ _ _ (by decide) (by omega) atGate cmp).2
-  exact unchanged.trans (input.trans enabled)
+  have input := gates g hg 0 z tid _ active (by decide) act.2.1 act.2.2.1 atGate cmp
+  have good := (CausalTail.live act.2.1 act.2.2.1).mp enabled
+  exact unchanged.trans (input.trans (decide_eq_true (by
+    simpa [MaskOperands.logical,MaskOperands.origin,MaskOperands.bias,CausalTail.logical] using good)))
 
 #print axioms output
 

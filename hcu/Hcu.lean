@@ -46,7 +46,9 @@ import Hcu.Check.Accumulator
 import Hcu.Check.StoreValue
 import Hcu.Check.StoreCell
 import Hcu.Check.MaskGate
+import Hcu.Check.MaskOperands
 import Hcu.Check.StoreMask
+import Hcu.Check.MaskTrace
 import Hcu.Check.Counterexamples
 import Hcu.Check.ReductionInput
 import Hcu.Check.LSE

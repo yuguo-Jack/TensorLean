@@ -150,6 +150,33 @@ theorem result :
 #print axioms result
 """)
 
+    def test_dynamic_row_operands(self):
+        check_lean("""import Hcu.Check.MaskOperands
+open Hcu.Attention
+open Hcu.Attention.MaskOperands
+def labels : Reconverge.Labels := #[.full, .full, .full, .full, .full, .full]
+def graph : Sync.Graph := #[.edge 1 1, .edge 2 2, .edge 3 3, .edge 4 4, .edge 5 5, .halt]
+def words : Raw.Code := #[0xbea20007,0x2604008f,0x20020082,0x260602b0,0x28840503,0xbf810000]
+def tree : Tree := .two 4 322 .merge (.one 3 259 .high (.one 2 257 .shr (.entry 256 .thread)))
+  (.one 1 258 .low (.entry 256 .thread))
+theorem result :
+    valid labels .out words graph 5 tree = true ∧
+    valid (labels.set! 1 .free) .out words graph 5 tree = false ∧
+    valid labels .out (words.set! 2 0x20020083) graph 5 tree = false ∧
+    valid labels .out words (graph.set! 0 (.edge 1 2)) 5 tree = false ∧
+    valid labels .out words graph 5 (.cut 322 .length) = false ∧
+    value 0 207 tree = 63 ∧
+    single .kv 560 46 .save = some (Raw.two 0xd28a00d5 0x1602e) ∧
+    single .kv 67 562 .load = some (Raw.two 0xd2890043 0x165d5) ∧
+    single .dq 262 262 (.upper 65) = none ∧
+    value 0 0 (left .dq 3) = 1 ∧ value 1 0 (left .kv 3) = 65 ∧
+    value 0 0 (left .out 0) = 1 ∧ value 2 0 (left .out 0) = 129 ∧
+    bit 64 3 0 = false ∧ bit 0 3 0 = true ∧ bit 0 3 1 = false ∧
+    logical .dq 3 0 48 = 192 ∧ logical .kv 3 0 1 = 129 := by
+  decide +kernel
+#print axioms result
+""")
+
     def test_store_exec_window(self):
         check_lean("""import Hcu.Check.StoreMask
 open Hcu.Attention

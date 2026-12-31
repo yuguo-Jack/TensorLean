@@ -557,7 +557,7 @@ def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
         "import Hcu.Check.DynamicChain",
         "import Hcu.Check.Accumulator",
         "import Hcu.Check.StoreValue",
-        "import Hcu.Check.StoreMask",
+        "import Hcu.Check.MaskTrace",
         "import Hcu.Check.StoreJoin",
         "import Hcu.Check.LSE",
         "import Hcu.Check.Wide",
@@ -591,7 +591,7 @@ def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
     # forward images save an all-ones mask across the first branch.
     normalizers = {dense_keys[0]: (695, 748, 779), fwd: (1429, 1498, 1537)}
     full_at = {
-        fwd: (1637,),
+        fwd: (226, 231, 234, 237, 291, 1637),
         dkv: (425, 429, 433, 437, 745, 750, 1798, 2377, 2389, 2393, 2401, 2653, 2658, 3687),
         dq: (2, 400, 404, 408, 497, 530, 542, 558, 1610, 1639, 1640, 1751,
              2319, 2323, 2327, 2410, 2421, 2445, 2450, 3493, 3507, 3508, 3615),
@@ -911,14 +911,35 @@ def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
                 pattern = f"⟨{pattern},hgate{i}⟩"
                 claims.extend([f"MaskGate.Certified {gate_args}", f"MaskGate.edits code{i} {kind} = true"])
                 terms.extend([gate_term, f"hgate{i}.2"])
+                goals.append(f"(MaskOperands.accepts {gate_args} && MaskOperands.edits {gate_args})")
+                pattern = f"⟨{pattern},hoper{i}⟩"
+                trees = f"(MaskOperands.certify hoper{i}.1 hm{i}.1)"
+                exact_gate = f"(MaskOperands.exactMask {trees} {gate_term})"
+                claims.extend([f"MaskOperands.Certified {gate_args}", f"MaskOperands.edits {gate_args} = true",
+                               f"MaskOperands.Exact code{i} {kind}"])
+                terms.extend([trees, f"hoper{i}.2", exact_gate])
+                path_term = f"(CausalPath.certify hpath{i}.1)"
+                claims.append(f"MaskTrace.Certified {path_args} {name}")
+                terms.append(f"MaskTrace.certify {exact_gate} {path_term} ({choice})")
+                if key == dq:
+                    goals.append(f"MaskOperands.delta code{i} {label}")
+                    pattern = f"⟨{pattern},hchange{i}⟩"
+                    claims.append(f"MaskOperands.Difference code{i}")
+                    diff = f"(MaskOperands.difference {exact_gate} hchange{i})"
+                    terms.append(diff)
+                    claims.append(f"MaskTrace.Changed code{i}")
+                    terms.append(f"MaskTrace.changed {path_term} {exact_gate} {diff}")
                 mask = f"code{i} {kind} {name}"
                 goals.append(f"(StoreMask.check {mask} && StoreMask.erase {mask})")
                 pattern = f"⟨{pattern},hspan{i}⟩"
                 claims.append(f"StoreMask.erase {mask} = true")
                 terms.append(f"hspan{i}.2")
+                precise = f"(StoreMask.precise {exact_gate} hspan{i}.1)"
+                claims.append(f"StoreMask.Precise {mask}")
+                terms.append(precise)
                 if key == fwd:
                     claims.append(f"StoreMask.Output {cell}")
-                    cell_proof = (f"StoreMask.output {gate_term} hspan{i}.1 (CausalPath.certify hpath{i}.1) "
+                    cell_proof = (f"StoreMask.output {exact_gate} hspan{i}.1 (CausalPath.certify hpath{i}.1) "
                                   f"({tail_proof}) ({payload_proof})")
                     terms.append(cell_proof)
                 else:
@@ -927,7 +948,7 @@ def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
                     final = (f"FinalCell.certify (q := {is_q}) (CausalPath.certify hpath{i}.1) "
                              f"({loop}) ({arms}) ({grid}) ({payload_proof}) (by simp) (by simp)")
                     claims.append(f"StoreMask.Gradients {cell} {name} {is_q}")
-                    terms.append(f"StoreMask.gradients (q := {is_q}) {gate_term} hspan{i}.1 ({grid}) ({final})")
+                    terms.append(f"StoreMask.gradients (q := {is_q}) {precise} ({final})")
             cells[key] = (cell, cell_proof)
     require(len(wide_packing) == 3, "missing causal BF16 packing proof")
     ids = [sorted(data).index(key) for key in dense_keys]
@@ -1089,12 +1110,16 @@ def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
             causal_mask_paths=16+64+64, causal_exec_edits=1+4+4,
             compare_to_exec=dict(arms=9, unique_sites=7, direct=4, spilled=3,
                                  halves_per_site=2, overlapping_edits=7, neighboring_controls=7,
-                                 fixed_graph=True, cmp_inputs="remaining rows and lane row"),
+                                 fixed_graph=True, cmp_inputs="derived from entry IDs and shape cuts"),
+            mask_operands=dict(arms=9, unique_sites=7, clobbers=7, neighboring_controls=7,
+                               inactive_lanes=True, dq_erased_immediates=[542, 2445],
+                               dq_changed_threads=[[], [], [], [0, 16, 32, 48]],
+                               dq_changed_row=192, dq_branch=dict(pc=3616, original=3722, edited=3617)),
             causal_gradient_last_issues=3*129*2*128, causal_double_issues=2*64*2*128,
             dense_dot_reads=128*2*64 if dot_root is not None else 0,
             causal_dot_reads=129*2*128 if wide_dot else 0,
             requires=("Dense raw Entry choices, causal completed counter traces, SCC/EXEC "
-                      "for normalization, dense enabled lane, operand words at causal row compares "
+                      "for normalization, dense enabled lane, causal launch IDs, length and tile count "
                       "and local ISA semantics. Last issued "
                       "causal gradient store follows from the completed history. Device "
                       "visibility still requires per-thread order. Dot handoff assumes the two stored halves "
@@ -1143,7 +1168,7 @@ def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
             erased=32, operand_edits=18, spill_clobbers=2, unrelated_spill_controls=2,
             row_starts=dict(query=[[0], [128]], key_value=[[0, 64], [128, 64]]),
             schedule_dependencies=20, schedule_edits=36, kv_same_thread_revisit_rows=[64, 127],
-            requires=("CausalGrad.Inputs with length 129 and matching block origins at comparisons, "
+            requires=("CausalGrad.Inputs for address slices, length 129 at shape reads, launch IDs, "
                       "normal visits, compiler spill slots, projected ISA, Pack.Sem and visibility "
                       "in thread order for overlapping stores; excludes zero-fill and liveness"),
         ),
