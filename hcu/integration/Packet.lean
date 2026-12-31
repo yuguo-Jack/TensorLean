@@ -464,6 +464,33 @@ theorem finiteWord {ws jobs} (done : Gfx.check ws a jobs = true)
 
 #print axioms finiteWord
 
+-- Use the physical permutation and discharge the full-instruction
+-- residual condition from bounded individual alignment perturbations.
+def AlignmentBudget (ws : List Nat) (u : RawValues) : Prop :=
+  ∃ mem, Gfx.launch ws a = .ok mem ∧ Gfx.scheduled ws a mem ∧
+    Gfx.cell a mem g i j = some (.dots (Gfx.location a g i (j/8*8)) a.k) ∧
+    ∀ (acc : ℕ → BitVec 32) (eps : ℝ),
+      0 ≤ eps →
+      (∀ k ≤ 8*a.shape.depth, exp32 (acc k).toNat < 255) →
+      Alignment.Run (products a (decode u) (machineOrder a) g i j)
+        (fun k => word32 (acc k).toNat) (8*a.shape.depth) eps →
+      (let w := (acc (8*a.shape.depth)).toNat
+       let y := word32 (stored w)
+       let B := traceBudget a (decode u) g i j (Alignment.rel eps) (Alignment.floor eps)
+       SafeCast w → epilogue w < 65536 ∧ exp32 (stored w) < 255 ∧
+       |y - sm90 a (decode u) g i j| ≤ B ∧ |y - sm100 a (decode u) g i j| ≤ B)
+
+theorem finiteAligned {ws jobs} (done : Gfx.check ws a jobs = true)
+    (u : RawValues) (active : i.val < valid a.shape g) :
+    AlignmentBudget a g i j ws u := by
+  obtain ⟨m,run,sched,cell,h⟩ := finiteWord a g i j done u active
+  refine ⟨m,run,sched,cell,?_⟩
+  intro acc eps ne finite observed
+  obtain ⟨_,r,t⟩ := Alignment.nonneg ne
+  exact h acc _ _ r t finite (Alignment.trace _ ne observed)
+
+#print axioms finiteAligned
+
 
 end Hcu.Masked.Packet
 end

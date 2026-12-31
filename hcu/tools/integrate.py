@@ -197,7 +197,7 @@ def main():
         packet.replace(marker, numeric),
         [
             "Hcu.Accumulation." + n
-            for n in ("rounded", "groupedError", "traceError", "lostBit", "distinguish")
+            for n in ("rounded", "groupedError", "traceError", "lostBit", "distinguish", "Alignment.witness", "Alignment.trace")
         ]
         + [
             "Hcu.Masked.Packet." + n
@@ -210,6 +210,7 @@ def main():
                 "storedBound",
                 "physicalSlot",
                 "finiteWord",
+                "finiteAligned",
                 "edgeCases",
             )
         ],

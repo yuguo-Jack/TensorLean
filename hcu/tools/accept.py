@@ -85,7 +85,7 @@ def main():
         results["dispatch"] = verify(target / "dispatch")
         if results["dispatch"] != verify(target / "dispatch", replay=True):
             raise SystemExit("dispatch replay mismatch")
-        from examples.mmac import arithmetic
+        from examples.mmac import arithmetic, order
         from hcu_verify import layout, spill
 
         spill_result = spill.archived(target / "spill")
@@ -96,6 +96,7 @@ def main():
         capture = arithmetic.archive()
         single = arithmetic.replay(capture)
         single["results_sha256"] = sha256(capture).hexdigest()
+        single["order"] = order.replay(order.recorded())
         single["scope"] = "single-instruction finite samples, not an ISA bound"
         print("grouped rounding", numeric["mismatches"])
     if args.upstream:
@@ -149,7 +150,8 @@ def main():
                        for name in ("hip.asm", "gfx938.hex", "run.txt"))
     if args.deepgemm:
         sources.extend(ROOT / "examples/masked" / name for name in ("run.cpp", "run.sh"))
-        sources.append(ROOT / "examples/layout/layout.hip")
+        sources.extend((ROOT / "examples/layout/layout.hip", ROOT / "examples/mmac/order.py",
+                        ROOT / "tests/mmac_order.json", ROOT / "tests/test_mmac_order.py"))
         sources.extend(
             ROOT / "examples/mmac" / ("arithmetic." + ext)
             for ext in ("py", "cpp", "sh")

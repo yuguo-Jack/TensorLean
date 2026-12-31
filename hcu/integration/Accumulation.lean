@@ -1,3 +1,5 @@
+import Mathlib.Algebra.Order.Archimedean.Real.Basic
+import Mathlib.Tactic.Ring
 import Mathlib.Data.Rat.Floor
 import Reconstruct.Numerics.Fold
 import Reconstruct.Numerics.StandardModel
@@ -185,4 +187,124 @@ end
 
 #print axioms groupedError
 #print axioms rounded
+-- The alignment disturbances are separate for each product, for C
+-- and for the last carry/sticky correction. They can have either sign.
+-- This is a sufficient condition. No particular hidden adder is asserted.
+noncomputable section
+namespace Alignment
+open Finset
+variable (f : ℕ → ℝ)
+
+def mass (k : ℕ) := group (fun i => |f i|) 8 k
+def rate (u : ℝ) := (rel32 : ℝ) + (1+rel32)*(10*u)
+def rel (u : ℝ) := rate u + rate u*(1+rate u)
+def floor (u : ℝ) := floor32 + (1+rate u)*floor32
+
+def Half (k : ℕ) (u x y : ℝ) :=
+  let lim := u*(|x| + mass f k)
+  ∃ (d : ℕ → ℝ) (seed tail : ℝ), (∀ t < 8, |d t| ≤ lim) ∧
+    |seed| ≤ lim ∧ |tail| ≤ lim ∧
+    y = FloatFormat.fp32.round (x+seed+(∑ t ∈ range 8, (f (8*k+t)+d t))+tail)
+
+-- A scalar residual from the replay checker suffices. Distributing
+-- it over ten slots is an existence proof, not a hardware observation.
+theorem witness {k : ℕ} {u x y e : ℝ}
+    (h : |e| ≤ 10 * (u*(|x|+mass f k)))
+    (v : y = FloatFormat.fp32.round (x+group f 8 k+e)) :
+    Half f k u x y := by
+  have b : |e/10| ≤ u*(|x|+mass f k) := by
+    rw [abs_div, abs_of_pos (by norm_num : (0:ℝ)<10), div_le_iff₀ (by norm_num),mul_comm]
+    exact h
+  refine ⟨fun _ => e/10,e/10,e/10,fun _ _ => b,b,b,?_⟩
+  rw [v,sum_add_distrib]
+  congr 1
+  simp [group]
+  ring
+
+def Run (c : ℕ → ℝ) (n : ℕ) (u : ℝ) :=
+  c 0 = 0 ∧ ∀ k < n, ∃ v : ℝ,
+    Half f (2*k) u (c k) v ∧ Half f (2*k+1) u v (c (k+1))
+
+theorem nonneg {u : ℝ} (hu : 0 ≤ u) :
+    0 ≤ rate u ∧ 0 ≤ rel u ∧ 0 ≤ floor u := by
+  have r : (0:ℝ) ≤ rel32 := (zpow_pos (by norm_num) _).le
+  have b : (0:ℝ) ≤ floor32 := (zpow_pos (by norm_num) _).le
+  have a : 0 ≤ rate u := add_nonneg r
+    (mul_nonneg (add_nonneg zero_le_one r) (mul_nonneg (by norm_num) hu))
+  exact ⟨a,add_nonneg a (mul_nonneg a (add_nonneg zero_le_one a)),
+    add_nonneg b (mul_nonneg (add_nonneg zero_le_one a) b)⟩
+
+theorem part {k : ℕ} {u x y : ℝ} (h : Half f k u x y) :
+    |y - (x+group f 8 k)| ≤ rate u*(|x|+mass f k)+floor32 := by
+  obtain ⟨d,s,t,hd,hs,ht,rfl⟩ := h
+  let M := |x| + mass f k
+  let z := x+s+(∑ j ∈ range 8, (f (8*k+j)+d j))+t
+  have ed : |∑ j ∈ range 8, d j| ≤ (8:ℝ)*(u*M) := by
+    refine (abs_sum_le_sum_abs _ _).trans ?_
+    have := sum_le_sum (s := range 8) (fun j hj => hd j (mem_range.mp hj))
+    simpa [M] using this
+  have err : |z-(x+group f 8 k)| ≤ 10*u*M := by
+    have e : z-(x+group f 8 k) = s+(∑ j ∈ range 8, d j)+t := by
+      unfold z group
+      rw [sum_add_distrib]
+      ring
+    rw [e]
+    refine (abs_add_le _ _).trans ((add_le_add ((abs_add_le _ _).trans
+      (add_le_add hs ed)) ht).trans ?_)
+    dsimp [M]
+    exact le_of_eq (by ring)
+  have sz : |z| ≤ M+10*u*M := by
+    have v : |x+group f 8 k| ≤ M :=
+      (abs_add_le _ _).trans (add_le_add le_rfl (abs_sum_le_sum_abs _ _))
+    have e := abs_add_le (x+group f 8 k) (z-(x+group f 8 k))
+    rw [add_sub_cancel] at e
+    exact e.trans (add_le_add v err)
+  have cast := ErrorBound.abs_roundTo_sub_le FloatFormat.fp32.p FloatFormat.fp32.emin z
+  have r : (0:ℝ) ≤ rel32 := (zpow_pos (by norm_num) _).le
+  refine (abs_sub_le _ z _).trans ((add_le_add (cast.trans
+    (add_le_add (mul_le_mul_of_nonneg_left sz r) le_rfl)) err).trans ?_)
+  change rel32*(M+10*u*M)+floor32+10*u*M ≤ rate u*M+floor32
+  exact le_of_eq (by unfold rate; ring)
+
+theorem halves (k : ℕ) :
+    group f 16 k = group f 8 (2*k) + group f 8 (2*k+1) := by
+  unfold group
+  rw [show 16 = 8+8 from rfl, sum_range_add]
+  simp only [Nat.mul_add, Nat.mul_one, ← Nat.mul_assoc, Nat.reduceMul, Nat.reduceAdd,
+    ← Nat.add_assoc]
+
+theorem trace {c : ℕ → ℝ} {n u} (hu : 0 ≤ u) (run : Run f c n u) :
+    Trace f c n (rel u) (floor u) := by
+  refine ⟨run.1,?_⟩
+  intro k hk
+  obtain ⟨v,a,b⟩ := run.2 k hk
+  have h := part f a
+  have l := part f b
+  have r := (nonneg hu).1
+  let M := |c k| + mass f (2*k) + mass f (2*k+1)
+  have z : 0 ≤ mass f (2*k+1) := by
+    unfold mass group
+    exact sum_nonneg (fun _ _ => abs_nonneg _)
+  have h' := h.trans (add_le_add (mul_le_mul_of_nonneg_left
+    (le_add_of_nonneg_right z) r) le_rfl)
+  have mag : |v| + mass f (2*k+1) ≤ M + (rate u*M+floor32) := by
+    have e := abs_add_le (c k + group f 8 (2*k)) (v-(c k+group f 8 (2*k)))
+    rw [add_sub_cancel] at e
+    have aux : |c k + group f 8 (2*k)| ≤ |c k| + mass f (2*k) :=
+      (abs_add_le _ _).trans (add_le_add le_rfl (abs_sum_le_sum_abs _ _))
+    exact (add_le_add_left (e.trans (add_le_add aux h')) _).trans
+      (le_of_eq (by unfold M; ring))
+  have h'' := l.trans (add_le_add (mul_le_mul_of_nonneg_left mag r) le_rfl)
+  rw [halves,halves,← add_assoc]
+  refine (abs_sub_le _ (v+group f 8 (2*k+1)) _).trans ?_
+  rw [add_sub_add_right_eq_sub]
+  refine (add_le_add h'' h').trans ?_
+  change rate u*(M+(rate u*M+floor32))+floor32+(rate u*M+floor32) ≤
+    rel u*(|c k|+(mass f (2*k)+mass f (2*k+1)))+floor u
+  exact le_of_eq (by unfold M rel floor; ring)
+
+end Alignment
+end
+#print axioms Alignment.witness
+#print axioms Alignment.trace
 end Hcu.Accumulation

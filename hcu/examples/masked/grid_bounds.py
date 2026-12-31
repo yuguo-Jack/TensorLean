@@ -24,7 +24,7 @@ open Hcu Hcu.Masked Hcu.Masked.Packet
 def OutputBudget (ws : List Nat) (a : Gfx.Input) :=
   ∀ (u : RawValues) (g : Fin 2) (i : Fin a.shape.m) (j : Fin a.n),
   i.val < Grid.valid a.shape g →
-  WordBudget a g i j ws u ∧ TraceBudget a g i j ws u ∧
+  AlignmentBudget a g i j ws u ∧ WordBudget a g i j ws u ∧ TraceBudget a g i j ws u ∧
   ∃ mem, Gfx.launch ws a = .ok mem ∧ Gfx.scheduled ws a mem ∧ ∃ packet, Gfx.cell a mem g i j = some packet ∧
     ∀ perm : Equiv.Perm (Fin a.k),
     (let y := result a (decode u) perm 8 g i j packet
@@ -34,7 +34,7 @@ def OutputBudget (ws : List Nat) (a : Gfx.Input) :=
 theorem attachBudget {ws a jobs} (h : Gfx.check ws a jobs = true) :
     OutputBudget ws a := by
   intro u g i j act
-  exact ⟨finiteWord a g i j h u act,finiteTrace a g i j h u act,finiteEight a g i j h u act⟩
+  exact ⟨finiteAligned a g i j h u act,finiteWord a g i j h u act,finiteTrace a g i j h u act,finiteEight a g i j h u act⟩
 #print axioms attachBudget
 """
 
@@ -94,7 +94,7 @@ def inspect(log):
         closed
         | {
             "Hcu.Accumulation." + s
-            for s in ("rounded", "groupedError", "traceError", "lostBit", "distinguish")
+            for s in ("rounded", "groupedError", "traceError", "lostBit", "distinguish", "Alignment.witness", "Alignment.trace")
         }
         | {
             "Hcu.Masked.Packet." + s
@@ -107,6 +107,7 @@ def inspect(log):
                 "storedBound",
                 "physicalSlot",
                 "finiteWord",
+                "finiteAligned",
                 "edgeCases",
             )
         }
@@ -145,7 +146,7 @@ def main():
     args.out.mkdir(parents=True)
     (args.out / "GridBounds.lean").write_bytes(src.encode())
     (args.out / "grid-bounds.txt").write_bytes(run.stdout.encode())
-    print("PASS: finite BF16 grouped bounds on 8 prefetch and 1 small_m launches")
+    print("PASS: finite BF16 aligned and grouped bounds on 8 prefetch and 1 small_m launches")
     print("GridBounds.lean", sha256(src.encode()).hexdigest())
 
 

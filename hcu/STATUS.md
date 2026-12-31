@@ -409,3 +409,21 @@ $$j(i,t) = 16\big((i+4)\bmod 8\big)+t.$$
 $$|y-y_{FA2}| \le |g|\left(|\alpha|\sum_{i=0}^3 E_i+E_{shift}+\sum_{i=4}^7 E_i\right)+E_{store}.$$
 
 反向省去中间重缩放。这里没有假设最终输出已经正确。也没有由指令字自动得到 Eᵢ 的数值。逐槽输入观测、硬件 MMAC 舍入、非线性函数、统计量 LSE 和 Δ 的生成及 BF16 写回仍需独立给出局部界。证明中的观测函数由调用者提供，不等同于从 ELF 执行出真实浮点位串。该定理不涵盖 NaN、Inf、其它形状、附加 sink 的参考语义或所有输入的固定容差。
+
+## MMAC 换位实验和对齐扰动界
+
+`154ff56` 完整回放的 101 个测试、两次私有 FA2 联合证明、九次 DeepGEMM 启动和四专家检查均已通过。下列新实验用相同的 [arithmetic.cpp](examples/mmac/arithmetic.cpp) 和 [编译入口](examples/mmac/arithmetic.sh)。设备代码中单条 MMAC 的两个输入都是 BF16，输出为 FP32，每个 wave 中 256 个观测位置都必须相同。
+
+[换位对照](examples/mmac/order.py) 在前后两个 8 项区间内分别穷举 28 对槽位，配 7 个指数、4 个尾数、15 组小项符号和 2 种顺序。共 23,520 对，两个向量只交换 +1 和 −1 的位置。14,560 对输出不同，其中 5,040 对恰好反号。第 490 和 491 行的非零乘积分别从 (+1,−1) 和 (−1,+1) 开始，后接 (+2⁻⁶⁰,−2⁻⁶⁰)，C 为零。精确和都为零。两次实测字为 0x27800000 和 0xa7800000，分别是 ±2⁻⁴⁸。[Lean 回归测试](tests/test_mmac_order.py) 从原始字按 2⁻²⁶⁶ 单位解码，证明不存在只依赖精确和的统一输出函数。
+
+* 在 hcu 目录运行 `python -m examples.mmac.order` 重建输入，校验[压缩的设备返回字](tests/mmac_order.json)，同时复核原始 13,349 项。运行 `python -m unittest tests.test_mmac_order` 检查负例。
+* 复测用 `python -m examples.mmac.order --input pairs.raw`，按上述入口离线编译。在空闲卡上运行 `HIP_VISIBLE_DEVICES=<卡号> hygon_tmp/arith/probe pairs.raw pairs.out`，再执行 `python -m examples.mmac.order --read pairs.out`。这次输入 SHA-256 为 `91b9f904c7bfe3ee85a3c91c27fe57b4df5ca3192f70d93147dcf9372f127eac`，返回为 `ea866468c5502fe33dbc8a5ebbf7fa7580d323bde7812a408465ecc983e65ca3`。
+* 候选解释取首个最大乘积指数的符号作对齐方向，量化到最大未归一化指数减 48，合并被舍弃的尾位。47,040 个换位结果全部数值吻合。原始 wide 样本中第 4036、4124、4155、4247、4634、4678、4684 行仍不符。**这条位级规则已被反例否定。** 零的符号不计入候选数值比较。
+
+[Alignment.trace](integration/Accumulation.lean) 给出独立的充分条件。每次处理 8 项，记 S 为累加器和 8 个乘积的绝对值之和。允许每个乘积、累加器和一次额外的末位修正各有不超过 uS 的任意符号扰动，之后按 FP32 最近偶数舍入。若只得到一个绝对值不超过 10uS 的总扰动，`Alignment.witness` 证明它可以均分。记 ρ=2⁻²⁴、t=2⁻¹⁵⁰，两次合并的参数为
+
+$$a=\rho+(1+\rho)10u,\qquad r=a+a(1+a),\qquad b=t+(1+a)t.$$
+
+于是一次 MMAC 的误差不超过 r 倍的整条指令输入绝对值之和加 b。[finiteAligned](integration/Packet.lean) 将这条结论用于物理 K 顺序、64 位状态机输出包及 BF16 位级写回，复用与两个 NV 规格的比较。上游验收把它实例化到 8 个 prefetch 和 1 个 small_m 启动。输入有限、FP32 中间值有限、最终转换安全及局部扰动模型仍是前提。
+
+取 u=2⁻⁴⁸ 时，整数检查器为原始 13,349 组找到了兼容两次舍入的扰动值，为 47,040 个换位结果找到了单个非空半段的扰动值。单段约束收紧到 2⁻⁵⁰ 时有 224 项不符。中间值是可行见证，芯片没有直接提供内部累加器。设备实验与通用证明分开验收。
