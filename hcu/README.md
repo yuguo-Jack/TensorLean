@@ -321,7 +321,11 @@ python tools/accept.py --deepgemm --contiguous contiguous.co
 
 省略 `--asm` 时使用[行宽位图](tests/contiguous.widths)，位 1 表示第 i 行占两个 DWORD，最低位在前。CO、位图均校验 SHA-256。统一验收对这份 CO 独立重放两次，范围见[验证状态](STATUS.md#连续分组的内块控制流)和[逐项取数示例](STATUS.md#连续分组的输入与缩放)。
 
-M0 轮转的[独立探针](examples/protocol/rotate.hip)在 gfx938 的 DTK 环境下用 `bash examples/protocol/rotate.sh` 编译。这条命令禁用设备执行并打印 LDS 加载、等待、屏障和读取的反汇编。确认目标卡无进程、空闲、显存无占用且健康，间隔后复查，再只暴露该卡运行 `HIP_VISIBLE_DEVICES="$idle" hygon_tmp/rotate/probe`。idle 应为检查过的单个设备号。若轮转模型吻合，16 行输出均应有 mismatches=0，rotation 为 0 时 linear=0，非零时 linear=262144。探针不执行公开 CO。
+先按上游集成步骤准备依赖。用 `python -m hcu_verify.contiguous --image contiguous.co --upstream` 把同一 CO 的整块网格证明接到四个普通和两个连续分组 BF16 入口的数学规格。也可执行 `python tools/accept.py --upstream --contiguous contiguous.co`。回执的 `nv_bf16_contract` 指明已实例化[条件比较及填充差异](STATUS.md#连续分组的工作组分派及上游对照)。它不改变 [CASES.md](CASES.md) 里尚未闭合的声明。
+
+M0 轮转的[独立探针](examples/protocol/rotate.hip)在 gfx938 的 DTK 环境下用 `bash examples/protocol/rotate.sh` 编译。这条命令禁用设备执行并打印 LDS 加载、等待、屏障和读取的反汇编。确认目标卡无进程、空闲、显存无占用且健康，间隔后复查，再只暴露该卡运行 `HIP_VISIBLE_DEVICES="$idle" hygon_tmp/rotate/probe`。idle 应为检查过的单个设备号。若轮转模型吻合，16 行输出均应有 mismatches=0，rotation 为 0 时 linear=0，非零时 linear=262144。探针不执行公开 CO。DTK 对保留寄存器 m0 的 clobber 会给出警告，请核对内联汇编中设置和恢复 m0 的指令。
+
+[估商探针](examples/protocol/quotient.hip) 用 `bash examples/protocol/quotient.sh` 编译。确认所选卡再次通过两次空闲检查后运行 `HIP_VISIBLE_DEVICES="$idle" hygon_tmp/quotient/probe`。它检查所有条带高度和 144 种网格，共 1,030,896 次估商，逐个验证估商前提与修正后的商余。任何 bad 非零都需要保留输入和指令字继续分析。
 
 ### 因果行点积的实机启动检查
 

@@ -44,7 +44,7 @@ def main():
     parser.add_argument("--dot-root", type=Path,
                         help="add the private dense dot kernel to --attention-isa")
     parser.add_argument("--contiguous", type=Path,
-                        help="verify the control slice of the public gfx938 W16A16 CO")
+                        help="verify the interior and data flow of the public gfx938 W16A16 CO")
     args = parser.parse_args()
     if args.wide_dot and args.dot_root is None:
         parser.error("--wide-dot needs --dot-root")
@@ -84,12 +84,6 @@ def main():
         if report != again or report["status"] != "proved_in_model":
             raise SystemExit("failed replay: " + name)
         results[name] = report
-    if args.contiguous is not None:
-        from hcu_verify import contiguous
-
-        results["contiguous"] = contiguous.verify(args.contiguous.read_bytes())
-        if results["contiguous"] != contiguous.verify(args.contiguous.read_bytes()):
-            raise SystemExit("contiguous replay mismatch")
     if args.deepgemm:
         from deepgemm import reproduce
         from examples.protocol.check import archived as protocol
@@ -118,6 +112,12 @@ def main():
     if args.upstream:
         call(sys.executable, "-X", "utf8", "tools/inventory.py")
         call(sys.executable, "-X", "utf8", "tools/integrate.py")
+    if args.contiguous is not None:
+        from hcu_verify import contiguous
+
+        results["contiguous"] = contiguous.verify(args.contiguous.read_bytes(), upstream=args.upstream)
+        if results["contiguous"] != contiguous.verify(args.contiguous.read_bytes(), upstream=args.upstream):
+            raise SystemExit("contiguous replay mismatch")
     if args.attention:
         from examples.attention.exchange import archived as exchange
         from examples.protocol.dense_check import archive as dense_stream

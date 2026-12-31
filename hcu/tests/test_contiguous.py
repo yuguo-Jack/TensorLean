@@ -77,3 +77,20 @@ theorem result : exampleRun 767 = some (Expr.mk 0 63 0 0) ∧
     run ops 767 [(0,4)] = none := by decide +kernel
 #print axioms _root_.result
 """)
+
+    def test_grid(self):
+        self.assertEqual(len(set(contiguous.GRID_EDITS)), 29)
+        check_lean("""import Hcu.Check.Dispatch
+open Hcu.Contiguous.Dispatch
+-- m is the number of 256-row tiles. With 11 tiles, the last
+-- 48 workgroups are split across 16 columns and 3 rows.
+theorem result :
+    (x 11 127, y 11 127) = (15,7) ∧ (x 11 128,y 11 128) = (0,8) ∧
+    (x 11 131,y 11 131) = (1,8) ∧ (x 11 175,y 11 175) = (15,10) ∧
+    block 11 10 15 = 175 ∧ writer 11 2815 4095 = (175,511,127) ∧
+    select 11 131 0 = (1,8) ∧ select 11 131 1 = (1,8) ∧
+    select 11 131 2 ≠ (1,8) ∧
+    addr 0 4096 11 175 511 127 = 2*(2816*4096-1) ∧
+    guards #[] = false := by decide +kernel
+#print axioms _root_.result
+""")

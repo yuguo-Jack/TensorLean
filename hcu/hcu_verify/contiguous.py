@@ -1,5 +1,7 @@
 """Verify the interior control slice of the pinned public gfx938 W16A16 CO."""
 import argparse
+import os
+import re
 from hashlib import sha256
 from io import BytesIO
 from pathlib import Path
@@ -22,6 +24,9 @@ EDITS = [(145, 1), (474, 256), (479, 1), (482, 1 << 32), (498, 256),
          (719, 1), (752, 1 << 32), (812, 1 << 41), (900, 1 << 50),
          (1063, 1), (1245, 1), (1426, 1), (1444, 1), (1538, 1),
          (2374, 1 << 40), (2633, 1)]
+
+GRID_EDITS = [0, 7, 19, 34, 49, 53, 64, 73, 78, 91, 102, 105, 114, 121, 127,
+              131, 135, 186, 189, 192, 200, 202, 204, 208, 211, 216, 217, 227, 230]
 
 FEED_EDITS = [137, 151, 165, 172, 181, 239, 258, 278, 305, 328, 345, 462,
               469, 471, 481, 495, 505, 685, 692, 702, 716, 787, 794, 805,
@@ -69,7 +74,7 @@ def split(image, asm=None):
     return rows[:2634]
 
 
-def source(rows):
+def source(rows, upstream=False):
     checks = []
     for pc, flip in EDITS:
         checks.append(f"!accepted (code.set! {pc} (code[{pc}]! ^^^ {flip})) 3")
@@ -77,42 +82,62 @@ def source(rows):
         checks.append(f"!Interior.check (code.set! {pc} (code[{pc}]! ^^^ 1))")
     for pc in FEED_EDITS:
         checks.append(f"!Feed.check (code.set! {pc} (code[{pc}]! ^^^ 1))")
-    return f"""import Hcu.Check.Feed
+    for pc in GRID_EDITS:
+        checks.append(f"!Dispatch.guards (code.set! {pc} (code[{pc}]! ^^^ 1))")
+    header = "import Hcu.Check.Dispatch"
+    proof = "theorem sound (ok : verify = true) : Claims"
+    close = "theorem result : Claims := sound (by native_decide)"
+    if upstream:
+        adapter = (machine.ROOT / "integration/Contiguous.lean").read_text(encoding="utf8")
+        header = re.sub(r"^#print axioms .*?$", "", adapter, flags=re.M)
+        proof = "theorem proveTile (ok : verify = true) : Claims"
+        close = "theorem result : ComparedTile := sound (by native_decide)"
+    bind = """def ComparedTile := Claims ∧ NV.Contract code
+theorem sound (yes : verify = true) : ComparedTile :=
+  let h := proveTile yes
+  ⟨h,NV.checked (h.2.1 64 (by decide) (by decide)).2.1⟩
+""" if upstream else ""
+    return f"""{header}
 open Hcu.Contiguous
 set_option maxRecDepth 32768
 set_option maxHeartbeats 8000000
 def code : Hcu.Attention.Raw.Code := #{rows}
 def negatives := {" && ".join(checks)}
-def verify := Feed.check code && Interior.check code && ((List.range 64).all fun j => accepted code (j+1)) && negatives
-def Claims := Interior.Stores code ∧ (∀ n, 0 < n → n ≤ 64 → Feed.Tile code n) ∧ negatives = true
-theorem sound (ok : verify = true) : Claims := by
+def verify := Dispatch.guards code && Feed.check code && Interior.check code && ((List.range 64).all fun j => accepted code (j+1)) && negatives
+def Claims := Interior.Stores code ∧ (∀ n, 0 < n → n ≤ 64 → Dispatch.Grid code n) ∧ negatives = true
+{proof} := by
   simp only [verify,Bool.and_eq_true,List.all_eq_true,List.mem_range] at ok
   refine ⟨Interior.stores ok.1.1.2,?_,ok.2⟩
   intro n lo hi
   obtain ⟨k,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (by omega : n ≠ 0)
-  exact Feed.refineTile ok.1.1.1 (certify (ok.1.2 k (by omega))) (Interior.stores ok.1.1.2)
-#print axioms sound
-theorem result : Claims := sound (by native_decide)
+  exact Dispatch.grid ok.1.1.1.1
+    (Feed.refineTile ok.1.1.1.2 (certify (ok.1.2 k (by omega))) (Interior.stores ok.1.1.2))
+{bind}#print axioms sound
+{close}
 #print axioms result
 """
 
 
-def verify(image, asm=None):
-    proof = source(split(image, asm))
-    proc = subprocess.run(machine.backend(), input=proof, capture_output=True, cwd=machine.ROOT,
+def verify(image, asm=None, upstream=False):
+    proof = source(split(image, asm), upstream)
+    cwd, env = machine.ROOT, os.environ.copy()
+    if upstream:
+        cwd = machine.ROOT.parent / "specs"
+        env["LEAN_PATH"] = str(machine.ROOT / ".lake/build/lib/lean")
+    proc = subprocess.run(machine.backend(), input=proof, capture_output=True, cwd=cwd, env=env,
                           encoding="utf8", timeout=600)
     require(proc.returncode == 0, "contiguous proof failed: " + (proc.stdout + proc.stderr)[:800])
     clean, closed = machine.dependencies(proc.stdout)
-    return dict(image=IMAGE, widths=WIDTHS, source=sha256(proof.encode()).hexdigest(),
+    return dict(nv_bf16_contract=upstream, image=IMAGE, widths=WIDTHS, source=sha256(proof.encode()).hexdigest(),
                 soundness_axioms=clean, closed_instance_axioms=closed,
-                tile=[256, 256, 64], waves=12, depths=64, negative_edits=len(EDITS) + len(TAIL_EDITS) + len(FEED_EDITS),
-                scope="PC 474-2633 with input setup slices, K=64..4096 step 64, interior, alpha=1, beta=0, "
+                tile=[256, 256, 64], waves=12, depths=64, negative_edits=len(EDITS) + len(TAIL_EDITS) + len(FEED_EDITS) + len(GRID_EDITS),
+                scope="PC 474-2633 with dispatch and input setup slices, K=64..4096 step 64, interior, alpha=1, beta=0, "
                       "projected branches, operand order, phase progress, DS and B routing, 256x256 stores, BF16 pack, "
-                      "exact integer per-channel expression and K permutation",
+                      "exact integer per-channel expression, K permutation, grid writers N=4096 M=256*m",
                 requires="DTK row split and live-ins, phase barriers with retirement; "
-                         "split=1; M0 bits 18:17 rotate 32B units in each KiB; wave64 MMAC layout; "
+                         "one GEMM, batch=split=1, quotient estimates within correction domain; M0 bits 18:17 rotate 32B units in each KiB; wave64 MMAC layout; "
                          "projected descriptor, ALU, packed scales, pitch and no-wrap conditions; "
-                         "no full memory, floating-point value, dispatch or device execution claim")
+                         "no full memory, floating-point value, unrestricted dispatch or device execution claim")
 
 
 if __name__ == "__main__":
@@ -121,10 +146,12 @@ if __name__ == "__main__":
     group.add_argument("--image", type=Path)
     group.add_argument("--fetch", action="store_true", help="read the pinned public CO in memory")
     cli.add_argument("--asm", type=Path, help="also compare all 11,400 DTK rows")
+    cli.add_argument("--upstream", action="store_true",
+                     help="also instantiate the SM90/100 exact BF16 comparisons at N=K=4096")
     args = cli.parse_args()
     if args.fetch:
         with urlopen(URL, timeout=30) as response:
             image = response.read(88257)
     else:
         image = args.image.read_bytes()
-    print(verify(image, args.asm.read_text() if args.asm else None))
+    print(verify(image, args.asm.read_text() if args.asm else None, args.upstream))

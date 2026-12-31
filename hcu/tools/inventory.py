@@ -306,7 +306,19 @@ def obligation(record, name):
         if record["fa2"]["clear_dq"]:
             target += "，还缺 dQ 清零"
     elif record.get("mode"):
-        target = record["mode"] + " " + target
+        case = record["bf16"]
+        lemma = "grouped" if case["groups"] == 4 else "ordinary"
+        evidence = {
+            "DRF": ("Hcu/Check/Dispatch.lean", "raceFree", "全块网格短写不相交，缺输入及工作区间隔"),
+            "DLF": ("Hcu/Check/Contiguous.lean", "certify", "固定深度范围的分阶段进展，依赖退休条件"),
+            "Structural": ("Hcu/Check/Feed.lean", "refineTile", "符号寻址、K 置换和寄存器对应，缺分派指令细化"),
+            "Concrete": ("Hcu/Check/Dispatch.lean", "covers", "全块网格字节覆盖，缺完整访存日志"),
+            "Numerics": ("integration/Contiguous.lean", lemma, "单位缩放的精确值条件，缺浮点误差界"),
+        }
+        path, theorem, note = evidence[role]
+        if f"theorem {theorem} " not in (HCU / path).read_text(encoding="utf8"):
+            raise ValueError(theorem)
+        target = f"{record['mode']} N=K=4096，{theorem} 证明{note}。{case['condition']}。{target}"
     if path and not (HCU / path).is_file():
         raise ValueError(path)
     return dict(name=name, role=role, negative=negative, status=status,
@@ -340,6 +352,22 @@ def classify(record):
     if record["kernel"] in BF16 and record["kind"] == "Goal":
         text = (root / "Internal/Structural/Structural.lean").read_text(encoding="utf8")
         (record["mode"],) = set(re.findall(r"\.(normal|mGrouped\w+)\b", text))
+        fields = {}
+        for label, var in (("n", "N"), ("k", "K"), ("groups", "G"), ("accum", "accumulate")):
+            values = set(re.findall(rf"sz\.{var}\s*=\s*(true|false|[0-9]+)\b", text))
+            if len(values) != 1:
+                raise ValueError((root, var, values))
+            value, = values
+            fields[label] = value == "true" if label == "accum" else int(value)
+        if fields["n"] != 4096 or fields["k"] != 4096:
+            raise ValueError(root)
+        if record["mode"] == "mGroupedContiguous" and fields["groups"] == 4 and not fields["accum"]:
+            fields["condition"] = "两种块首行选同一专家，填充行点积为零"
+        elif record["mode"] == "normal" and fields["groups"] == 1:
+            fields["condition"] = "单专家、无填充" + ("，累加还要求旧 D 为零" if fields["accum"] else "，覆盖写")
+        else:
+            raise ValueError(root)
+        record["bf16"] = fields
     if record["family"] == "FA2" and record["kind"] == "Goal":
         record["fa2"] = fa2_specialization(root, record["kernel"])
     record["has_ptx"] = (root / "kernel.ptx").is_file()
@@ -374,8 +402,8 @@ def cases(records):
         "参考证据只复核标注的表达式、调度条件或抽象反例。没有据此认定同名 HCU 内核存在缺陷。"
         "设备数值见[偏移探针](tests/offsets.txt)，对应[复验方法](STATUS.md#偏移与分派反例)。",
         "",
-        "上游六个 BF16 Goal 属于 normal 或 mGroupedContiguous。"
-        "本仓 masked 整核执行只能直接对照两个 BF16 反例入口。连续分组的[控制流切片](Hcu/Check/Contiguous.lean)、[输入与点积](Hcu/Check/Feed.lean)及[内块写回](Hcu/Check/Interior.lean)仍依赖 M0 轮转、分派和数值前提。"
+        "上游六个 BF16 Goal 均为 N=K=4096。各链接是部分证据。[SM90 与 SM100 的实数规格对照](integration/Contiguous.lean)采用单位缩放和精确整数输入。"
+        "两个掩码反例使用独立的整核执行。连续分组的[控制流切片](Hcu/Check/Contiguous.lean)、[输入与点积](Hcu/Check/Feed.lean)及[内块写回](Hcu/Check/Interior.lean)仍依赖 M0 轮转、分派和数值前提。"
         "FP8、FP4、TF32 及其他库没有仅凭名称被排除。",
     ]
     specializations = [r["fa2"] for r in entries if "fa2" in r]
@@ -397,7 +425,9 @@ def cases(records):
             link = f"[{label}](../{r['path']})"
             positive, notes = [], []
             if r.get("mode"):
-                notes.append("待补 " + r["mode"])
+                f = r["bf16"]
+                notes.append(f"{r['mode']}，N=K=4096，G={f['groups']}。{f['condition']}。"
+                             "缺物理分派细化、尾块与浮点容差")
             if "fa2" in r:
                 cfg = r["fa2"]
                 notes.append(f'BF16 D{cfg["dimension"]}，M×N={cfg["block_m"]}×{cfg["block_n"]}')

@@ -168,6 +168,12 @@ def main():
         ],
         specs,
     )
+    elaborate(
+        (HCU / "integration/Contiguous.lean").read_text(encoding="utf8"),
+        ["Hcu.Contiguous.NV." + n for n in
+         ("checked", "comparison", "ordinary", "grouped", "preconditions", "padding")],
+        specs,
+    )
     masked = (HCU / "integration/Masked.lean").read_text(encoding="utf8")
     elaborate(
         masked,
