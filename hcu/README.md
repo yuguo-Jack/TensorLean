@@ -393,3 +393,5 @@ cmp tests/attention_causal_launch.json hygon_tmp/fa1/causal-launch.json
 [从 Δ 到反向 MMAC 的 BF16 输入](STATUS.md#从-δ-到反向-mmac-的-bf16-输入)继续检查请求完成、行号、减法、乘法和两种精度的舍入。两例同时改指令和数据流的错误仍能通过局部解码，Lean 能证明选错行使局部结果从 0 变成 128。
 
 [dQ 使用前向 LSE 的证明](STATUS.md#dq-如何把-lse-传到概率和-ds)从真实换底指令追到反向 MMAC 的 BF16 输入，包含改一位符号的局部反例及误差前提。
+
+[dK 和 dV 的跨轮概率证明](STATUS.md#dk-和-dv-如何在同一轮取到概率)说明反向预取、Δ 的访问次数和两个半字如何关联，以及同时改动两条指令后为什么会读错一行。

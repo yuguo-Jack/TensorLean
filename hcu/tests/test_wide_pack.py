@@ -4,6 +4,79 @@ from hcu_verify.pipeline import check_lean
 
 
 class WidePackTest(unittest.TestCase):
+    def test_iteration_closure_and_scalar_preservation(self):
+        check_lean("""import Hcu.Check.KBiasFault
+open Hcu.Attention
+def graph : Sync.Graph := #[.edge 1 1,.edge 2 2,.edge 3 3,.halt]
+def labels := CausalK.proposeFor (fun _ => false) graph .kv 0
+def rev := Iteration.reverseEdges graph .kv 0 labels
+def code : Raw.Code := #[Raw.two 0xbedb00ff 0xff800000,Raw.two 0xe05d1000 0x4c140001,
+  0xbf800000,0x7c9a665b]
+def acc (c : Raw.Code) (j : Nat) :=
+  Iteration.link c rev ⟨0,j⟩ ⟨3,0⟩ 91
+#guard acc code 0 && !acc code 1
+#guard !Iteration.covers graph .kv 0 labels (rev.set! (Iteration.key 2 0) [])
+#guard !acc (code.set! 1 (Raw.two 0xbedb00ff 0)) 0
+#guard !Iteration.ldsRead (code.set! 1 (Raw.two 0xe05d0000 0x4c140001)) 1
+#guard !Iteration.ldsRead (code.set! 1 (Raw.two 0xe05d1000 0x4c1a0001)) 1
+#guard !Iteration.ldsRead (code.set! 1 (Raw.two 0xe05d1000 0x68140001)) 1
+#guard !Iteration.ldsRead (code.set! 1 (Raw.two 0xe05d1000 0x4c140101)) 1
+#guard !Iteration.stable code 1 106
+theorem result : Iteration.Valid graph .kv 0 rev ∧
+    (acc code 0 = true → Iteration.Reaches code graph .kv 0 ⟨0,0⟩ ⟨3,0⟩ 91) ∧
+    ¬ Iteration.Reaches code graph .kv 0 ⟨0,1⟩ ⟨3,0⟩ 91 := by
+  have valid : Iteration.Valid graph .kv 0 rev :=
+    Iteration.valid (l:=labels) (ev:=#[]) (obs:=fun _ => false) (by decide +kernel) (by decide +kernel)
+  refine ⟨valid,Iteration.reaches valid,?_⟩
+  have tr : CausalK.Trace graph .kv 0 0 0 3 [2,1,0] :=
+    .next (.next (.next .start (n:=.edge 1 1) (by decide) (Or.inl rfl) (by decide) (by decide))
+       (n:=.edge 2 2) (by decide) (Or.inl rfl) (by decide) (by decide))
+       (n:=.edge 3 3) (by decide) (Or.inl rfl) (by decide) (by decide)
+  intro h
+  obtain ⟨gap,y,eq,path,_⟩ := h 0 _ tr
+  change [2,1,0] = gap ++ 0::y at eq
+  have hy : y = [] := by
+    have len : gap.length + y.length = 2 := by
+      have := congrArg List.length eq
+      simp at this
+      omega
+    match gap with
+    | [] => simp at eq
+    | [_] => simp at eq
+    | _::_::_ => exact List.length_eq_zero_iff.mp (by simp at len; omega)
+  subst y
+  change CausalK.Trace graph .kv 0 0 1 0 [] at path
+  have start : ∀ t, CausalK.Trace graph .kv 0 0 t 0 [] → t = 0 := by
+    intro t h
+    cases h
+    rfl
+  exact Nat.one_ne_zero (start _ path)
+#print axioms result
+""")
+
+    def test_reverse_lse_routing(self):
+        check_lean("""import Hcu.Check.KBiasFault
+open Hcu.Attention Hcu.Attention.KBias
+def f : Flow := { (default : Flow) with affine := 1346, bias := 199 }
+def code : Raw.Code :=
+  let c := (Array.replicate 1347 0xbf800000).set! 1069 (Raw.two 0xbedb00ff 0xff800000)
+  let u := c.set! 1300 (Raw.two 0x0a0866ff QBias.scaleWord)
+  let v := u.set! 1331 0x7c9a665b
+  let x := v.set! 1336 (Raw.binary 0 198 177 4)
+  x.set! 1341 (0x7e000300+131072*199+198)
+def binds (c : Raw.Code) (r : DeltaUse.Slot) :=
+  (discover c r f).any (KBias.encoded c r f)
+#guard binds code original && !binds code adjacent
+#guard !binds (KBias.edit code) original && binds (KBias.edit code) adjacent
+#guard !binds (code.set! 1331 0x7c9a685b) original && !binds (code.set! 1331 0x7c9a685b) adjacent
+#guard !binds (code.set! 1341 0xbf800000) original
+theorem result : KBias.load original 0 = ⟨802,0⟩ ∧ KBias.load original 1 = ⟨1387,1⟩ ∧
+    KBias.load original 2 = ⟨1387,2⟩ ∧ KBias.load ⟨true,0,3⟩ 1 = ⟨3293,1⟩ ∧
+    KBias.row original 1 0 = 64 ∧ KBias.row adjacent 1 0 = 65 ∧
+    KBias.row original 2 0 = 0 := by decide +kernel
+#print axioms result
+""")
+
     def test_query_lse_sign_and_dominance(self):
         check_lean("""import Hcu.Check.QBias
 open Hcu.Attention Hcu.Attention.QBias

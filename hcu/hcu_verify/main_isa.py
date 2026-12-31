@@ -499,11 +499,12 @@ def chain_source():
     log_stat = (root / "LogStatistic.lean").read_text(encoding="utf8")
     gradient = (root / "ScheduledGradient.lean").read_text(encoding="utf8")
     probability = (root / "QueryProbability.lean").read_text(encoding="utf8")
-    return ("import Hcu.Check.NormalPath\nimport Hcu.Check.QBias\nimport Mathlib.Tactic.Linarith\n"
+    kv_probability = (root / "KVProbability.lean").read_text(encoding="utf8")
+    return ("import Hcu.Check.NormalPath\nimport Hcu.Check.KBiasFault\nimport Mathlib.Tactic.Linarith\n"
             "import Hcu.Check.OutputGrid\nimport Reconstruct.Numerics.StandardModel\n"
             "import Spec.Numerics.FloatFormat\nimport Hcu.Check.CausalTail\n" + fold_source() + "\n"
             + re.sub(r"^import .*?$", "", dot, flags=re.M) + "\n" + chain + "\n" + transfer + "\n" + wide + "\n" + tree + "\n" + handoff
-            + "\n" + word + "\n" + scheduled + "\n" + log_stat + "\n" + gradient + "\n" + probability)
+            + "\n" + word + "\n" + scheduled + "\n" + log_stat + "\n" + gradient + "\n" + probability + "\n" + kv_probability)
 
 
 def loading(rows, record):
@@ -573,6 +574,7 @@ def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
         "import Hcu.Check.KVStats",
         "import Hcu.Check.DeltaUse",
         "import Hcu.Check.QBias",
+        "import Hcu.Check.KBiasFault",
         "import Hcu.Check.StoreJoin",
         "import Hcu.Check.LSE",
         "import Hcu.Check.Wide",
@@ -960,6 +962,18 @@ def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
                     pattern = f"⟨{pattern},hKVStats⟩"
                     claims.extend([f"KVStats.Checked code{i}", f"KVStats.Fault code{i}"])
                     terms.extend(["KVStats.certify hKVStats", "KVStats.fault hKVStats"])
+                    kv_bias_args = f"code{i} asyncRegs{i} {label} program{i} paths{i}"
+                    goals.append(f"(KBias.accepts {kv_bias_args} && KBias.mutation {kv_bias_args})")
+                    pattern = f"⟨{pattern},hKBias⟩"
+                    safe = f"(QueueAge.certify (Eq.mpr (Bool.and_eq_true _ _) hq{i})).1"
+                    kv_bias = (f"KBias.schedule hKBias.1 hm{i}.1 {safe} huse{i}.1.2 "
+                               f"(KVStats.certify hKVStats) ({workgroup}) (CausalFlow.certify hflow{i}.1 hm{i}.1)")
+                    kv_variant = f"KBias.fault hKBias.2 hKBias.1 {safe} (KVStats.certify hKVStats)"
+                    claims.extend([f"KBias.Schedule code{i} program{i} paths{i}", f"KBias.Fault {kv_bias_args}"])
+                    terms.extend([kv_bias, kv_variant])
+                    if upstream and dot_root is not None:
+                        claims.append(f"KVProbability.Fault code{i} paths{i}")
+                        terms.append(f"KVProbability.fault ({kv_variant})")
                 if key == dq:
                     query_code, query_work = f"code{i}", workgroup
                     goals.append(f"(QueryStats.accepts code{i} && QueryStats.Scalar.accepts code{i})")
@@ -1141,6 +1155,12 @@ def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
                             claims.append(f"QueryProbability.Schedule {output_code} {output_group} "
                                           f"code{j} program{j} paths{j} wideCode wideTrees")
                             terms.append(f"QueryProbability.schedule ({log_schedule}) ({grad_schedule}) ({qbias})")
+                        else:
+                            claims.append(f"KVProbability.Schedule {output_code} {output_group} "
+                                          f"code{j} program{j} paths{j} wideCode wideTrees")
+                            terms.append(f"KVProbability.schedule ({log_schedule}) (ScheduledDot.schedule "
+                                         f"({grid_link}) (Wide.certify hWide.1) hwideTree) "
+                                         f"(Wide.certify hWide.1).1 ({kv_bias})")
                     claims.append("ScheduledDot.Fault wideCode wideTrees")
                     terms.append("ScheduledDot.fault (Wide.certify hWide.1) hwideTree")
                     claims.append(f"Wide.Transfer {tail} wideCode wideTrees")
@@ -1254,7 +1274,10 @@ def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
             kv_statistics=dict(priming_loads=[802, 2710], last_query=128,
                                dot_packets=[1257, 3159], reverse_prefetch=[1387, 3289],
                                skip_on_last=[1379, 3281], trips=[[3, 1], [2, 2]],
-                               same_graph_cross_head=1387, scheduled_writers=bool(wide_dot)),
+                               same_graph_cross_head=1387, scheduled_writers=bool(wide_dot),
+                               same_turn_statistics=True, paired_users=32, adjacent_row_edit=[1300, 1331],
+                               second_visit=1346, adjacent_separation=bool(upstream and dot_root is not None),
+                               scheduled_probability=bool(upstream and wide_dot)),
             query_statistics=dict(lse_pc=[638, 651, 2529, 2542], dot_pc=[664, 665, 2555, 2556],
                                   heads=2, lse_rows=129, dot_rows=256, readers_per_row=4,
                                   scalar_replay=True, scheduled_writers=bool(wide_dot),

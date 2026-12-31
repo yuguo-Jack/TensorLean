@@ -183,7 +183,11 @@ def main():
                     raise SystemExit("missing dynamic delta consumer, numerical bridge or wrong-row fault")
                 reverse = private["store_cells"]["kv_statistics"]
                 if not (reverse["scheduled_writers"] and reverse["trips"] == [[3, 1], [2, 2]]
-                        and reverse["same_graph_cross_head"] == 1387):
+                        and reverse["same_graph_cross_head"] == 1387 and reverse["same_turn_statistics"]
+                        and reverse["paired_users"] == 32 and reverse["adjacent_row_edit"] == [1300, 1331]
+                        and reverse["second_visit"] == 1346
+                        and reverse["adjacent_separation"] == args.upstream
+                        and reverse["scheduled_probability"] == args.upstream):
                     raise SystemExit("missing dK/dV statistic prefetch or cross-head displacement fault")
                 readers = private["store_cells"]["query_statistics"]
                 if not (readers["scalar_replay"] and readers["scheduled_writers"]

@@ -1287,3 +1287,36 @@ $$|\ell x-(s-L)|\le |\ell|\left(U_{32}(u+R(ca))+U_{32}(ca)\right)+|\ell u-s|+|\e
 把 PC 706 的立即数改成 0x3fb8aa3b。两份程序的控制流相同，行号、标量地址和原有算术连线仍可通过。原始系数检查拒绝修改版，随后用同一套操作数规则解码修改版本身。Lean 证明非空输入的每条终止轨迹都经过 PC 1035。对该处相同的局部输入 $u=0,a=1$，若两次指数的绝对误差各不超过 1/4，则修改结果比原值大于 1/2。该条件只用于分离两种计算。这里没有假定海光承诺此精度，也没有把修改版当作原始二进制的缺陷。
 
 公开测试可在 `hcu` 下执行 `python -m unittest discover -s tests -p test_wide_pack.py -k query_lse`。完整组合验收查看 `store_cells.query_statistics` 的 `checked_waits_and_vcc`、`sign_separation` 和 `scheduled_probability`。这部分只覆盖所选 D128 因果 dQ。
+
+
+## dK 和 dV 如何在同一轮取到概率
+
+以 D128、129 行的因果反向为例。工作组 0 连续三次经过 PC 1346。同一个寄存器 v51，第一次可以来自尾行的单字加载，第二次来自上一轮发出的四字预取。静态地找最近的一条加载会混淆这两个值。
+
+1. [Iteration](Hcu/Check/Iteration.lean) 给反汇编指令编号加上计数器值 $u$，把 $(i,u)$ 存成 $4i+u$。计数器的范围和更新由已有的循环证明给出。程序构造反向边，Lean 再逐条核对可行的正向边是否都有对应前驱。回溯某个寄存器时，所有路径都必须经过指定来源，沿途也必须保留该寄存器。到达入口仍没有找到来源就失败。
+2. [KBias](Hcu/Check/KBias.lean) 从打包 FMA 的偏置寄存器向前搜索至多 96 条指令，提出复制、条件选择、比较和乘法四个来源。窗口仅用于找候选。证明会重查原始机器字、完整执行掩码、两半 VCC、VM 等待和跨轮传值。这里用到的硬件前提包括直接送 LDS 的指定加载形式不改写普通 SGPR。
+3. 以 $n=u-1$ 表示从零开始的访问次数，$t$ 是线程号，$b$ 是预取分量，$j$ 是组内偏移。对有效位置，查询行和两个字节地址满足
+
+$$r=128-64n+4\lfloor(t\bmod64)/16\rfloor+16b+j,\qquad
+p_L=B_L+4(129h+r),\qquad p_\Delta=B_\Delta+4(256h+r).$$
+
+首轮只有 $b=j=0$ 且 $t\bmod64<16$ 的尾行有效，加载点为 802 或 2710。后续轮次按上一轮的预取和当前轮次的 Δ 加载分别证明地址。程序用轨迹中该加载点已执行的次数检查 Δ 的轮次，不能只比对地址的低位。
+
+4. 对每个转置 MMAC 的两个输入半字，把 32 条 dK 路径与 32 条 dV 路径按实际的分数、增益、偏置、FMA 和指数来源配对。[KVProbability.schedule](integration/KVProbability.lean) 使用相同的前向 O 与 LSE 完成记录。设 $p'$ 是重建概率，$D$ 为读出的 Δ，$R$ 表示 FP32 舍入，$B$ 表示 BF16 舍入，两个输入分别为
+
+$$x_K=B\big(R(R(dP-D)p')\big),\qquad x_V=B(p').$$
+
+正分母、有限输入下，dK 沿用 dQ 的点积、减法、乘法与转换误差界。dV 满足 $|x_V-\exp(s-L)|\le U_{\rm BF16}(p')+\epsilon+\max(\exp(\ell x),\exp(s-L))E$，其中 $x,E$ 见上一节。无效的补齐位置没有按真实行处理。得出整核误差还要证明 QK 和 dP 的矩阵来源、掩码、各次 MMAC 累加和写回，并约束设备近似指令的误差。
+
+### 同时修改乘法和比较的反例
+
+[KBiasFault](Hcu/Check/KBiasFault.lean) 把 PC 1300 和 1331 同时从 v51 改为 v52。修改后控制流、加载地址和局部算术连线检查仍通过。完整来源检查拒绝它。另一路证明按修改后的机器字重新求值，确定工作组 0 第二次经过 PC 1346 时，v199 对应的 LSE 从行 $64+4\lfloor(t\bmod64)/16\rfloor$ 换到了下一行，Δ 的行没有换。
+
+在同一份局部内存中给正确行放 1，其余行放 −1，令分数与增益乘积为 0。若两次以 2 为底的指数绝对误差各不超过 1/4，修改版概率比原版大超过 1/2。这是对注入错误的局部区分，没有证明这份内存来自某一组实际 Q、K，也没有把修改版归为原核缺陷。
+
+公开回归可在 `hcu` 下运行以下命令。完整重放还会检查 `store_cells.kv_statistics` 中的轮次、变体和调度结果。
+
+```sh
+python -m unittest discover -s tests -p test_wide_pack.py -k iteration_closure
+python -m unittest discover -s tests -p test_wide_pack.py -k reverse_lse
+```
