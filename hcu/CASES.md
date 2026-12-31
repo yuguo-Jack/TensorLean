@@ -8,7 +8,7 @@
 
 参考证据只复核标注的表达式、调度条件或抽象反例。没有据此认定同名 HCU 内核存在缺陷。设备数值见[偏移探针](tests/offsets.txt)，对应[复验方法](STATUS.md#偏移与分派反例)。
 
-上游六个 BF16 Goal 属于 normal 或 mGroupedContiguous。本仓 masked 整核执行只能直接对照两个 BF16 反例入口。连续分组的[控制流切片](Hcu/Check/Contiguous.lean)及[内块写回](Hcu/Check/Interior.lean)仍缺输入搬运、分派和数值证明。FP8、FP4、TF32 及其他库没有仅凭名称被排除。
+上游六个 BF16 Goal 属于 normal 或 mGroupedContiguous。本仓 masked 整核执行只能直接对照两个 BF16 反例入口。连续分组的[控制流切片](Hcu/Check/Contiguous.lean)、[输入与点积](Hcu/Check/Feed.lean)及[内块写回](Hcu/Check/Interior.lean)仍依赖 M0 轮转、分派和数值前提。FP8、FP4、TF32 及其他库没有仅凭名称被排除。
 
 FA2 54 个 Goal 均为 BF16、头维 128。按 Structural 实际引用的符号核对，表中 M×N 来自对应 kernel_traits。8 个行点积入口按是否清零 dQ 累加区分为 4+4。头维 128 的 [gfx938 行点积](integration/WideDot.lean) 对照长度 129 的有效行数学值和填充写范围，正向列链接到对应的 HCU 部分证据，均不替代任意长度或清零义务。头维 64 的[联合证明](integration/Chain.lean)独立列示。
 

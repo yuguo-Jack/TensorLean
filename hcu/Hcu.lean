@@ -42,3 +42,4 @@ import Hcu.Check.DotWait
 import Hcu.Check.DotGrid
 import Hcu.Check.Interior
 import Hcu.Check.QueueAge
+import Hcu.Check.Feed

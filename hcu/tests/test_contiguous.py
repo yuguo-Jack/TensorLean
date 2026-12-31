@@ -27,7 +27,7 @@ theorem result :
     location 4096 8 1 1 512 0 0 = 266768 ∧
     pack 0x3f808000 false = 0x3f80 ∧ pack 0x3f818000 false = 0x3f82 ∧
     pack 0x7fc10001 true = 0x7fff ∧ check #[] = false := by decide +kernel
-#print axioms result
+#print axioms _root_.result
 """)
 
     def test_roles(self):
@@ -42,5 +42,38 @@ theorem result :
     layout #[1,4294967296,3] = #[0,1,3,4] ∧
     accepted #[] 1 = false ∧ (play #[] 4 1).toOption = none := by
   decide +kernel
-#print axioms result
+#print axioms _root_.result
+""")
+
+    def test_feed(self):
+        self.assertEqual(len(set(contiguous.FEED_EDITS)), 46)
+        check_lean("""import Hcu.Check.Feed
+open Hcu.Contiguous Hcu.Contiguous.Feed
+theorem result :
+    la 15 8 = 47 ∧ origin 47 1 0 = 58 ∧
+    ds 47 1 0 = 3072 ∧ packet 3 0 58 = 3072 ∧
+    ds 45 1 1 = packet 1 0 62 ∧
+    ds 15 1 0 = 4064 ∧
+    dsPC 1 1 1 15 = 1349 ∧ macPC 1 1 1 63 = 1421 ∧
+    bSlot 127 63 = 3 ∧
+    addresses 4096 8192 256 257 512 511 127 127 =
+      (4096+2*(256*255+127),8192+2*(257*255+127)) ∧
+    operands 0 0 4 = (0,8,0,8) ∧ operands 0 0 16 = (0,4,0,4) ∧
+    operands 511 127 128 = (255,128,255,128) ∧
+    projection #[] 0 = false ∧
+    (ALU.run #[0x2601ecbf] 765 [(0,1)]).isSome := by
+  decide +kernel
+#print axioms _root_.result
+""")
+
+    def test_affine(self):
+        check_lean("""import Hcu.Check.Feed
+open Hcu.Contiguous Hcu.Contiguous.ALU Hcu.Attention.Raw
+def ops : Code := #[0x2601ecbf,0x8e448124,two 0xd285000a 0x20044]
+def exampleRun (t : Nat) := (run ops t [(0,3)]).bind fun f => f[266]!
+theorem result : exampleRun 767 = some (Expr.mk 0 63 0 0) ∧
+    exampleRun 512 = some (val 0) ∧
+    run ops 767 [(2,3)] = none ∧
+    run ops 767 [(0,4)] = none := by decide +kernel
+#print axioms _root_.result
 """)

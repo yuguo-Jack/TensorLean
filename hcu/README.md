@@ -309,7 +309,7 @@ python examples/attention/exchange.py hygon_tmp/gather
 
 没有硬件时执行 `python examples/attention/exchange.py`，根据候选映射生成所有标签的期望摘要并核对[观测记录](tests/exchange.json)。
 
-### 连续分组 BF16 的控制流与写回检查
+### 连续分组 BF16 的取数、点积、缩放与写回
 
 在 `hcu/` 下运行 `python -m hcu_verify.contiguous --fetch`。只读入[固定版本的海光公开 CO](https://github.com/HYGON-AI/deepgemm-das/blob/36a6ce44f6f6738c853e6e56ae12300fef2f46ea/deepgemm/hsa/gfx938/DeepGemm_W16A16_BF16_PERCHANNEL_ASM_TN_MT256X256X64_BF16.co)，不会加载执行。也可以把这个文件保存为 `contiguous.co` 后离线执行。下列第一条仅在额外比对 DTK 输出时需要。
 
@@ -319,7 +319,9 @@ python -m hcu_verify.contiguous --image contiguous.co --asm contiguous.asm
 python tools/accept.py --deepgemm --contiguous contiguous.co
 ```
 
-省略 `--asm` 时使用[行宽位图](tests/contiguous.widths)，位 1 表示第 i 行占两个 DWORD，最低位在前。CO、位图均校验 SHA-256。统一验收对这份 CO 独立重放两次，范围见[验证状态](STATUS.md#连续分组的内块控制流)。
+省略 `--asm` 时使用[行宽位图](tests/contiguous.widths)，位 1 表示第 i 行占两个 DWORD，最低位在前。CO、位图均校验 SHA-256。统一验收对这份 CO 独立重放两次，范围见[验证状态](STATUS.md#连续分组的内块控制流)和[逐项取数示例](STATUS.md#连续分组的输入与缩放)。
+
+M0 轮转的[独立探针](examples/protocol/rotate.hip)在 gfx938 的 DTK 环境下用 `bash examples/protocol/rotate.sh` 编译。这条命令禁用设备执行并打印 LDS 加载、等待、屏障和读取的反汇编。确认目标卡无进程、空闲、显存无占用且健康，间隔后复查，再只暴露该卡运行 `HIP_VISIBLE_DEVICES="$idle" hygon_tmp/rotate/probe`。idle 应为检查过的单个设备号。若轮转模型吻合，16 行输出均应有 mismatches=0，rotation 为 0 时 linear=0，非零时 linear=262144。探针不执行公开 CO。
 
 ### 因果行点积的实机启动检查
 

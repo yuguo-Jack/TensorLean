@@ -23,6 +23,11 @@ EDITS = [(145, 1), (474, 256), (479, 1), (482, 1 << 32), (498, 256),
          (1063, 1), (1245, 1), (1426, 1), (1444, 1), (1538, 1),
          (2374, 1 << 40), (2633, 1)]
 
+FEED_EDITS = [137, 151, 165, 172, 181, 239, 258, 278, 305, 328, 345, 462,
+              469, 471, 481, 495, 505, 685, 692, 702, 716, 787, 794, 805,
+              883, 975, 1065, 1160, 1246, 1338, 1349, 1421, 1493, 1502, 1505, 1536,
+              1537, 1540, 1553, 1555, 1570, 1571, 1584, 1613, 1668, 1698]
+
 TAIL_EDITS = [521, 529, 535, 539, 545, 549, 1699, 1700, 1701, 1702, 1703, 1704, 1705,
               2340, 2341, 2358, 2362, 2367, 2373, 2374, 2378, 2498, 2505, 2506, 2507,
               2508, 2627, 2631]
@@ -70,20 +75,22 @@ def source(rows):
         checks.append(f"!accepted (code.set! {pc} (code[{pc}]! ^^^ {flip})) 3")
     for pc in TAIL_EDITS:
         checks.append(f"!Interior.check (code.set! {pc} (code[{pc}]! ^^^ 1))")
-    return f"""import Hcu.Check.Interior
+    for pc in FEED_EDITS:
+        checks.append(f"!Feed.check (code.set! {pc} (code[{pc}]! ^^^ 1))")
+    return f"""import Hcu.Check.Feed
 open Hcu.Contiguous
 set_option maxRecDepth 32768
 set_option maxHeartbeats 8000000
 def code : Hcu.Attention.Raw.Code := #{rows}
 def negatives := {" && ".join(checks)}
-def verify := Interior.check code && ((List.range 64).all fun j => accepted code (j+1)) && negatives
-def Claims := Interior.Stores code ∧ (∀ n, 0 < n → n ≤ 64 → Checked code n) ∧ negatives = true
+def verify := Feed.check code && Interior.check code && ((List.range 64).all fun j => accepted code (j+1)) && negatives
+def Claims := Interior.Stores code ∧ (∀ n, 0 < n → n ≤ 64 → Feed.Tile code n) ∧ negatives = true
 theorem sound (ok : verify = true) : Claims := by
   simp only [verify,Bool.and_eq_true,List.all_eq_true,List.mem_range] at ok
-  refine ⟨Interior.stores ok.1.1,?_,ok.2⟩
+  refine ⟨Interior.stores ok.1.1.2,?_,ok.2⟩
   intro n lo hi
   obtain ⟨k,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (by omega : n ≠ 0)
-  exact certify (ok.1.2 k (by omega))
+  exact Feed.refineTile ok.1.1.1 (certify (ok.1.2 k (by omega))) (Interior.stores ok.1.1.2)
 #print axioms sound
 theorem result : Claims := sound (by native_decide)
 #print axioms result
@@ -98,12 +105,14 @@ def verify(image, asm=None):
     clean, closed = machine.dependencies(proc.stdout)
     return dict(image=IMAGE, widths=WIDTHS, source=sha256(proof.encode()).hexdigest(),
                 soundness_axioms=clean, closed_instance_axioms=closed,
-                tile=[256, 256, 64], waves=12, depths=64, negative_edits=len(EDITS) + len(TAIL_EDITS),
-                scope="PC 474-2633, K=64..4096 step 64, interior, alpha=1, beta=0, "
-                      "projected branches, operand order, phase progress, 256x256 store layout, BF16 rounding",
+                tile=[256, 256, 64], waves=12, depths=64, negative_edits=len(EDITS) + len(TAIL_EDITS) + len(FEED_EDITS),
+                scope="PC 474-2633 with input setup slices, K=64..4096 step 64, interior, alpha=1, beta=0, "
+                      "projected branches, operand order, phase progress, DS and B routing, 256x256 stores, BF16 pack, "
+                      "exact integer per-channel expression and K permutation",
                 requires="DTK row split and live-ins, phase barriers with retirement; "
-                         "projected descriptor and output ALU, pitch and no-wrap conditions; "
-                         "no input-address, full memory, value, dispatch or device execution claim")
+                         "split=1; M0 bits 18:17 rotate 32B units in each KiB; wave64 MMAC layout; "
+                         "projected descriptor, ALU, packed scales, pitch and no-wrap conditions; "
+                         "no full memory, floating-point value, dispatch or device execution claim")
 
 
 if __name__ == "__main__":
