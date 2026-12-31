@@ -564,6 +564,7 @@ def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
         "import Hcu.Check.MaskTrace",
         "import Hcu.Check.BarrierFault",
         "import Hcu.Check.OutputGrid",
+        "import Hcu.Check.CausalStatistic",
         "import Hcu.Check.StoreJoin",
         "import Hcu.Check.LSE",
         "import Hcu.Check.Wide",
@@ -597,7 +598,8 @@ def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
     # forward images save an all-ones mask across the first branch.
     normalizers = {dense_keys[0]: (695, 748, 779), fwd: (1429, 1498, 1537)}
     full_at = {
-        fwd: (226, 231, 234, 237, 291, 1637),
+        fwd: (226, 231, 234, 237, 291, 1566, 1569, 1572, 1575, 1582, 1588, 1590, 1597,
+              1611, 1612, 1613, 1614, 1615, 1637),
         dkv: (425, 429, 433, 437, 745, 750, 1798, 2377, 2389, 2393, 2401, 2653, 2658, 3687),
         dq: (2, 400, 404, 408, 497, 530, 542, 558, 1610, 1639, 1640, 1751,
              2319, 2323, 2327, 2410, 2421, 2445, 2450, 3493, 3507, 3508, 3615),
@@ -955,6 +957,13 @@ def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
                     cell_proof = (f"StoreMask.output {exact_gate} hspan{i}.1 (CausalPath.certify hpath{i}.1) "
                                   f"({tail_proof}) ({payload_proof})")
                     terms.append(cell_proof)
+                    stat = f"code{i} {label}"
+                    goals.append(f"(CausalStatistic.validate {stat} && CausalStatistic.rejected {stat})")
+                    pattern = f"⟨{pattern},hstat{i}⟩"
+                    claims.extend([f"CausalStatistic.Contract {stat}", f"CausalStatistic.Fault {stat}",
+                                   f"CausalStatistic.rejected {stat} = true"])
+                    terms.extend([f"CausalStatistic.certify hstat{i}.1 hm{i}.1 ({workgroup})",
+                                  f"CausalStatistic.fault hstat{i}.2", f"hstat{i}.2"])
                     grid_fwd = f"OutputGrid.forward ({workgroup}) ({cell_proof})"
                     output_group, output_code = name, f"code{i}"
                     claims.extend([f"OutputGrid.Forward {cell} {name}", f"OutputGrid.FullO code{i} {name}"])
@@ -1108,9 +1117,9 @@ def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
                       "no claim for the input arithmetic or the zero arm"),
         ),
         causal_paths=dict(
-            branches=dict(output=3, query=7, key_value=7), store_groups=9, gate_cases=18,
-            feasible_block_wave_pairs=24, branch_edits=17, bypass_reentry_fill_edits=27,
-            scalar_and_mask_edits=109, window_edits=3,
+            branches=dict(output=9, query=7, key_value=7), store_groups=9, gate_cases=18,
+            feasible_block_wave_pairs=24, branch_edits=23, bypass_reentry_fill_edits=27,
+            scalar_and_mask_edits=134, window_edits=3,
             requires=("terminating wave trace, slice inputs (129, window 0, restored spills "
                       "and block indices), projected registers and SCC preserved between sites, "
                       "EXEC consistent with row masks; no hardware progress conclusion"),
@@ -1152,6 +1161,14 @@ def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
                                                 status="deadlock_in_four_wave_model",
                                                 other_waves_halted=True,
                                                 completion_if_last_wave_can_release_alone=True)),
+            causal_lse=dict(store_pc=1635, scalar_branches=[1574, 1577, 1583, 1589, 1592, 1598],
+                            gate_pc=1616, cndmask_sources=[1496, 1536], fp32_coordinates=258,
+                            unique_writers=True, bytes=1032, shared_forward_history=True,
+                            erased_sites=26, carry_edits=1, offline_mask_edit=dict(
+                                pc=1611, original=48, changed=32, wave_choices_unchanged=True,
+                                same_address_threads="t and t+16", affected_rows_per_head=129),
+                            requires="zero layout, projected file semantics, ABI shape and nonaliasing, "
+                                     "consistent SCC/EXEC for v72 origin. No logsumexp accuracy claim."),
             shared_images=dict(outputs=["O", "dQ", "dK", "dV"], bytes_per_image=66048,
                                halfwords_per_image=33024, schedules=["O", "dQ", "dK+dV"],
                                last_issue=True, dot_reads_same_O=wide_dot,

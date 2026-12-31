@@ -73,7 +73,8 @@ theorem samePC (f : Fault l) (w : Wave) (p : Cursor) (j : Nat) :
   have idx : (change l).block = l.block := rfl
   simp only [choosePC,MaskTrace.scalar,shape,idx]
   congr 1
-  · apply Bool.eq_iff_iff.mpr
+  · congr 1
+    apply Bool.eq_iff_iff.mpr
     simp only [List.all_eq_true]
     apply forall_congr'
     intro d
@@ -120,7 +121,7 @@ theorem bypass (f : Fault l) (v : Valid l s) (hw : w ≠ 0) :
     (s w).pc ≠ pc l.kind := by
   obtain ⟨ha,lo,hi,_,off,_⟩ := bounds l.kind
   have test := f.visits (active l.kind (arm l.kind) l.block w)
-  have live := (CausalPath.invariant test ha (CausalK.base (v.1 w))).1
+  have live := (CausalPath.invariant test (.inl ha) (CausalK.base (v.1 w))).1
   rw [f.first,off w hw] at live
   simp [CausalPath.allowed] at live
   omega
@@ -129,7 +130,7 @@ theorem requiredVisit (f : Fault l) (v : Valid l s) (halt : Halt l (s 0)) :
     (s 0).hist.count (pc l.kind) = 1 := by
   obtain ⟨ha,lo,hi,on,_⟩ := bounds l.kind
   have test := f.visits (active l.kind (arm l.kind) l.block (0 : Wave))
-  obtain ⟨live,_,cnt⟩ := CausalPath.invariant test ha (CausalK.base (v.1 0))
+  obtain ⟨live,_,cnt⟩ := CausalPath.invariant test (.inl ha) (CausalK.base (v.1 0))
   have last : stop l.kind (arm l.kind) ≤ (s 0).pc :=
     of_decide_eq_true (CausalPath.localRule test halt live).2
   rw [cnt _ lo hi,f.first]

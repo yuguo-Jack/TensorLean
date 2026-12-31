@@ -56,6 +56,46 @@ theorem result :
 #print axioms result
 """)
 
+    def test_statistics_paths(self):
+        check_lean("""import Hcu.Check.CausalStatistic
+open Hcu.Attention CausalPath CausalChoice CausalStatistic
+theorem result :
+    statRoute 0 (-1) 1574 = some false ∧ statRoute 0 (-1) 1577 = some false ∧
+    statRoute 0 (-1) 1583 = some true ∧ statRoute 0 (-1) 1592 = some false ∧
+    statRoute 1 (-1) 1577 = some true ∧ statRoute 256 (-1) 1574 = some true ∧
+    statRoute 0 0 1574 = some true ∧
+    permitted .out 0 0 1616 1617 = true ∧ permitted .out 0 0 1616 1636 = false ∧
+    permitted .out 0 1 1616 1636 = true ∧ permitted .out 1 1 1616 1636 = false ∧
+    consistent 1557 1599 = false ∧ consistent 1599 1611 = true ∧
+    consistent 1614 1635 = false ∧ consistent 1616 1636 = true ∧
+    (CausalChoice.edits .out).length = 44 ∧ (branches .out).length = 9 ∧
+    validate #[] #[] = false := by decide +kernel
+#print axioms result
+""")
+
+    def test_statistics_address_and_fault(self):
+        check_lean("""import Hcu.Check.CausalStatistic
+open Hcu.Attention CausalStatistic WaveMachine
+def env : Address.Env := fun r => match r with
+  | 6 => 1
+  | 35 => 128
+  | 45 => 129
+  | 52 => 0xfffffff0
+  | _ => 0
+theorem result :
+    owner 63 = 207 ∧ block 63 = 2 ∧ block 64 = 1 ∧ owner 64 = 0 ∧
+    owner 128 = 0 ∧ block 128 = 0 ∧
+    lseBit 0 0 = true ∧ lseBit 0 1 = false ∧
+    lseBit 0 16 = false ∧ doubleBit 0 16 = true ∧ doubleBit 0 32 = false ∧
+    CausalTail.logical 0 0 = CausalTail.logical 0 16 ∧
+    target 0xfffffff0 1 128 = 0x1000003f4 ∧
+    Address.Holds env CausalStatistic.expect 0x1000003f4 ∧
+    (∀ i, i < 129 → lseBit (block i) (owner i) = true) := by
+  refine ⟨?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,?_,fun i hi => (writer hi).2.2.1⟩
+  all_goals first | decide +kernel | unfold Address.Holds; decide +kernel
+#print axioms result
+""")
+
     def test_causal_tail(self):
         check_lean("""import Hcu.Check.CausalTail
 open Hcu.Attention

@@ -22,7 +22,7 @@ inductive Run (c : Code) (g : Sync.Graph) (k : Kind) (x w : Nat) (on : Lanes) :
     Nat → Nat → Hist → Prop
   | start : Run c g k x w on 0 0 []
   | next {t i j xs n} (pre : Run c g k x w on t i xs) (node : g[i]? = some n)
-      (edge : Exec.Edges n j) (choice : scalar c k x i j = true) (test : Jump c g k x w i j xs on)
+      (edge : Exec.Edges n j) (choice : (scalar c k x i j && side k x w i j) = true) (test : Jump c g k x w i j xs on)
       (counter : CausalK.keep k x t i j = true) :
       Run c g k x w on (CausalK.tick k t i) j (i::xs)
 

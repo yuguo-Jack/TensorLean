@@ -92,7 +92,44 @@ def vccZero (c : Code) (k : Kind) (i : Nat) (exec : BitVec 64) : Option Bool := 
     | _ => none
   return (exec &&& mask) == 0
 
+-- Bit 0 and bit 8 of the layout word at 0x228 select the LSE
+-- indexing scheme. Replay the predicate slice for the contiguous
+-- (zero) layout, preserving the difference between SCC and VCC.
+def statSites : List Nat := [1574,1577,1583,1589,1592,1598]
+def statTrace : List Nat :=
+  List.range' 1558 26 ++ List.range' 1587 13
+
+def statOperands : List (Nat × Nat) :=
+  [(3,two 0xc0021082 0x228),(24,two 0x92c3ff42 0x80008),
+   (1558,0xbf0d8042),(1559,0x858280c1),(1560,0x8888c102),
+   (1561,0xbf0d8043),(1562,0x858480c1),(1563,0x888ac104),
+   (1564,0x86840a02),(1565,0x8882c104),(1569,0x86847e04),
+   (1570,0x8505800e),(1571,0x8504800d),(1572,0x86ea0a7e),(1573,0xbe8a01c1),
+   (1575,0x86ea087e),(1576,0xbe8801c1),(1579,0xbe880180),
+   (1582,0x86887e08),(1587,0xbe8a0180),(1588,0x86887e0a),
+   (1590,0x86ea027e),(1591,0xbe8201c1),(1596,0xbe820180),(1597,0x86827e02)]
+
+def statRoute (layout : Nat) (exec : BitVec 64) (i : Nat) : Option Bool :=
+  let s2 : BitVec 64 := if layout.testBit 0 then -1 else 0
+  let s8 := s2 ^^^ (-1)
+  let s4 : BitVec 64 := if ((layout >>> 8) % 256).testBit 0 then -1 else 0
+  let s10 := s4 ^^^ (-1)
+  let inv := (s2 &&& s10) ^^^ (-1)
+  match i with
+  | 1574 => some ((exec &&& s10) == 0)
+  | 1577 => some ((exec &&& s8) == 0)
+  | 1583 => some (((0 : BitVec 64) &&& exec) == 0)
+  | 1589 => some (((0 : BitVec 64) &&& exec) != 0)
+  | 1592 => some ((exec &&& inv) == 0)
+  | 1598 => some (((0 : BitVec 64) &&& exec) != 0)
+  | _ => none
+
+def statTaken (c : Code) (i : Nat) : Option Bool := do
+  guard (statOperands.all fun p => c[p.1]? == some p.2)
+  statRoute 0 (-1) i
+
 def taken (c : Code) (k : Kind) (x i : Nat) : Option Bool := do
+  if k == .out && statSites.contains i then return ← statTaken c i
   let w ← c[i]?
   match w/65536 with
   | 0xbf84 => return !(← condition c k x i)
@@ -113,6 +150,7 @@ def evalAll (c : Code) (k : Kind) :=
     decide (taken c k x d.1 = some d.2.2.2)
 
 def needs : Kind → List Nat
+  | .out => [1566,1569,1572,1575,1582,1588,1590,1597]
   | .kv => [743,2651]
   | _ => []
 
@@ -134,7 +172,7 @@ theorem mask (k a x w) : maskOpen k a x w = active k a x w := by
 -- Decision. Its target comes from the SOPP graph in CausalPath.
 def allows (c : Code) (k : Kind) (x w i j : Nat) :=
   ((branches k).all fun d =>
-    i != d.1 || (taken c k x d.1).any fun b => j == (if b then d.2.2.1 else i+1)) &&
+    i != d.1 || (taken c k x d.1).any fun b => j == (if b then d.2.2.1 else i+1)) && side k x w i j &&
   (List.range (groups k)).all fun a =>
     i != gate k a || j == (if maskOpen k a x w then i+1 else stop k a)
 
@@ -143,6 +181,7 @@ theorem projects {c k x} (h : agrees c k) (hx : x < bound k) (w i j : Nat) :
   apply Bool.eq_iff_iff.mpr
   simp only [allows,permitted,nonempty,Bool.and_eq_true,List.all_eq_true,mask,
     Bool.or_eq_true,bne_iff_ne,beq_iff_eq]
+  apply and_congr_left'
   apply and_congr_left'
   apply forall_congr'
   intro d
@@ -204,7 +243,7 @@ theorem certify {c k l bs} (ok : accepts c k l = true)
   exact ⟨b,hb,v⟩
 
 def edits : Kind → List Nat
-  | .out => [190,191,194,195,196,197,198,199,200,201,202,203,204,206,208,209,211,1712,1713]
+  | .out => [190,191,194,195,196,197,198,199,200,201,202,203,204,206,208,209,211,1712,1713] ++ statOperands.map Prod.fst
   | .dq => q0 ++ q1 ++ [144,468,1863,1876,1978,2082,2412,3723,3724]
   | .kv => kv1 ++ [165,166,174,177,178,179,180,515,516,520,522,527,532,534,539,540,
         541,743,2033,2145,2147,2149,2150,2151,2152,2455,2465,2470,2472,2476,

@@ -9,6 +9,9 @@ inductive Kind | out | dq | kv deriving DecidableEq, Repr
 abbrev Decision := Nat × Nat × Nat × Bool
 def branches : Kind → List Decision
   | .out => [(193,0xbf850905,1871,false),(212,0xbf84083f,1713,false),
+             (1574,0xbf860019,1600,false),(1577,0xbf860003,1581,false),
+             (1583,0xbf840003,1587,true),(1589,0xbf85000c,1602,false),
+             (1592,0xbf86000f,1608,false),(1598,0xbf85000b,1610,false),
              (1714,0xbf8600b1,1871,true)]
   | .dq => [(145,0xbf8509b9,1971,false),(511,0xbf84077f,1864,false),
             (1877,0xbf860078,1971,true),(1979,0xbf85096f,3805,false),
@@ -38,8 +41,12 @@ def ordinary : Kind → Nat → Bool
 
 def groups : Kind → Nat | .out => 1 | _ => 4
 def site (k : Kind) (a : Nat) := CausalGrad.site (k == .dq) a
-def gate (k : Kind) (a : Nat) := if k == .out then 1638 else CausalGrad.gate (site k a)
-def stop (k : Kind) (a : Nat) := if k == .out then 1711 else CausalGrad.stop (site k a)
+-- Only arm zero packs BF16 in the forward function. Index one is
+-- reserved for the separately checked FP32 statistic.
+def gate (k : Kind) (a : Nat) := if k == .out then (if a == 1 then 1616 else 1638)
+  else CausalGrad.gate (site k a)
+def stop (k : Kind) (a : Nat) := if k == .out then (if a == 1 then 1636 else 1711)
+  else CausalGrad.stop (site k a)
 
 -- Wave-level EXEC test. Each work item still needs the per-lane predicate.
 def baseRow (k : Kind) (a x : Nat) :=
@@ -58,10 +65,15 @@ theorem wave {k a x wave} :
   · intro h; exact ⟨0,by decide,by omega⟩
   · rintro ⟨l,hl,h⟩; omega
 
+-- The LSE store uses a separate EXECZ. Its first 16 lanes cover
+-- the same rows as all 64 lanes of the BF16 output branch.
+def side (k : Kind) (x w i j : Nat) :=
+  k != .out || i != 1616 || j == (if active .out 0 x w then i+1 else 1636)
+
 -- All other branch outcomes are free. In particular, we never choose a
 -- trip count or an order of waves to generate a trace.
 def permitted (k : Kind) (x w i j : Nat) :=
-  nonempty k i j && (List.range (groups k)).all fun a =>
+  nonempty k i j && side k x w i j && (List.range (groups k)).all fun a =>
     i != gate k a || j == (if active k a x w then i+1 else stop k a)
 
 inductive Walk (g : Sync.Graph) (k : Kind) (x w : Nat) : Nat → List Nat → Prop
@@ -129,7 +141,7 @@ theorem localRule {c g k a on i n} (ck : check c g k a on = true)
   cases n <;> simpa only [good,live,Bool.not_true,Bool.false_or,Bool.and_eq_true] using ok
 
 theorem nextFlow {c g k a x w i j n}
-    (ck : check c g k a (active k a x w) = true) (ha : a < groups k)
+    (ck : check c g k a (active k a x w) = true) (ha : a < groups k ∨ k = .out ∧ a = 1)
     (node : g[i]? = some n) (live : allowed k a (active k a x w) i = true)
     (e : Exec.Edges n j) (ok : permitted k x w i j = true) :
     flow k a (active k a x w) i j = true := by
@@ -144,7 +156,12 @@ theorem nextFlow {c g k a x w i j n}
       · exact (Bool.and_eq_true _ _ |>.mp next).1
       · exact (Bool.and_eq_true _ _ |>.mp next).2
   simp only [permitted,Bool.and_eq_true,List.all_eq_true,List.mem_range] at ok
-  simpa only [test,ok.1,ok.2 a ha,Bool.and_true,Bool.not_true,Bool.false_or] using h
+  have dd : (i != gate k a || j == (if active k a x w then i+1 else stop k a)) = true := by
+    rcases ha with inside | ⟨rfl,rfl⟩
+    · exact ok.2 a inside
+    change (i != 1616 || j == (if active .out 0 x w then i+1 else 1636)) = true
+    simpa only [side,bne_self_eq_false,Bool.false_or] using ok.1.2
+  simpa only [test,ok.1.1,dd,Bool.and_true,Bool.not_true,Bool.false_or] using h
 
 def seen (on : Bool) (p i : Nat) := if on = true ∧ p < i then 1 else 0
 
@@ -164,7 +181,7 @@ theorem tick {k a on i j p} (src : allowed k a on i = true)
     · split at ord <;> simp only [decide_eq_true_eq] at ord <;> (repeat' split) <;> omega
 
 theorem invariant {c g k a x w i xs} (ck : check c g k a (active k a x w) = true)
-    (ha : a < groups k) (path : Walk g k x w i xs) :
+    (ha : a < groups k ∨ k = .out ∧ a = 1) (path : Walk g k x w i xs) :
     allowed k a (active k a x w) i = true ∧ (∀ j ∈ xs, clean c j = true) ∧
     ∀ p, gate k a < p → p < stop k a → xs.count p = seen (active k a x w) p i := by
   induction path with
@@ -196,7 +213,7 @@ theorem visits {c g k a b} (ok : groupOK c g k a b = true) (ha : a < groups k) :
     cases active k a x w
     · exact ok.2
     · exact ok.1.2
-  obtain ⟨live,clr,cnt⟩ := invariant ck ha path
+  obtain ⟨live,clr,cnt⟩ := invariant ck (.inl ha) path
   have last : stop k a ≤ i := of_decide_eq_true (localRule ck halt live).2
   refine ⟨clr,?_⟩
   intro slot r hr

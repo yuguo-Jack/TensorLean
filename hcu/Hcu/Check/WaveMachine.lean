@@ -34,8 +34,20 @@ def destination (l : Launch) (i : Nat) : Option Nat := do
   let .edge _ d ← l.graph[i]? | none
   return d
 
+-- At PC 1616 the row predicate is intersected with (v0 & 48) == 0.
+-- This is a second comparison, executed before the BF16 mask restore.
+def lseBit (x t : Nat) := bit .out 0 x t && (t &&& 48) == 0
+def lseOpen (x : Nat) (w : Wave) := (List.range 64).any fun r => lseBit x (64*w.val+r)
+def lsePC (k : Kind) (x : Nat) (w : Wave) (i j : Nat) :=
+  k != .out || i != 1616 || j == (if lseOpen x w then i+1 else 1636)
+
+theorem lseWave {x : Nat} (small : x < 3) (w : Wave) :
+    lseOpen x w = active .out 0 x w := by
+  suffices ∀ i : Fin 3, ∀ u : Wave, lseOpen i u = active .out 0 i u from this ⟨_,small⟩ w
+  decide +kernel
+
 def choosePC (l : Launch) (w : Wave) (p : Cursor) (j : Nat) :=
-  MaskTrace.scalar l.code l.kind l.block p.pc j &&
+  MaskTrace.scalar l.code l.kind l.block p.pc j && lsePC l.kind l.block w p.pc j &&
   (List.range (groups l.kind)).all (fun a =>
     p.pc != gate l.kind a || (if waveBit l w a then j == p.pc+1 else destination l p.pc == some j))
 
@@ -92,7 +104,14 @@ theorem evalBit (h : Checked l) (w : Wave) (ha : a < groups l.kind) :
 theorem refinePC (h : Checked l) (w : Wave) (p : Cursor) (j : Nat) :
     choosePC l w p j = permitted l.kind l.block w p.pc j := by
   rw [← CausalChoice.projects h.scalar h.small]
+  have sideEq : lsePC l.kind l.block w p.pc j = side l.kind l.block w p.pc j := by
+    have hx := h.small
+    cases hk : l.kind <;> rw [hk] at hx
+    · simp [lsePC,side,lseWave (x:=l.block) hx]
+    · rfl
+    · rfl
   unfold choosePC MaskTrace.scalar CausalChoice.allows
+  rw [sideEq]
   congr 1
   apply Bool.eq_iff_iff.mpr
   simp only [List.all_eq_true,List.mem_range]
@@ -112,8 +131,8 @@ theorem matchesStep (h : Checked l) (w : Wave) (p : Cursor) (j : Nat) :
   rw [refinePC h]
   unfold permitted
   generalize nonempty l.kind p.pc j = b
-  generalize (List.range (groups l.kind)).all _ = d
-  cases b <;> cases d <;> simp <;> rfl
+  cases b <;> simp only [Bool.false_and,Bool.and_false,Bool.true_and]
+  exact Bool.and_comm _ _
 
 theorem follow (h : Checked l) (path : Path l w p) (go : Move l w p j) :
     Path l w (advancePC l p j) := by
