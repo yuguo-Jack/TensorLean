@@ -464,3 +464,19 @@ $$a=\rho+(1+\rho)10u,\qquad r=a+a(1+a),\qquad b=t+(1+a)t.$$
 海光 [gfx938 分派源文件](https://github.com/HYGON-AI/deepgemm-das/blob/36a6ce44f6f6738c853e6e56ae12300fef2f46ea/csrc/arch/gfx936_gfx938_shared/asm_m_grouped_w16a16_gemm_nt_contiguous.cu) 的 W16A16 BF16 256×256×64 CO 有 11,400 条指令，.text 长 76,136 字节。[导入器](hcu_verify/contiguous.py) 检查 ELF 和 DTK 边界。[Lean](Hcu/Check/Contiguous.lean) 检查第 474 至 2633 行的内块分支，行号从零算起。入口约定 M、N 为 256 的正倍数，K=64n，1≤n≤64，α=1，β=0，12 个 wave。例子取 n=2，生产者 wave 8 至 11 各发 16 条搬运，依次在 497、512、497、512、516 停下。消费者 wave 0 至 3 在 689、691、785、878、966、1059、1446、1496、1504、1538 停下。wave 4 至 7 中间的两对换成 1082、1175 和 1263、1356。
 
 检查器在指令字上核对有符号分支目的、循环更新、等待、初始清零、每个消费者的 128n 次 MMAC 操作数和 128 次短写的来源寄存器。由逐波轨迹证明前 2n+1 轮有 12 个参与者，剩余 5 轮有 8 个参与者。按到达轮次配对、生产者退出后不再参与属于硬件假设。共 768 个深度与 wave 的组合，另拒绝 22 个单点修改。仍需证明入口寄存器、被投影掉的指令无干扰、实际地址、LDS 可见性、数值与分派。此项不计入六个上游 BF16 正向特化的完成数。
+
+## 分两条指令测量 MMAC
+
+[脚本](examples/mmac/halves.py) 用原始 C 与前八个乘积执行一条 MMAC，得到 FP32 字 M。把后八个乘积移到低半段，第二条以 M 为累加器。每条的高八项填 +0 × +1。13,349 个最终字与原单条指令逐位相同，所以只新增[中间输出](tests/mmac_halves.json)，两次输入与输出各有独立摘要。它测到的是两次可见舍入的结果。由此无法断定原指令内部保存的就是 M。
+
+前半段中候选对齐算法在第 3984、4247、4634、4684 行预测错误，使用实测 M 的后半段在第 4036、4124、4155、4678 行预测错误。八次偏差均为 1 个末位单位，3984 的偏差在原始十六项最终结果上消失。26,698 个单段观测都与 2⁻⁴⁸ 的扰动假设相容，仍保留换位实验对更紧界的反例。
+
+离线运行 `python -m examples.mmac.halves`。复测时先运行 `bash examples/mmac/arithmetic.sh`。下列两条设备命令各自执行前都应重新检查无人使用且健康的卡，并设置 DEVICE。
+
+```sh
+python -m examples.mmac.halves --first-input low.bin
+HIP_VISIBLE_DEVICES="${DEVICE:?}" hygon_tmp/arith/probe low.bin mid.raw
+python -m examples.mmac.halves --middle mid.raw --second-input high.bin
+HIP_VISIBLE_DEVICES="${DEVICE:?}" hygon_tmp/arith/probe high.bin split.raw
+python -m examples.mmac.halves --middle mid.raw --read split.raw
+```

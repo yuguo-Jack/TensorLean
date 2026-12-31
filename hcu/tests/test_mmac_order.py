@@ -1,7 +1,7 @@
 import itertools
 import unittest
 
-from examples.mmac import order
+from examples.mmac import order, halves
 from hcu_verify.pipeline import check_lean
 
 
@@ -21,6 +21,21 @@ class PhysicalOrder(unittest.TestCase):
         self.assertEqual(stats["sign_pair"], [0x27800000, 0xa7800000])
         with self.assertRaises(ValueError):
             order.replay(raw[:-4])
+
+    def test_split(self):
+        mid, out = halves.recorded()
+        result = halves.replay(mid, out)
+        self.assertEqual(result["rows"], 13349)
+        self.assertEqual(result["split_differences"], 0)
+        self.assertEqual(result["candidate_failures"], [
+            [3984, 4247, 4634, 4684], [4036, 4124, 4155, 4678]
+        ])
+        self.assertEqual(result["failures48"], 0)
+        self.assertEqual(result["failures50"], 0)
+        with self.assertRaises(ValueError):
+            halves.replay(mid, out[:-4])
+        with self.assertRaises(ValueError):
+            halves.second(mid[:-4])
 
     def test_contradiction(self):
         rows = list(itertools.islice(order.swaps(), 490, 492))
