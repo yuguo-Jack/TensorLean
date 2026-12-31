@@ -54,6 +54,7 @@ import Hcu.Check.BarrierFault
 import Hcu.Check.OutputGrid
 import Hcu.Check.CausalStatistic
 import Hcu.Check.NormalPath
+import Hcu.Check.QueryStats
 import Hcu.Check.Counterexamples
 import Hcu.Check.ReductionInput
 import Hcu.Check.LSE

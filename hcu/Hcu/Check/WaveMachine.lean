@@ -38,8 +38,24 @@ def destination (l : Launch) (i : Nat) : Option Nat := do
 -- This is a second comparison, executed before the BF16 mask restore.
 def lseBit (x t : Nat) := bit .out 0 x t && (t &&& 48) == 0
 def lseOpen (x : Nat) (w : Wave) := (List.range 64).any fun r => lseBit x (64*w.val+r)
+def qIndex (t : Nat) := ((t >>> 2) &&& 48) ||| (t &&& 15)
+def qLive (t : Nat) (alt snd : Bool) :=
+  let limit := 129 - 128*alt.toNat
+  if snd then !(decide (limit ≤ (qIndex t ||| 64))) else decide (qIndex t < limit)
+
+def qOpen (w : Wave) (alt snd : Bool) :=
+  (List.range 64).any fun r => qLive (64*w.val+r) alt snd
+
+theorem qWave (w : Wave) : qOpen w = statOpen w.val := by
+  funext a b
+  suffices ∀ k : Wave, ∀ x y, qOpen k x y = statOpen k.val x y from this w a b
+  decide +kernel
+
 def lsePC (k : Kind) (x : Nat) (w : Wave) (i j : Nat) :=
-  k != .out || i != 1616 || j == (if lseOpen x w then i+1 else 1636)
+  match k with
+  | .out => i != 1616 || j == (if lseOpen x w then i+1 else 1636)
+  | .dq => statGate (qOpen w) i j
+  | .kv => true
 
 theorem lseWave {x : Nat} (small : x < 3) (w : Wave) :
     lseOpen x w = active .out 0 x w := by
@@ -108,7 +124,7 @@ theorem refinePC (h : Checked l) (w : Wave) (p : Cursor) (j : Nat) :
     have hx := h.small
     cases hk : l.kind <;> rw [hk] at hx
     · simp [lsePC,side,lseWave (x:=l.block) hx]
-    · rfl
+    · simp [lsePC,side,qWave]
     · rfl
   unfold choosePC MaskTrace.scalar CausalChoice.allows
   rw [sideEq]

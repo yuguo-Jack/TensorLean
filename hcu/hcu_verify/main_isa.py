@@ -567,6 +567,7 @@ def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
         "import Hcu.Check.BarrierFault",
         "import Hcu.Check.OutputGrid",
         "import Hcu.Check.NormalPath",
+        "import Hcu.Check.QueryStats",
         "import Hcu.Check.StoreJoin",
         "import Hcu.Check.LSE",
         "import Hcu.Check.Wide",
@@ -939,6 +940,15 @@ def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
                 claims.append(f"BarrierFault.Deadlock {path_args}")
                 terms.append(f"BarrierFault.certify ({workgroup}) hbar{i}")
                 if key == dq:
+                    query_code, query_work = f"code{i}", workgroup
+                    goals.append(f"(QueryStats.accepts code{i} && QueryStats.Scalar.accepts code{i})")
+                    pattern = f"⟨{pattern},hQS⟩"
+                    claims.extend([f"QueryStats.Checked code{i}", f"QueryStats.Mistake code{i}",
+                                   f"QueryStats.Scalar.Formed code{i}", f"QueryStats.Scalar.Addressed code{i}"])
+                    query_proof = "(QueryStats.certify hQS.1)"
+                    scalar_proof = "(QueryStats.Scalar.formed hQS.2)"
+                    terms.extend([query_proof, "QueryStats.mistake hQS.1", scalar_proof,
+                                  f"QueryStats.Scalar.addressed {query_proof} {scalar_proof}"])
                     goals.append(f"MaskOperands.delta code{i} {label}")
                     pattern = f"⟨{pattern},hchange{i}⟩"
                     claims.append(f"MaskOperands.Difference code{i}")
@@ -964,7 +974,8 @@ def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
                     pattern = f"⟨{pattern},hstat{i}⟩"
                     claims.extend([f"CausalStatistic.Contract {stat}", f"CausalStatistic.Fault {stat}",
                                    f"CausalStatistic.rejected {stat} = true"])
-                    terms.extend([f"CausalStatistic.certify hstat{i}.1 hm{i}.1 ({workgroup})",
+                    stat_proof = f"(CausalStatistic.certify hstat{i}.1 hm{i}.1 ({workgroup}))"
+                    terms.extend([stat_proof,
                                   f"CausalStatistic.fault hstat{i}.2", f"hstat{i}.2"])
                     goals.append(f"NormalPath.accepts code{i}")
                     pattern = f"⟨{pattern},hnorm{i}⟩"
@@ -974,8 +985,7 @@ def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
                         claims.append(f"LogStatistic.Fault code{i}")
                         terms.append(f"LogStatistic.fault hnorm{i}")
                         claims.append(f"LogStatistic.Schedule code{i}")
-                        terms.append(f"LogStatistic.scheduled (CausalStatistic.certify hstat{i}.1 hm{i}.1 "
-                                     f"({workgroup})) (NormalPath.certify hnorm{i})")
+                        terms.append(f"LogStatistic.scheduled {stat_proof} (NormalPath.certify hnorm{i})")
                     grid_fwd = f"OutputGrid.forward ({workgroup}) ({cell_proof})"
                     output_group, output_code = name, f"code{i}"
                     claims.extend([f"OutputGrid.Forward {cell} {name}", f"OutputGrid.FullO code{i} {name}"])
@@ -1028,6 +1038,8 @@ def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
         pattern = f"⟨{pattern},hWide⟩"
         claims.extend(["Wide.Checked wideCode widePairs", "wideNegatives = true"])
         terms.extend(["Wide.certify hWide.1", "hWide.2"])
+        claims.append(f"QueryStats.Linked {output_code} {query_code} wideCode")
+        terms.append(f"QueryStats.link {query_proof} {stat_proof} ({query_work}) (Wide.certify hWide.1)")
         claims.append(f"CausalTail.Handoff {tail} wideCode")
         terms.append(f"CausalTail.handoff ({tail_proof}) (Wide.certify hWide.1).1")
         claims.append("DotGrid.Safe true wideCode")
@@ -1173,6 +1185,10 @@ def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
                                                 status="deadlock_in_four_wave_model",
                                                 other_waves_halted=True,
                                                 completion_if_last_wave_can_release_alone=True)),
+            query_statistics=dict(lse_pc=[638, 651, 2529, 2542], dot_pc=[664, 665, 2555, 2556],
+                                  heads=2, lse_rows=129, dot_rows=256, readers_per_row=4,
+                                  scalar_replay=True, scheduled_writers=bool(wide_dot),
+                                  wrong_row_if_pc651_offset_zero=64),
             causal_lse=dict(store_pc=1635, scalar_branches=[1574, 1577, 1583, 1589, 1592, 1598],
                             gate_pc=1616, cndmask_sources=[1496, 1536], fp32_coordinates=258,
                             unique_writers=True, bytes=1032, shared_forward_history=True,

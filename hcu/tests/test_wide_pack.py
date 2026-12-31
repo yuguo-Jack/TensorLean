@@ -4,6 +4,36 @@ from hcu_verify.pipeline import check_lean
 
 
 class WidePackTest(unittest.TestCase):
+    def test_query_statistics(self):
+        check_lean("""import Hcu.Check.QueryStats
+open Hcu.Attention Hcu.Attention.QueryStats
+def fragment := (Array.replicate 652 0).set! 651 (Raw.two 0xdc508100 0x50a0005)
+def waveCond (s : Scalar.State) : Option Nat := do
+  let z ← Scalar.alu 0xbf0d804e s
+  let v ← Scalar.alu 0x858680c1 z
+  let w ← Scalar.alu 0x88d8c106 v
+  let x ← Scalar.alu 0x86ea587e w
+  Scalar.pair64 x.regs 106
+#guard request fragment upper false == some 256
+#guard request (edit fragment) upper false == some 0
+#guard request (fragment.set! 651 (Raw.two 0xdc508100 0x50b0005)) upper false == none
+#guard waveCond (Scalar.entry 0 0) == some (2^64-1)
+#guard waveCond (Scalar.entry 0 1) == some 0
+#guard waveCond {regs := fun _ => none, spills := fun _ => none} == none
+#guard Scalar.alu 0xbf800000 (Scalar.entry 0 0) |>.isNone
+theorem result :
+    row upper 255 = 127 ∧ row lower 255 = 63 ∧
+    row ⟨true,false⟩ 16 = 128 ∧ row ⟨true,false⟩ 17 = 129 ∧
+    WaveMachine.qLive 16 true false = true ∧ WaveMachine.qLive 17 true false = false ∧
+    enabled ⟨true,false⟩ 0 = true ∧ enabled ⟨true,false⟩ 1 = false ∧
+    enabled ⟨true,true⟩ 0 = false ∧
+    pos 0 1 128 true = 1536 ∧ pos 0 1 128 false = 1028 ∧
+    CausalPath.statGate (CausalPath.statOpen 0) 2527 2528 = true ∧
+    CausalPath.statGate (CausalPath.statOpen 1) 2527 2528 = false ∧
+    CausalPath.statGate (CausalPath.statOpen 1) 2527 2530 = true := by decide +kernel
+#print axioms _root_.result
+""")
+
     def test_normalization_lanes(self):
         check_lean("""import Hcu.Check.NormalPath
 open Hcu.Attention.NormalPath

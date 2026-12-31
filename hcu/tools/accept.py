@@ -173,6 +173,12 @@ def main():
                         and norm["exchange_xor"] == [32,16] and fault["same_graph"]
                         and fault["log_separation"] and (fault["first_sum"], fault["edited_sum"]) == (5,4)):
                     raise SystemExit("missing conditional causal LSE or exchange fault result")
+            if args.wide_dot:
+                readers = private["store_cells"]["query_statistics"]
+                if not (readers["scalar_replay"] and readers["scheduled_writers"]
+                        and (readers["lse_rows"], readers["dot_rows"]) == (129,256)
+                        and readers["wrong_row_if_pc651_offset_zero"] == 64):
+                    raise SystemExit("missing dQ proof of row statistics or displacement fault")
             results["attention"]["private"] = private
     if args.upstream and args.deepgemm:
         bounds = target / "bounds"

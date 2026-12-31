@@ -67,8 +67,24 @@ theorem wave {k a x wave} :
 
 -- The LSE store uses a separate EXECZ. Its first 16 lanes cover
 -- the same rows as all 64 lanes of the BF16 output branch.
+-- Two input windows in dQ. The second load follows a complemented
+-- compare mask. Branches bypass just the shift and GLOBAL_LOAD.
+def statGate (openAt : Bool → Bool → Bool) (i j : Nat) :=
+  match i with
+  | 636 => j == (if openAt false false then 637 else 639)
+  | 649 => j == (if openAt false true then 650 else 652)
+  | 2527 => j == (if openAt true false then 2528 else 2530)
+  | 2540 => j == (if openAt true true then 2541 else 2543)
+  | _ => true
+
+def statOpen (w : Nat) (alt snd : Bool) :=
+  decide (128*alt.toNat + 64*snd.toNat + 16*w < 129)
+
 def side (k : Kind) (x w i j : Nat) :=
-  k != .out || i != 1616 || j == (if active .out 0 x w then i+1 else 1636)
+  match k with
+  | .out => i != 1616 || j == (if active .out 0 x w then i+1 else 1636)
+  | .dq => statGate (statOpen w) i j
+  | .kv => true
 
 -- All other branch outcomes are free. In particular, we never choose a
 -- trip count or an order of waves to generate a trace.
@@ -160,7 +176,7 @@ theorem nextFlow {c g k a x w i j n}
     rcases ha with inside | ⟨rfl,rfl⟩
     · exact ok.2 a inside
     change (i != 1616 || j == (if active .out 0 x w then i+1 else 1636)) = true
-    simpa only [side,bne_self_eq_false,Bool.false_or] using ok.1.2
+    exact ok.1.2
   simpa only [test,ok.1.1,dd,Bool.and_true,Bool.not_true,Bool.false_or] using h
 
 def seen (on : Bool) (p i : Nat) := if on = true ∧ p < i then 1 else 0
