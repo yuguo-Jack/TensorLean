@@ -1,6 +1,7 @@
 import Hcu.Check.Address
 import Hcu.Check.Exec
 import Hcu.Check.RowMax
+import Hcu.Check.Operands
 
 /-!
 Replay the address slice from instruction zero. Scalar branching uses the
@@ -325,8 +326,9 @@ structure State where
   file : File
   saved : Option File
   log : List (Nat × Tag)
+  sources : Operands.State
 
-def start (k x : Nat) : State := ⟨0, Dense.initial x, initial k, none, []⟩
+def start (k x : Nat) : State := ⟨0, Dense.initial x, initial k, none, [], {}⟩
 
 inductive Move
   | step (t : State)
@@ -342,18 +344,25 @@ def advance (k : Nat) (c : Raw.Code) (p : Dense.Program) (g : Sync.Graph) (s : S
   let log := if Raw.fst c s.pc/4096 == 0xdc708 then
       (s.pc,reg s.file (256+Raw.snd c s.pc/256%256))::s.log else s.log
   let f ← update s.file (Raw.fst c s.pc) (Raw.snd c s.pc) s.pc
+  let w := Raw.fst c s.pc
+  let mask := (Dense.clobber w).getD 0
+  let facts : Operands.Facts :=
+    ⟨fun i => decide (reg s.file i = .zero), fun i => decide (reg s.file i = .logScale),
+     fun i b => decide (reg s.file i = .offset b), fun i => decide (reg s.file i = .negInf),
+     fun i => decide (reg s.file i = .negativeZero), mask.testBit 106 || mask.testBit 107⟩
+  let sources ← Operands.step s.sources facts k s.pc w (Raw.snd c s.pc)
   let row ← p[s.control.ip]?
   guard (s.pc ≤ row.pc)
   if s.pc < row.pc then
     guard (i == j && i == s.pc+1)
-    return .step ⟨i,s.control,f,saved,log⟩
+    return .step ⟨i,s.control,f,saved,log,sources⟩
   match Dense.next p s.control with
   | .ok (.step t) =>
     let taken ← match row.action with
       | .test mode _ => (Dense.condition s.control.wave mode).toOption
       | _ => some false
-    return .step ⟨if taken then j else i,t,f,saved,log⟩
-  | .ok (.fork a b) => return .fork ⟨i,a,f,saved,log⟩ ⟨j,b,f,saved,log⟩
+    return .step ⟨if taken then j else i,t,f,saved,log,sources⟩
+  | .ok (.fork a b) => return .fork ⟨i,a,f,saved,log,sources⟩ ⟨j,b,f,saved,log,sources⟩
   | _ => none
 
 def Found (f : File) : Port → Prop
@@ -411,7 +420,7 @@ def seen (k : Nat) (c : Raw.Code) (s : State) (hit : Address.Hit) : Bool :=
 def verify (k : Nat) (c : Raw.Code) (o : Port) (hs : List Address.Hit) (s : State) :=
   match s.saved with
   | none => false
-  | some f => decide (Found f o) && hs.all (seen k c s)
+  | some f => decide (Found f o) && hs.all (seen k c s) && decide (Operands.Complete k s.sources)
 
 def run (c : Raw.Code) (p : Dense.Program) (g : Sync.Graph) (k : Nat)
     (choices : Nat → Bool) : Nat → State → Option State
@@ -502,7 +511,7 @@ def Reached (c : Raw.Code) (p : Dense.Program) (k : Nat) (g : Sync.Graph)
     (o : Port) (s : Site) (choices : Nat → Bool) (f : File) (hit : Address.Hit) : Prop :=
   ∃ t, run c p g k choices fuel (start k s.x) = some t ∧ t.saved = some f ∧ Found f o ∧
     (hit.pc,expected o s.ver (Raw.fst c hit.pc % 4096 / 16)) ∈ t.log ∧
-    t.log.countP (fun z => z.1 == hit.pc) = 1
+    t.log.countP (fun z => z.1 == hit.pc) = 1 ∧ Operands.Complete k t.sources
 
 def Bound (c : Raw.Code) (p : Dense.Program) (k : Nat) :=
   ∃ g hs, Sync.graph c = some g ∧ Dense.linked c p = true ∧
@@ -541,11 +550,11 @@ theorem certify {c p k} (ok : accepts c p k = true) (addr : Address.accepts c k 
     | none => simp [saved] at found
     | some f =>
       simp only [saved,Bool.and_eq_true,decide_eq_true_eq,List.all_eq_true] at found
-      have tracked := found.2 hit m
+      have tracked := found.1.2 hit m
       simp only [seen,eq,Bool.and_eq_true,decide_eq_true_eq,beq_iff_eq] at tracked
-      refine ⟨f,⟨t,done,saved,found.1,by rw [ver]; exact tracked.1,tracked.2⟩,?_⟩
+      refine ⟨f,⟨t,done,saved,found.1.1,by rw [ver]; exact tracked.1,tracked.2,found.2⟩,?_⟩
       intro base other mem
-      obtain ⟨live,th⟩ := inputs found.1 base s other
+      obtain ⟨live,th⟩ := inputs found.1.1 base s other
       exact (each hit m).2 v eq _ _ _ ver l mem live th
 
 end Hcu.Attention.Entry

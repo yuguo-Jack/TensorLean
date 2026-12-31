@@ -588,6 +588,17 @@ def with_words(root, fixture):
                 # sink exponent and wrong last XOR exchange.
                 edits += [(361, 2 << 32), (472, 2 << 32), (589, 1),
                           (718, 1), (755, 2 << 32)]
+            # Provenance, independent of final store and accumulator routing.
+            # Perturb a global displacement, direct/transpose LDS stripes,
+            # BF16 pack source and one backward statistic or derivative.
+            first, direct, trans, pack = [
+                (138, 280, 395, 385), (285, 548, 782, 759), (278, 491, 741, 723)
+            ][ix]
+            edits += [(first, 64), (direct, 1024), (trans, 1024), (pack, 1 << 41)]
+            if ix == 1:
+                edits += [(748, 64), (608, 64), (605, 512), (907, 512), (965, 1)]
+            if ix == 2:
+                edits += [(297, 256), (299, 256), (422, 512), (659, 512), (706, 1)]
             for pos, flip in edits:
                 code = f"(code{i}.set! {pos} (code{i}[{pos}]! ^^^ {flip}))"
                 bad.append(f"!Entry.accepts {code} dense{ix} {ix}")
@@ -652,10 +663,12 @@ def with_words(root, fixture):
         accumulator_negative_checks=9,
         row_max_negative_checks=4,
         denominator_negative_checks=5,
+        operand_negative_checks=22,
         accumulator_halves=2 * sum(map(len, pairs.values())),
         dense_entry_cuts=[779, 1071, 822],
-        scope="private row boundaries, branch targets, all MMAC sites and projected LDS waits, FMA, EXP2, SUB, MUL and packing words, dense scalar registers, liveness masks, EXEC restoration, entry-to-epilogue symbolic scalar and vector addresses with carry, tile index operations and both 64-wide MMAC passes from zero with forward max support, exchange waits, exp2 rescaling, multiplicity-checked row sums, optional sink arithmetic and guarded normalization or backward scaling, BF16 conversion and store operands",
-        requires="finite paths sharing selected branch decisions for barrier agreement, DTK row split, projected CFG dataflow, dense kernarg fields and initial work-item IDs, ISA transfer rules, preserved LSE interval; native evaluation trusts compiler and runtime",
+        dense_mmac_per_active_wave=[64, 256, 192],
+        scope="private row boundaries, branch targets, all MMAC sites and projected LDS waits, FMA, EXP2, SUB, MUL and packing words, dense scalar registers, liveness masks, EXEC restoration, entry-to-epilogue symbolic scalar and vector addresses with carry, tile index operations and operand provenance from the selected global and LDS reads through QK, dP, P, dS and BF16 packing, both 64-wide MMAC passes from zero with forward max support, exchange waits, exp2 rescaling, multiplicity-checked row sums, optional sink arithmetic and guarded normalization or backward scaling, BF16 conversion and store operands",
+        requires="finite paths sharing selected branch decisions for barrier agreement, DTK row split, projected CFG dataflow, dense kernarg fields and initial work-item IDs, ISA transfer rules, global/LDS read contents and readiness, preserved LSE interval; native evaluation trusts compiler and runtime",
     )
 
 

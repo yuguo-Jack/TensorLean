@@ -353,6 +353,32 @@ theorem result :
 #print axioms result
 """)
 
+    def test_dense_operands(self):
+        check_lean("""import Hcu.Check.Operands
+open Hcu.Attention.Operands
+def a : Cell := ⟨0,1,0,2⟩
+def b : Cell := ⟨0,1,1,2⟩
+def facts : Facts := ⟨fun _ => true, fun _ => false, fun _ _ => false,
+                       fun _ => false, fun _ => false, false⟩
+def input : State := { file := #[.left false 0 0 0, .left false 0 0 1,
+  .right false 0 0 0 0, .right false 0 0 0 1, .lost, .lost, .lost, .lost] }
+def once := issue input facts 0 33 0xffd40004 (256+512*258+2^18*260) 0
+theorem result :
+    pack (.prob a) (.prob b) = .packed false a ∧
+    pack (.ds a) (.ds b) = .packed true a ∧
+    pack (.prob a) (.ds b) = .lost ∧
+    pack (.ds b) (.ds a) = .lost ∧
+    pack (.prob a) (.prob {b with visit := 1}) = .lost ∧
+    row 1 a = 8 ∧ row 2 a = 1 ∧
+    once.isSome = true ∧
+    (once.bind fun s => issue s facts 0 35 0xffd40004 (256+512*258+2^18*260) 0).isNone = true ∧
+    (issue input facts 0 33 0xffd40004 (256+512*259+2^18*260) 0).isNone = true ∧
+    globalRead 1 748 0xdc5c9f00 0x601000b1 0 0 = .lse 16 ∧
+    globalRead 1 748 0xdc5c9f40 0x601000b1 0 0 = .lost := by
+  decide +kernel
+#print axioms result
+""")
+
     def test_online_denominator(self):
         check_lean("""import Hcu.Check.Entry
 open Hcu.Attention Hcu.Attention.Entry

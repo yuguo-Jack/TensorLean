@@ -86,7 +86,7 @@ def trace(code, active):
 # from the ABI or is loaded through a pointer. The third dQ branch
 # initializes the loop mask. Forward branch 749 consumes the join
 # of -1 and 0 after 695, selecting exactly one normalization path.
-EXTRA = ([20, 28, 36, 437, 749], [26, 34], [24, 32, 369])
+EXTRA = ([20, 28, 36, 437, 749], [26, 34, 747], [24, 32, 369])
 
 
 def densekeys(data):
@@ -201,7 +201,7 @@ def programs(records, fixture):
 
 
 DATA = Path(__file__).resolve().parents[1] / "tests/attention_dense.json"
-DIGEST = "8194e82b1a906810341a8db10f73bf5ef764902e98c749a29aa55e26231df1c6"
+DIGEST = "a12a2942d2b9576d644bd99f4b030fd645231fe1624455c2ef556feb0731dd73"
 
 
 LAUNCH = "4eafe395bd6cc0af8bbdeaacea4da27743999d9d827e398a096434479e2e2056"
