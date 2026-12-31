@@ -406,6 +406,7 @@ def Contract (c : Code) (l : Reconverge.Labels) :=
       ∃ pre, (∃ y, pre = pcs ++ y) ∧
         FinalCell.latest (· = 1635) state.hist = some (1635,pre) ∧
         (∀ v, image logs v base (target base h i) = some (v h z (t/64) (t%64) pre 72 2)) ∧
+        Arrive g 1635 pre ∧
         (StoreValue.Flags c g (state.pc::state.hist) → sourceValue g c pre)
 
 def validate (c : Code) (l : Reconverge.Labels) :=
@@ -447,7 +448,7 @@ theorem certify {bs} (ok : validate c l = true) (exec : Reconverge.accepts c l =
     have := List.count_pos_iff.mpr mem
     simp only [List.count_append,List.count_cons_self] at once
     omega
-  refine ⟨pre,past edgesOK (CausalK.base step),which,lookup hh hi which,?_⟩
+  refine ⟨pre,past edgesOK (CausalK.base step),which,lookup hh hi which,arrive (CausalK.base step),?_⟩
   intro flags
   exact compute avail (arrive (CausalK.base step)) guarded exec
     (StoreCell.flagsBefore (gap:=state.pc::gap) flags (by rw [cut];rfl))

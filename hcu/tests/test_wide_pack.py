@@ -4,6 +4,22 @@ from hcu_verify.pipeline import check_lean
 
 
 class WidePackTest(unittest.TestCase):
+    def test_normalization_lanes(self):
+        check_lean("""import Hcu.Check.NormalPath
+open Hcu.Attention.NormalPath
+theorem result :
+    offset 15 32 = 188 ∧ offset 15 16 = 124 ∧
+    group (32,16) 15 = [15,47,31,63] ∧ group (32,32) 15 = [15,47,47,15] ∧
+    gather Nat.add (32,16) (spike 15) 15 = 5 ∧
+    gather Nat.add (32,32) (spike 15) 15 = 4 ∧
+    inlineXor #[0x2a505090] 0 0x2a505000 = some 16 ∧
+    inlineXor #[0x2a5050a0] 0 0x2a505000 = some 32 ∧
+    inlineXor #[0x2a5050c0] 0 0x2a505000 = none ∧
+    inlineXor #[0x2a505190] 0 0x2a505000 = none ∧
+    selectors #[] = none ∧ operands #[] = false := by decide +kernel
+#print axioms _root_.result
+""")
+
     def test_visits_and_payload_protection(self):
         check_lean("""import Hcu.Check.WidePack
 open Hcu.Attention

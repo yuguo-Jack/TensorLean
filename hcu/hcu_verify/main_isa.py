@@ -496,10 +496,12 @@ def chain_source():
     handoff = (root / "WideTransfer.lean").read_text(encoding="utf8")
     word = (root / "Word.lean").read_text(encoding="utf8")
     scheduled = (root / "ScheduledDot.lean").read_text(encoding="utf8")
-    return ("import Hcu.Check.OutputGrid\nimport Reconstruct.Numerics.StandardModel\n"
+    log_stat = (root / "LogStatistic.lean").read_text(encoding="utf8")
+    return ("import Hcu.Check.NormalPath\nimport Mathlib.Tactic.Linarith\n"
+            "import Hcu.Check.OutputGrid\nimport Reconstruct.Numerics.StandardModel\n"
             "import Spec.Numerics.FloatFormat\nimport Hcu.Check.CausalTail\n" + fold_source() + "\n"
             + re.sub(r"^import .*?$", "", dot, flags=re.M) + "\n" + chain + "\n" + transfer + "\n" + wide + "\n" + tree + "\n" + handoff
-            + "\n" + word + "\n" + scheduled)
+            + "\n" + word + "\n" + scheduled + "\n" + log_stat)
 
 
 def loading(rows, record):
@@ -564,7 +566,7 @@ def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
         "import Hcu.Check.MaskTrace",
         "import Hcu.Check.BarrierFault",
         "import Hcu.Check.OutputGrid",
-        "import Hcu.Check.CausalStatistic",
+        "import Hcu.Check.NormalPath",
         "import Hcu.Check.StoreJoin",
         "import Hcu.Check.LSE",
         "import Hcu.Check.Wide",
@@ -964,6 +966,16 @@ def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
                                    f"CausalStatistic.rejected {stat} = true"])
                     terms.extend([f"CausalStatistic.certify hstat{i}.1 hm{i}.1 ({workgroup})",
                                   f"CausalStatistic.fault hstat{i}.2", f"hstat{i}.2"])
+                    goals.append(f"NormalPath.accepts code{i}")
+                    pattern = f"⟨{pattern},hnorm{i}⟩"
+                    claims.append(f"NormalPath.Checked code{i}")
+                    terms.append(f"NormalPath.certify hnorm{i}")
+                    if upstream and dot_root is not None:
+                        claims.append(f"LogStatistic.Fault code{i}")
+                        terms.append(f"LogStatistic.fault hnorm{i}")
+                        claims.append(f"LogStatistic.Schedule code{i}")
+                        terms.append(f"LogStatistic.scheduled (CausalStatistic.certify hstat{i}.1 hm{i}.1 "
+                                     f"({workgroup})) (NormalPath.certify hnorm{i})")
                     grid_fwd = f"OutputGrid.forward ({workgroup}) ({cell_proof})"
                     output_group, output_code = name, f"code{i}"
                     claims.extend([f"OutputGrid.Forward {cell} {name}", f"OutputGrid.FullO code{i} {name}"])
@@ -1164,11 +1176,22 @@ def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
             causal_lse=dict(store_pc=1635, scalar_branches=[1574, 1577, 1583, 1589, 1592, 1598],
                             gate_pc=1616, cndmask_sources=[1496, 1536], fp32_coordinates=258,
                             unique_writers=True, bytes=1032, shared_forward_history=True,
+                            normalization=dict(null_abi_offset=0x230, scale_offset=0xd8, source_if_null=1536,
+                                               exchange_xor=[32, 16], operands_checked=True,
+                                               numerical_bridge=bool(upstream and dot_root is not None),
+                                               target="FA2 forward softmax_lse 1x2x129 D128",
+                                               conditions="PC 5 pair zero, all relevant lanes active, "
+                                                          "finite non-FTZ RNE, log2 error delta; residual "
+                                                          "before reduction and max shift error remain",
+                                               offline_edit=dict(pc=579, changed=32, first_sum=5, edited_sum=4,
+                                                                 same_graph=True, input="lane l+16 = 2, others 1",
+                                                                 log_separation="max 0, same partials, total log costs < 1/5"
+                                                                 if upstream and dot_root is not None else None)),
                             erased_sites=26, carry_edits=1, offline_mask_edit=dict(
                                 pc=1611, original=48, changed=32, wave_choices_unchanged=True,
                                 same_address_threads="t and t+16", affected_rows_per_head=129),
                             requires="zero layout, projected file semantics, ABI shape and nonaliasing, "
-                                     "consistent SCC/EXEC for v72 origin. No logsumexp accuracy claim."),
+                                     "consistent SCC/EXEC for v72 origin. No unconditional LSE tolerance."),
             shared_images=dict(outputs=["O", "dQ", "dK", "dV"], bytes_per_image=66048,
                                halfwords_per_image=33024, schedules=["O", "dQ", "dK+dV"],
                                last_issue=True, dot_reads_same_O=wide_dot,

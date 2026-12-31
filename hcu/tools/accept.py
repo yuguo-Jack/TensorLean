@@ -166,6 +166,13 @@ def main():
             private = main_isa.with_words(args.attention_isa, fixture, **opts)
             if private != main_isa.with_words(args.attention_isa, fixture, **opts):
                 raise SystemExit("private word replay mismatch")
+            if args.upstream and args.dot_root is not None:
+                norm = private["store_cells"]["causal_lse"]["normalization"]
+                fault = norm["offline_edit"]
+                if not (norm["numerical_bridge"] and norm["source_if_null"] == 1536
+                        and norm["exchange_xor"] == [32,16] and fault["same_graph"]
+                        and fault["log_separation"] and (fault["first_sum"], fault["edited_sum"]) == (5,4)):
+                    raise SystemExit("missing conditional causal LSE or exchange fault result")
             results["attention"]["private"] = private
     if args.upstream and args.deepgemm:
         bounds = target / "bounds"
