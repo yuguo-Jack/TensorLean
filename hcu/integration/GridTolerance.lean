@@ -411,8 +411,51 @@ def Written (code : Attention.Raw.Code) (g : Attention.Sync.Graph) (ext : Bool)
     GridWrite.location code g ext m rows i j = some (p,r,dest) ∧
     Stored code g ext m i j rows f (image dest)
 
-def CompleteLayout (m : Nat) (rows : Nat → Nat) :=
-  ∀ i, i < 256*m → rows i < 4
+-- A sentinel row still executes the reduction. Its token scale is
+-- replaced with zero. The error-only cast relation allows a tiny
+-- nonzero residual until the BF16 representability condition is used.
+def Padding (code : Attention.Raw.Code) (g : Attention.Sync.Graph) :=
+  ∀ m, m ∈ [1,8,11] → ∀ ext i j (rows : Nat → Nat), i < 256*m → j < 4096 →
+    rows (i/256*256) < 4 → rows i = 0xffffffff →
+    ∀ f y, Stored code g ext m i j rows f y ↔ |y| ≤ floor16
+
+theorem padding {code g} (ok : GridScale.Certified code) (hg : Entry.graph code = some g) :
+    Padding code g := by
+  obtain ⟨_,_,g',hg',all⟩ := ok
+  obtain rfl := Option.some.inj (hg'.symm.trans hg)
+  intro m hm ext i j rows hi hj he pad f y
+  obtain ⟨_,_,scale⟩ := all m hm ext i j rows hi hj he
+  simp only [GridScale.Cell,Dispatch.writer] at scale
+  obtain ⟨_,_,_,_,_,_,_,_,values⟩ := scale
+  have pair := values ℝ (fun _ _ => 1) (fun _ => 1) 0
+  rw [ite_eq_left pad] at pair
+  have hr : Interior.source (i%256) (j%256) < 128 :=
+    (Interior.onto _ _ (by omega : i%256 < 256) (by omega : j%256 < 256)).2.1
+  constructor
+  · rintro ⟨p,last,u,fetch,_,_,_,cast⟩
+    rw [pair] at fetch
+    cases fetch
+    simpa using cast
+  · intro near
+    obtain ⟨c,u,pos,lim,run,_⟩ := inhabitedRun f
+    exact ⟨_,c 256,u,pair,pos,lim,GridFold.run hr ⟨c,run.1,rfl,run.2⟩,by simpa using near⟩
+
+theorem quantizedZero {y : ℝ} (near : |y| ≤ floor16)
+    (bf : ∃ n : ℤ, y = n * (2 * floor16)) : y = 0 := by
+  obtain ⟨n,rfl⟩ := bf
+  have pos : (0:ℝ) < floor16 := by unfold floor16; positivity
+  by_cases z : n = 0
+  · simp [z]
+  have one : 1 ≤ |(n:ℝ)| := by exact_mod_cast (show (1:ℤ) ≤ |n| by have := abs_pos.mpr z; omega)
+  have bigger := mul_le_mul_of_nonneg_right one (by positivity : (0:ℝ) ≤ 2*floor16)
+  rw [abs_mul,abs_of_pos (by positivity : (0:ℝ) < 2*floor16)] at near
+  linarith
+
+#print axioms padding
+#print axioms quantizedZero
+
+def Headed (m : Nat) (rows : Nat → Nat) :=
+  ∀ y, y < m → rows (y*256) < 4
 
 def flatten {m} (v : Fin (256*m) → Fin 4096 → ℝ) (p : ℕ) : ℝ :=
   let u := (p-Entry.output)/2
@@ -434,13 +477,13 @@ def Recovered (code : Attention.Raw.Code) (g : Attention.Sync.Graph) (ext : Bool
 
 def Realized (code : Attention.Raw.Code) (g : Attention.Sync.Graph) :=
   ∀ m, m ∈ [1,8,11] → ∀ ext (rows : Nat → Nat) (a : TensorIn m),
-    CompleteLayout m rows →
+    Headed m rows →
     GridWrite.Total code g ext m rows ∧
     (∃ image, Written code g ext a rows image) ∧
     ∀ image, Written code g ext a rows image → Recovered code g ext a rows image
 
 theorem realize {code g} (writes : GridWrite.Certified code) (hg : Entry.graph code = some g)
-    (src : Source code g) (unit : UnitScales code g) : Realized code g := by
+    (src : Source code g) (unit : UnitScales code g) (pads : Padding code g) : Realized code g := by
   obtain ⟨g',hg',cert⟩ := writes
   obtain rfl := Option.some.inj (hg.symm.trans hg')
   intro m hm ext rows a good
@@ -448,15 +491,23 @@ theorem realize {code g} (writes : GridWrite.Certified code) (hg : Entry.graph c
   have head (i : Fin (256*m)) : rows (i.val/256*256) < 4 := good _ (by omega)
   have located (i : Fin (256*m)) (j : Fin 4096) :=
     each i j i.isLt j.isLt (head i)
-  refine ⟨all (fun y hy => good _ (by omega)),?_,?_⟩
+  refine ⟨all good,?_,?_⟩
   · let seq := fun (i : Fin (256*m)) (j : Fin 4096) => physical (terms a i j ⟨_,head i⟩)
-    let y := fun i j => FloatFormat.bf16.round (grouped (seq i j) 8 512)
+    let y := fun (i : Fin (256*m)) j => if rows i = 0xffffffff then 0 else
+      FloatFormat.bf16.round (grouped (seq i j) 8 512)
     refine ⟨flatten y,?_⟩
     intro i j
     have data := (src m hm ext rows a i j ⟨_,head i⟩ rfl (seq i j)).mpr rfl
     refine ⟨_,_,_,_,data,located i j,?_⟩
     rw [lookup]
-    have ne : rows i ≠ 0xffffffff := by have := good i i.isLt; omega
+    unfold y
+    by_cases ne : rows i = 0xffffffff
+    · rw [ite_eq_left ne]
+      apply (pads m hm ext i j rows i.isLt j.isLt (head i) ne _ _).mpr
+      rw [abs_zero]
+      unfold floor16
+      positivity
+    rw [ite_eq_right ne]
     exact (unit m hm ext i j rows i.isLt j.isLt (head i) ne _ _).mpr (inhabitedRun _)
   intro image post i j
   obtain ⟨f,p,r,dest,read,issue,val⟩ := post i j
@@ -467,9 +518,9 @@ theorem realize {code g} (writes : GridWrite.Certified code) (hg : Entry.graph c
   exact ⟨f,read,val⟩
 
 def GridResult (code : Attention.Raw.Code) :=
-  ∃ g, Entry.graph code = some g ∧ Realized code g ∧
+  ∃ g, Entry.graph code = some g ∧ Realized code g ∧ Padding code g ∧
     (∀ m, m ∈ [1,8,11] → ∀ ext (rows : Nat → Nat) (a : TensorIn m) image,
-      CompleteLayout m rows → Written code g ext a rows image →
+      Headed m rows → Written code g ext a rows image →
       ∀ (i : Fin (256*m)) (j : Fin 4096) (e : Fin 4),
         rows (i.val/256*256) = e.val → rows i = e.val →
         a.blockGroup i = e.val → a.grouped_layout i = e.val →
@@ -483,16 +534,18 @@ def GridResult (code : Attention.Raw.Code) :=
         ¬ fits y (sm90 active i j) (sm90 (magnitude active) i j) ∧
         ¬ fits y (sm100 active i j) (sm100 (magnitude active) i j)
 
-theorem gridResult {code} (reads : ReadResult code) (writes : GridWrite.Certified code) :
+theorem gridResult {code} (reads : ReadResult code) (writes : GridWrite.Certified code)
+    (metaOk : GridScale.Certified code) :
     GridResult code := by
   obtain ⟨g,hg,src,unit,pos,neg⟩ := reads
-  have realizeAll := realize writes hg src unit
-  have good : CompleteLayout 1 NV.switched.layout := by
+  have pads := padding metaOk hg
+  have realizeAll := realize writes hg src unit pads
+  have good : Headed 1 NV.switched.layout := by
     intro i hi
-    change i/128 < 4
+    change i*256/128 < 4
     omega
   have bad := realizeAll 1 (by simp) true NV.switched.layout active good
-  refine ⟨g,hg,realizeAll,?_,bad.2.1,?_⟩
+  refine ⟨g,hg,realizeAll,pads,?_,bad.2.1,?_⟩
   · intro m hm ext rows a image valid post i j e head lane align label
     obtain ⟨f,data,out⟩ := (realizeAll m hm ext rows a valid).2.2 image post i j
     exact pos m hm ext rows a i j e head lane align label f _ data out
@@ -501,6 +554,121 @@ theorem gridResult {code} (reads : ReadResult code) (writes : GridWrite.Certifie
   exact (neg i j hi).2 f _ data out
 
 #print axioms gridResult
+
+-- Reference by the label of each active row, independent of the
+-- block head. Compare the diagnostic tensor, not arbitrary activations.
+def tag (e : ℕ) : ℝ := 4096*((e : ℝ)+1)
+
+def diagnostic (m : ℕ) (rows : ℕ → ℕ) : TensorIn m :=
+  NV.problem {NV.switched with layout := rows} 64 (256*m)
+
+theorem apart {e r : ℕ} {y : ℝ} (lt : e < r) (hr : r < 4)
+    (a : fits y (tag e) (tag e)) (b : fits y (tag r) (tag r)) : False := by
+  have next : (e : ℝ)+1 ≤ (r : ℝ) := by exact_mod_cast (show e+1 ≤ r by omega)
+  have top : (r : ℝ) ≤ 3 := by exact_mod_cast (show r ≤ 3 by omega)
+  have one := (abs_le.mp a).2
+  have two := (abs_le.mp b).1
+  rw [abs_of_pos (show 0 < tag e by unfold tag; positivity)] at one
+  rw [abs_of_pos (show 0 < tag r by unfold tag; positivity)] at two
+  norm_num [tag,mul_add] at one two
+  linarith
+
+theorem exactly {e r : ℕ} {y : ℝ} (he : e < 4) (hr : r < 4)
+    (a : fits y (tag e) (tag e)) : fits y (tag r) (tag r) ↔ e = r := by
+  constructor
+  · intro b
+    rcases lt_trichotomy e r with h|h|h
+    · exact False.elim (apart h hr a b)
+    · exact h
+    exact False.elim (apart h he b a)
+  · rintro rfl
+    exact a
+
+set_option maxRecDepth 16384 in
+theorem tagBound {m : ℕ} (rows : ℕ → ℕ) (i : Fin (256*m)) (j : Fin 4096)
+    (e : Fin 4) (y : ℝ)
+    (arith : Arithmetic (physical (terms (diagnostic m rows) i j e)) y) :
+    fits y (tag e) (tag e) := by
+  obtain ⟨c,u,pos,lim,run,cast⟩ := arith
+  have bound := scaled _ _ _ _ pos lim run cast
+  let f := terms (diagnostic m rows) i j e
+  have one (k : Fin 4096) : f k = (e.val:ℝ)+1 := by
+    change ((1:ℤ):ℝ)*(((e.val:ℤ)+1:ℤ):ℝ) = _
+    push_cast
+    rw [one_mul]
+  have mass : (fun k => |physical f k|) = physical f := by
+    funext k
+    unfold physical extend
+    split
+    · rw [one,abs_of_pos (by positivity)]
+    exact abs_zero
+  have sum : (∑ k, f k) = tag e := by
+    calc
+      _ = ∑ _ : Fin 4096, ((e.val:ℝ)+1) := Finset.sum_congr rfl (fun k _ => one k)
+      _ = tag e := by rw [Finset.sum_const,Finset.card_univ,Fintype.card_fin]; norm_num [tag,mul_add]
+  rw [mass,reorder,sum] at bound
+  unfold fits
+  simpa only [abs_of_pos (show 0 < tag e by unfold tag; positivity)] using bound
+
+def AtRow (bad : List Nat) (rows : ℕ → ℕ) (i : ℕ) (y : ℝ) :=
+  if rows i = 0xffffffff then
+    i ∉ bad ∧ |y| ≤ floor16 ∧ ((∃ z : ℤ, y = z * (2 * floor16)) → y = 0)
+  else
+    fits y (tag (rows (NV.base i))) (tag (rows (NV.base i))) ∧
+    (fits y (tag (rows i)) (tag (rows i)) ↔ i ∉ bad)
+
+def Audit (code : Attention.Raw.Code) (table : Array Nat) (bad : List Nat) (m : ℕ) :=
+  let rows := NV.lookup table
+  let a := diagnostic m rows
+  ∃ g, Entry.graph code = some g ∧ GridWrite.Total code g true m rows ∧
+    (∃ image, Written code g true a rows image) ∧
+    ∀ image, Written code g true a rows image →
+      ∀ (i : Fin (256*m)) (j : Fin 4096),
+        AtRow bad rows i (image (Dispatch.atCell Entry.output 4096 i j))
+
+set_option maxRecDepth 8192 in
+theorem audited {code table bad m} (reads : ReadResult code) (writes : GridResult code)
+    (ok : NV.audit table bad m = true) : Audit code table bad m := by
+  obtain ⟨g,hg,all,pad,_⟩ := writes
+  obtain ⟨g',hg',src,unit,_⟩ := reads
+  obtain rfl := Option.some.inj (hg'.symm.trans hg)
+  simp only [NV.audit,Bool.and_eq_true,decide_eq_true_eq,List.all_eq_true,List.mem_range,
+    Bool.or_eq_true,beq_iff_eq] at ok
+  obtain ⟨⟨⟨size,hm⟩,valid⟩,report⟩ := ok
+  let rows := NV.lookup table
+  have good : Headed m rows := by
+    intro y hy
+    have he := (valid (y*256) (by omega)).2
+    simpa [NV.base,rows,Nat.mul_div_cancel _ (by decide : 0 < 256)] using he
+  obtain ⟨total,existsImage,recover⟩ := all m hm true rows (diagnostic m rows) good
+  refine ⟨g',hg',total,existsImage,?_⟩
+  intro image written i j
+  obtain ⟨f,data,store⟩ := recover image written i j
+  have lt : i.val < table.size := by rw [size]; exact i.isLt
+  obtain ⟨lane,head⟩ := valid _ lt
+  have member : i.val ∈ bad ↔ rows i ≠ 0xffffffff ∧ rows i ≠ rows (NV.base i) := by
+    rw [← report]
+    simp only [List.mem_filter,List.mem_range,lt,Bool.and_eq_true,bne_iff_ne,rows,true_and]
+  unfold AtRow
+  split
+  next invalid =>
+    have tiny := (pad m hm true i j rows i.isLt j.isLt head invalid _ _).mp store
+    exact ⟨fun h => (member.mp h).1 invalid,tiny,quantizedZero tiny⟩
+  next live =>
+    have hr := lane.resolve_left live
+    have run := (unit m hm true i j rows i.isLt j.isLt head live _ _).mp store
+    let e : Fin 4 := ⟨_,head⟩
+    obtain rfl := (src m hm true rows (diagnostic m rows) i j e rfl f).mp data
+    have close := tagBound rows i j e _ run
+    refine ⟨close,(exactly head hr close).trans ?_⟩
+    rw [show i.val ∉ bad ↔ rows i = rows (NV.base i) by
+      have ok : rows i ≠ 0xffffffff := live
+      change ¬ (i.val ∈ bad) ↔ _
+      rw [member]
+      exact ⟨fun h => Classical.byContradiction fun hn => h ⟨ok,hn⟩,fun h u => u.2 h⟩]
+    exact eq_comm
+
+#print axioms audited
 
 #print axioms within
 end Hcu.Contiguous.Budget

@@ -251,6 +251,18 @@ theorem result :
 #print axioms result
 """)
 
+    def test_float_layout_statement(self):
+        rows = [3]*256
+        rows[1] = -1
+        rows[37] = 2
+        self.assertEqual(contiguous.routing(rows)["conflicting_rows"], [37])
+        src = contiguous.source([], True, rows)
+        self.assertIn("Budget.Audit code groups conflicts blocks", src)
+        self.assertIn("Budget.audited reads written yes.2", src)
+        self.assertIn("def conflicts : List Nat := [37]", src)
+        self.assertIn("def groups : Array Nat := #[3, 4294967295, 3", src)
+        self.assertNotIn("Budget.Audit code groups", contiguous.source([], True))
+
     def test_entry(self):
         self.assertEqual(len(set(contiguous.ENTRY_EDITS)), 47)
         self.assertIn("Entry.Whole code", contiguous.source([]))

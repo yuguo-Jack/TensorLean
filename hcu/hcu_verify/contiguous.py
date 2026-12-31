@@ -148,14 +148,14 @@ def source(rows, upstream=False, layout=None):
         extra = (f"def groups : Array Nat := #{labels}\ndef conflicts : List Nat := {bad}\n"
                  f"def blocks : Nat := {len(layout)//256}\n")
         test = " && NV.audit groups conflicts blocks"
-        claim = " ∧ NV.Audited code groups conflicts blocks"
-        term = ",NV.audited (NV.routing h.2.2.1) yes.2"
+        claim = " ∧ NV.Audited code groups conflicts blocks ∧ Budget.Audit code groups conflicts blocks"
+        term = ",NV.audited (NV.routing h.2.2.1) yes.2,Budget.audited reads written yes.2"
     bind = f"""def ComparedTile := Claims ∧ Budget.Tolerated code ∧ Budget.Disagreement code ∧ Budget.ReadResult code ∧ Budget.GridResult code ∧ NV.Routing code{claim}
 theorem sound (yes : verify = true) : ComparedTile := by
   {"rw [verify,Bool.and_eq_true] at yes" if layout is not None else ""}
   let h := proveTile {"yes.1" if layout is not None else "yes"}
   have reads := Budget.readResult h.2.2.1 h.2.2.2.2.2.1 h.2.2.2.2.2.2.1
-  have written := Budget.gridResult reads h.2.2.2.2.2.2.2.1
+  have written := Budget.gridResult reads h.2.2.2.2.2.2.2.1 h.2.2.2.2.2.1
   exact ⟨h,Budget.certify h.2.2.1,Budget.disagree h.2.2.1,reads,written,NV.routing h.2.2.1{term}⟩
 """ if upstream else ""
     return f"""{header}
@@ -199,6 +199,7 @@ def Claims := Interior.Stores code ∧ (∀ n, 0 < n → n ≤ 64 → Dispatch.G
 
 def verify(image, asm=None, upstream=False, layout=None):
     proof = source(split(image, asm), upstream, layout)
+    audit = routing(layout) if layout is not None else None
     cwd, env = machine.ROOT, os.environ.copy()
     if upstream:
         cwd = machine.ROOT.parent / "specs"
@@ -208,7 +209,17 @@ def verify(image, asm=None, upstream=False, layout=None):
     require(proc.returncode == 0, "contiguous proof failed: " + (proc.stdout + proc.stderr)[:800])
     clean, closed = machine.dependencies(proc.stdout)
     return dict(nv_bf16_contract=upstream, image=IMAGE, widths=WIDTHS, source=sha256(proof.encode()).hexdigest(),
-                routing=routing(layout) if layout is not None else None,
+                routing=audit,
+                layout_tolerance=(dict(
+                    failing_elements=len(audit["conflicting_rows"])*4096,
+                    active_elements=(len(layout)-layout.count(-1))*4096,
+                    padded_elements=layout.count(-1)*4096,
+                    relative="88/1000", absolute="2^-126", local_u_max="2^-18",
+                    padded_abs_max="2^-134", padded_zero_if_bf16=True,
+                    reference="per-row tag 4096*(1+expert), not an NV Pre check",
+                    scope="one nonempty set of shared output images, same verdict on every image, "
+                          "conditional MMAC and BF16 bounds, diagnostic inputs only")
+                    if layout is not None else None),
                 active_switch=(dict(
                     status="refuted_in_projection", alignment=128, first_row=128,
                     affected_elements=128*4096, projected=4096, reference=8192,
@@ -226,7 +237,7 @@ def verify(image, asm=None, upstream=False, layout=None):
                 output_descriptor=dict(lane_runs=16*512, scalar_runs=20,
                                        stores_per_run=128, offset_edits=[2378,2506],
                                        exact_writer_per_half=True,
-                                       numeric_image="one real per halfword address, all rows active, unit scales"
+                                       numeric_image="one real per halfword address, active block heads, unit scales"
                                        if upstream else None),
                 a_descriptor=dict(states=4*16*4*64, panels_per_wave=8, counter_exit=64,
                                   edits=8, dead_borrow_control=502, same_lds_after_edit=483,

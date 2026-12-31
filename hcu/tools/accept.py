@@ -127,6 +127,10 @@ def main():
             report = results["contiguous"]["routing"]
             if report["conflicting_rows"] != list(range(128, 256)):
                 raise SystemExit("expected active-row counterexample missing")
+            counts = results["contiguous"]["layout_tolerance"]
+            if (counts["failing_elements"], counts["active_elements"], counts["padded_elements"]) != (
+                    128*4096, 256*4096, 0):
+                raise SystemExit("incorrect conditional diagnostic footprint")
             print("REFUTED in projection: W16A16 switch at row 128", report["first"])
     if args.attention:
         from examples.attention.exchange import archived as exchange
