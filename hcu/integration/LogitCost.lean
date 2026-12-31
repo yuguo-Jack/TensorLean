@@ -170,3 +170,32 @@ theorem certify {c} (ok : Certificate c) (bad : Fault c) : Checked c := by
 #print axioms certify
 end
 end Hcu.Attention.KVVisibility
+
+namespace Hcu.Attention.QueryVisibility
+noncomputable section
+open LogStatistic (Input)
+open QueryMask
+
+def Checked (c : Raw.Code) :=
+  ∀ (x : Input) (h : Fin 2), x.window_size_left < 0 → x.window_size_right = 0 →
+    (∀ s ∈ DeltaUse.slots true, ∀ n t, n < trips s.alt → t < 256 →
+      ∀ hi : query s t < 129, ∀ hj : key s n t < 129,
+        project c s n t = some (KVVisibility.expected x ⟨_,hi⟩ ⟨_,hj⟩ h (LogitPath.port c true s))) ∧
+    (∀ s ∈ DeltaUse.slots true, ∀ n t, n < trips s.alt → t < 256 →
+      129 ≤ key s n t → project c s n t = some .neg) ∧
+    project (edit c) first 1 0 ≠ some (KVVisibility.expected x 0 0 h (LogitPath.port c true first))
+
+theorem certify {c} (ok : QueryMask.Checked c) : Checked c := by
+  intro x h left right
+  refine ⟨?_,?_,?_⟩
+  · intro s hs n t hn ht hi hj
+    rw [ok.1 s hs n t hn ht,KVVisibility.spec _ _ _ _ _ left right]
+    simp only [hj,true_and]
+  · intro s hs n t hn ht outside
+    rw [ok.1 s hs n t hn ht,ite_eq_right (fun z => Nat.not_lt.mpr outside z.1)]
+  · rw [ok.2.2.2.2,KVVisibility.spec _ _ _ _ _ left right]
+    simp
+
+#print axioms certify
+end
+end Hcu.Attention.QueryVisibility

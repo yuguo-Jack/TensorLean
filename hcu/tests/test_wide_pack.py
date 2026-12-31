@@ -4,6 +4,51 @@ from hcu_verify.pipeline import check_lean
 
 
 class WidePackTest(unittest.TestCase):
+    def test_query_mask_slice(self):
+        check_lean("""import Hcu.Check.QueryMask
+open Hcu.Attention Hcu.Attention.QueryMask
+def input : QueryMask.State :=
+  let s : QueryMask.State := ⟨Array.replicate 256 .unknown,Array.replicate 108 none⟩
+  save (put (put s 1 (.index 64)) 15 (.score 169)) 106 ⟨222,1⟩
+def arm (merge : Nat) : Option Atom := do
+  let s ← step false input 0x6c2002c0
+  let t ← step false s (Raw.two 0xd0c10004 0x3bd10)
+  let u ← step false t merge
+  let v ← step false u 0x1521fe5
+  return read v 169
+#guard (step false input 0x7fbc030f).isNone
+#guard (step false input 0x7fca030f).isNone
+#guard (step false input 0x87ea046a).isNone
+#guard (step false (save input 4 ⟨223,0⟩) 0x87ea046a).isNone
+#guard (step true input 0x6803c855).isNone
+theorem result : arm 0x87ea046a = some (.selected 169 ⟨222,0⟩) ∧
+    arm 0x87ea6a6a = some (.selected 169 ⟨222,1⟩) ∧
+    holds (standard false 1 0) ⟨222,0⟩ ∧ ¬ holds (standard false 1 0) ⟨222,1⟩ ∧
+    (standard true 0 0).bypass = false ∧ (standard true 1 0).bypass = true ∧
+    key ⟨true,0,0⟩ 0 0 = 128 ∧ key ⟨true,1,0⟩ 0 0 = 129 ∧
+    query ⟨false,4,1⟩ 0 = 64 := by decide +kernel
+#print axioms result
+""")
+
+    def test_query_panel(self):
+        check_lean("""import Hcu.Check.QueryPanel
+open Hcu.Attention Hcu.Attention.QueryPanel
+def q : DeltaUse.Slot := ⟨false,0,1⟩
+def op : Step := ⟨912,169,35,11,169,540,540,896,9,900,3,3⟩
+def c : Raw.Code := (Array.replicate 897 0).set! 896 (Raw.two 0xd9fe3000 0x090000d6)
+#guard step c q 7 op
+#guard !step (edit c) q 7 op
+#guard !step c q 6 op
+#guard !step c ⟨false,1,1⟩ 7 op
+#guard !step (c.set! 896 (ds 10 12288)) q 7 op
+#guard !step (c.set! 896 (Raw.two 0xd9fe3000 0x090000d5)) q 7 op
+theorem result : producer q 0 0 = 4 ∧ Fetch.bufferRow false 0 (producer q 0 0) = 16 ∧
+    QueryMask.key q 1 0 = 16 ∧ QueryMask.key ⟨false,1,0⟩ 1 0 = 1 ∧
+    QueryMask.query q 1 = 1 ∧ QueryMask.query q 1 < QueryMask.key q 1 1 ∧
+    producer ⟨false,3,3⟩ 255 15 = 255 := by decide +kernel
+#print axioms result
+""")
+
     def test_kv_mask_slice(self):
         check_lean("""import Hcu.Check.KVMaskInputs
 open Hcu.Attention Hcu.Attention.KVMask

@@ -401,3 +401,5 @@ cmp tests/attention_causal_launch.json hygon_tmp/fa1/causal-launch.json
 [dP 的八次 MMAC](STATUS.md#dp-的八次-mmac-如何进入-ds-的误差界)从减法操作数回到 128 对输入，分别统计乘积差与各次累加误差。
 
 [反向 QK 分数与掩码](STATUS.md#qk-分数从哪个寄存器来)追踪两条分支的 MMAC 来源，核对 dK 和 dV 的坐标和可见性，并说明改错寄存器或索引时的后果。
+
+[dQ 的掩码与 LDS 取数](STATUS.md#dq-的掩码和-lds-读取如何交叉检查)从 MMAC 选 lane 推导键列，分别注入掩码和取数错误。

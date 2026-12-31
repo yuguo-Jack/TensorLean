@@ -166,6 +166,14 @@ def main():
             private = main_isa.with_words(args.attention_isa, fixture, **opts)
             if private != main_isa.with_words(args.attention_isa, fixture, **opts):
                 raise SystemExit("private word replay mismatch")
+            query = private["store_cells"]["query_mask"]
+            panel = private["store_cells"]["query_panel"]
+            if not (query["branches"] == [928, 2818] and query["vector_steps"] == 105
+                    and query["trips"] == [2, 3] and query["slots"] == panel["slots"] == 64
+                    and query["nv_visible"] == bool(args.upstream and args.dot_root is not None)
+                    and query["diagonal_edit"] == 970 and panel["lds_edit"] == 896
+                    and panel["issues"] == 8 and panel["consumers"] == ["QK", "dP"]):
+                raise SystemExit("missing dQ visibility, B read or mutation checks")
             mask = private["store_cells"]["kv_mask"]
             if not (mask["vector_steps"] == 63 and mask["distances"] == 192
                     and mask["lane_edit"] == 794

@@ -1376,3 +1376,22 @@ j=64\,(a\,?\,2-x:x)+16\lfloor t/64\rfloor+(t\bmod16).$$
 在 PC 1196 反转比较会误遮住 $(0,0)$。将 PC 794 的立即数从 12 换成 8 时，比较段本身仍过检，但线程 17 的 $(4,1)$ 被误遮住。由此可见，检查比较指令还得检查它用的坐标。公开回归可运行 `python -m unittest discover -s tests -p test_wide_pack.py -k score_branch` 和 `-k kv_mask_slice`。
 
 这里分别证明分数来源与掩码片段。把两个结论用于同一条真实执行历史，还需要把选择位接到该次比较结果、证明切片之间寄存器保持，并把 MMAC 取数逐项接回全局输入。上述界也没有给出硬件舍入误差的固定上限。
+
+## dQ 的掩码和 LDS 读取如何交叉检查
+
+以 D128 反向 dQ 为例，取组内线程 $t$，wave 内 lane $\ell=t\bmod64$，最终 MMAC 组 $g\in[0,7]$，分量 $d\in[0,3]$。一段处理查询行 0 起的两轮，另一段处理 128 起的三轮。令 $b$ 为该段查询起点，$e=64(\mathrm{trips}-n)$ 为从后往前取的键块右端点，$n$ 从 0 开始。沿用已验证的 LSE 行和右侧 MMAC 取数布局，得到
+
+$$i=b+64[g\ge4]+16\lfloor t/64\rfloor+(t\bmod16),\qquad
+j=e-64+16d+4\lfloor\ell/16\rfloor+(g\bmod4).$$
+
+**为什么是 $16d$**。看 PC 912 的 v169 和 v170。选择右操作数的 lane 为 $4d+\lfloor\ell/16\rfloor+16\lfloor k/4\rfloor$，$k$ 是单条 MMAC 内的乘积编号。PC 896 至 899 从 v214 加上 12288、13312、14336、15360 读 16 字节。相邻指令跨一个 64 线程的生产组。生产线程号 $u$ 等于上述 lane 加 $64(g\bmod4)$，v217 的行偏移由指令算为 $4(u\bmod16)+\lfloor u/64\rfloor$。把 $u$ 代进去就得到 $j$ 中的三个局部项。比如 $t=1$，第一段最后一轮、$g=0,d=1$，查询行是 1，键列是 16。若把组号和分量互换，会得到 1，导致未来的键错误地参与计算。
+
+**掩码怎样算**。[QueryMask](Hcu/Check/QueryMask.lean) 从两段的循环计数、组号和线程号重算界限。PC 928 和 2818 在非空 EXEC 下可于 $e\le b$ 且 $e<129$ 时整段跳过。否则各有 105 条指令搬移分数、计算偏移、比较并选择。对同一行上界 $L$，有 $(x+p<L)\lor(x+q<L)\iff x+\min(p,q)<L$。这让检查器可以跟踪多个标量掩码寄存器中的相对位置，也能拒绝混合不同行上界的操作。最后证明保留条件是 $j<129\land j\le i$。对合法行列，QueryVisibility.certify 直接对照 NV 的 visible。对越界键，另证负无穷。对没有输出的填充查询行，不声称其等于某个 NV 输出。
+
+**怎样知道 MMAC 用的是哪条读指令**。[QueryPanel](Hcu/Check/QueryPanel.lean) 对 QK、dP 各 64 个分量，从末次 MMAC 锁定所属链，逐项检查八个深度的 LDS 读偏移及两个源寄存器。给出一条到达该 MMAC 的反向执行历史，证明能找到共同的读指令执行实例，其后两个寄存器一直保持到使用点。以 $p$ 为链内指令序号，该次读中的相对字节地址为
+
+$$4096\lfloor p/2\rfloor+16u+2\bigl(4(p\bmod2)+(k\bmod4)\bigr).$$
+
+该结论以读指令按局部语义退休、v214 和 v217 的切片输入有效为前提。它还不能说明 LDS 中的字节来自哪一轮全局写入。两类注入分别检查这条链上的独立环节。PC 970 将 OR 的第二个输入改为 VCC 自身，$(0,0)$ 被错误遮住。PC 896 将读偏移增加 1024，分支图和掩码不变，但取数检查失败。两项都不代表原始内核存在该错误。
+
+公开测试在 `hcu` 运行 `python -m unittest discover -s tests -p test_wide_pack.py -k query_`。用真实指令重放时查看 `store_cells.query_mask` 和 `store_cells.query_panel`。

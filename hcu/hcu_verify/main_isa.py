@@ -504,7 +504,7 @@ def chain_source():
     direct = (root / "DirectCost.lean").read_text(encoding="utf8")
     gain = (root / "GainScore.lean").read_text(encoding="utf8")
     return ("import Hcu.Check.NormalPath\nimport Hcu.Check.KBiasFault\nimport Hcu.Check.Gain\n"
-            "import Hcu.Check.KVMaskInputs\nimport Mathlib.Analysis.Complex.ExponentialBounds\nimport Mathlib.Tactic.Linarith\n"
+            "import Hcu.Check.QueryPanel\nimport Mathlib.Analysis.Complex.ExponentialBounds\nimport Mathlib.Tactic.Linarith\n"
             "import Hcu.Check.OutputGrid\nimport Reconstruct.Numerics.StandardModel\n"
             "import Spec.Numerics.FloatFormat\nimport Hcu.Check.CausalTail\n" + fold_source() + "\n"
             + re.sub(r"^import .*?$", "", dot, flags=re.M) + "\n" + chain + "\n" + transfer + "\n" + wide + "\n" + tree + "\n" + handoff
@@ -581,7 +581,7 @@ def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
         "import Hcu.Check.QBias",
         "import Hcu.Check.KBiasFault",
         "import Hcu.Check.Gain",
-        "import Hcu.Check.KVMaskInputs",
+        "import Hcu.Check.QueryPanel",
         "import Hcu.Check.StoreJoin",
         "import Hcu.Check.LSE",
         "import Hcu.Check.Wide",
@@ -993,6 +993,19 @@ def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
                     if upstream and dot_root is not None:
                         claims.append(f"LogitCost.Checked code{i} {label} {lane} {counter} paths{i}")
                         terms.append(f"LogitCost.certify ({score}) (GainScore.certify ({gain_fault}))")
+                if key == dq:
+                    goals.append(f"(QueryMask.check code{i} && QueryMask.mutation code{i} && "
+                                 f"QueryPanel.check code{i} program{i} && QueryPanel.mutation code{i} program{i})")
+                    pattern = f"⟨{pattern},hqmask{i}⟩"
+                    mask_ok = f"QueryMask.certify hqmask{i}.1.1.1 hqmask{i}.1.1.2"
+                    panel_src = f"CausalSource.certify hsrc{i}.1 (Raw.certify {raw_ok}) hm{i}.1"
+                    claims.extend([f"QueryMask.Checked code{i}", f"QueryPanel.Checked code{i} program{i}",
+                                   f"QueryPanel.Fault code{i} program{i}"])
+                    terms.extend([mask_ok, f"QueryPanel.certify hqmask{i}.1.2 ({panel_src})",
+                                  f"QueryPanel.fault hqmask{i}.2"])
+                    if upstream and dot_root is not None:
+                        claims.append(f"QueryVisibility.Checked code{i}")
+                        terms.append(f"QueryVisibility.certify ({mask_ok})")
                 if key == dkv:
                     kv_code, kv_work = f"code{i}", workgroup
                     goals.append(f"(KVMask.check code{i} && KVMask.mutation code{i} && "
@@ -1320,6 +1333,11 @@ def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
                                  every_transposed_half=bool(wide_dot), numerical_bridge=bool(wide_dot and upstream),
                                  wrong_row_mutations=[1212, 1581],
                                  local_bf16_after_redirect=[0, 128] if wide_dot and upstream else None),
+            query_mask=dict(branches=[928, 2818], vector_steps=105, slots=64, trips=[2, 3],
+                            diagonal_edit=970, nv_visible=bool(upstream and dot_root is not None),
+                            scope="length 129, live input slices and nonempty EXEC"),
+            query_panel=dict(issues=8, slots=64, consumers=["QK", "dP"], lds_edit=896,
+                             scope="direct B register lineage to retired LDS reads, relative packet coordinates"),
             kv_mask=dict(branches=[1185, 3087], vector_steps=63, distances=192,
                          diagonal_edit=1196, lane_edit=794, nv_visible=bool(upstream and dot_root is not None),
                          scope="projected index definitions, length 129 and live slice operands"),

@@ -111,6 +111,7 @@ def main():
             "LogStatistic.post", "LogStatistic.causal", "LogStatistic.reference", "LogStatistic.against",
             "LogStatistic.scheduled", "LogStatistic.margin", "LogStatistic.fault",
             "GainScore.certify", "DirectCost.certify", "LogitCost.certify", "KVVisibility.certify",
+            "QueryVisibility.certify",
             "KVProbability.fault", "KVProbability.consume", "KVProbability.schedule",
             "QueryProbability.probability", "QueryProbability.separate", "QueryProbability.fault",
             "QueryProbability.schedule",
