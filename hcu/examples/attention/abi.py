@@ -136,6 +136,11 @@ def observe(symbols, lib):
                       1, 0, 128, 0, 15, 31, 31, 31, 31,
                       1, 0, 128, 0, 15, 15, 15, 15, 15]:
         raise ValueError("mismatched input strides, statistic pointers or layout")
+    callback.dot_layout.restype = ctypes.c_uint
+    dot = callback.dot_layout()
+    if dot != 0xfff:
+        raise ValueError(f"unexpected dot launch flags {dot:03x}")
+    print("dot unit scale, O/dO/Delta identity, dense guards and strides verified")
     observed = callback.output_layout()
     if observed != 0xFFFF:
         raise ValueError(f"unexpected dense output layout flags {observed:04x}")

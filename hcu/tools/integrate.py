@@ -96,14 +96,14 @@ def main():
             if not set(filter(None, deps.split(", "))) <= ALLOWED:
                 raise RuntimeError(f"unapproved axioms for {name}: {deps}")
 
-    from hcu_verify.main_isa import fold_source
+    from hcu_verify.main_isa import chain_source
 
     elaborate(
-        fold_source(),
+        chain_source(),
         ["Hcu.Attention." + name for name in (
             "equivalent", "empty", "backward", "queryKey",
-            "Fold.forward", "Fold.keyValue", "Fold.query",
-        )],
+            "Fold.forward", "Fold.keyValue", "Fold.query", "Fold.chain", "Delta.value",
+        )] + ["Hcu.Butterfly.dot", "Hcu.Butterfly.fromLoads"],
         specs,
     )
     attention = (HCU / "integration/Attention.lean").read_text(encoding="utf8")
@@ -154,8 +154,6 @@ def main():
         ["Hcu.Scale." + n for n in ["rowScale", "tileScale", "packedScale"]],
         specs,
     )
-    dot = (HCU / "integration/Dot.lean").read_text(encoding="utf8")
-    elaborate(dot, ["Hcu.Butterfly.dot", "Hcu.Butterfly.fromLoads"], specs)
     elaborate(
         (HCU / "integration/Flow.lean").read_text(encoding="utf8"),
         ["Hcu.Attention.pdS", "Hcu.Attention.maskedPdS"],

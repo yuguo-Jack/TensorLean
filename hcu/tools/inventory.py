@@ -126,8 +126,8 @@ def evidence(kernel):
     if kernel == "flash_bwd_dot_do_o_kernel":
         return (
             "Dot",
-            "FA2 行点积，三个变体的局部配对和跨 lane 归约",
-            "加载地址、缩放、掩码边界与帧条件",
+            "FA2 密集点积的访存、归约和两处反向消费，三个变体的局部配对",
+            "其他变体的寻址、动态掩码与浮点误差",
         )
     if kernel in {"FlashAttnFwdCombine", "FlashAttentionForwardCombine"}:
         return "Combine", "直接对接输出与 LSE", "分片调度、机器读写和精度"
@@ -144,12 +144,12 @@ def evidence(kernel):
         return "Attention", "复用固定掩码的方向导数", "反向全图、归约竞争与精度"
     if kernel == "flash_bwd_dq_dk_dv_loop_seqk_parallel_kernel":
         return (
-            "Backward",
-            "dQ、dK/dV 两轮累加和写回、dS 切片",
-            "实际寻址、竞争与精度",
+            "Chain",
+            "密集 dQ、dK/dV 两轮累加、写回、Δ 和 LSE 生产者",
+            "其余特化、指令语义完备性和局部误差界",
         )
     if kernel == "flash_fwd_kernel":
-        return "Combine", "两轮累加、在线最大值、分母、写回和空行 LSE", "全路径寻址、掩码、同步与容差"
+        return "Chain", "密集两轮累加、分母、写回和 LSE 唯一写者", "其余特化、空行与局部误差界"
     if kernel == "flash_fwd_splitkv_combine_kernel":
         return "Combine", "FA2 分片还原、合并与 LSE", "分片归属、缓存和机器读写"
     if "paged" in kernel:

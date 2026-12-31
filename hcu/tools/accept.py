@@ -40,7 +40,11 @@ def main():
         type=Path,
         help="also bind the main proofs to private main-*.asm disassemblies",
     )
+    parser.add_argument("--dot-root", type=Path,
+                        help="add the private dense dot kernel to --attention-isa")
     args = parser.parse_args()
+    if args.dot_root is not None and args.attention_isa is None:
+        parser.error("--dot-root needs --attention-isa")
     if args.attention_isa is not None:
         args.attention = True
     if args.out:
@@ -117,8 +121,8 @@ def main():
             from hcu_verify import attention_archive, main_isa
 
             fixture = json.loads(attention_archive.DATA.read_bytes())
-            private = main_isa.with_words(args.attention_isa, fixture, upstream=args.upstream)
-            if private != main_isa.with_words(args.attention_isa, fixture, upstream=args.upstream):
+            private = main_isa.with_words(args.attention_isa, fixture, upstream=args.upstream, dot_root=args.dot_root)
+            if private != main_isa.with_words(args.attention_isa, fixture, upstream=args.upstream, dot_root=args.dot_root):
                 raise SystemExit("private word replay mismatch")
             results["attention"]["private"] = private
     if args.upstream and args.deepgemm:

@@ -289,11 +289,13 @@ lake build Hcu
 python -m hcu_verify.attention check hygon_tmp/fa1 hygon_tmp/fa1/bound
 python -m hcu_verify.attention replay hygon_tmp/fa1 hygon_tmp/fa1/bound
 python -m hcu_verify.main_isa hygon_tmp/fa1
-python tools/accept.py --deepgemm --attention-isa hygon_tmp/fa1 --upstream
+python tools/accept.py --deepgemm --attention-isa hygon_tmp/fa1 --dot-root hygon_tmp/fa1 --upstream
 python -m hcu_verify.dot check hygon_tmp/fa1 hygon_tmp/fa1/linked
 python -m hcu_verify.dot replay hygon_tmp/fa1 hygon_tmp/fa1/linked
 python -m hcu_verify.attention_archive export hygon_tmp/fa1/public.json --from-run hygon_tmp/fa1
 ```
+
+同时提供 `--dot-root` 和 `--upstream` 时，额外执行[四核联合定理](integration/Chain.lean)。`--dot-root` 指向 `dot-*.asm` 所在目录，可与主核目录不同。省略它就不会检查 Δ 的实际生产者。新增的 `dot_layout` 回调要求 O、dO、Δ 跨核指针一致、点积比例为 1 且布局正确。原始启动记录未包含这组新断言的结果，复测时需要重新编译观察器。
 
 使用 `--attention-isa` 时还会在内存里把完整的指令字交给 Lean 核对，两次计算必须一致。原始汇编不会写入验收目录。记录中 `private` 标明该步骤额外的编译器信任。去掉该选项并使用 `--attention` 即只运行可公开重放的部分。
 

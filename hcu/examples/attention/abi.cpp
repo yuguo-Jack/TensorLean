@@ -18,6 +18,7 @@ Tensor outputs[4]{};
 Tensor inputs[4][4]{};
 unsigned fields[4][4]{};
 uint64_t statistics[4][2]{};
+unsigned dot_abi{};
 
 template <typename T> T read_field(const void *arg, unsigned offset) {
     T value;
@@ -63,6 +64,16 @@ void observe(uint32_t domain, uint32_t id, const void *payload, void *) {
             fields[i][2] = read_field<uint32_t>(arg,0xc4);
             fields[i][3] = read_field<uint32_t>(arg,0xd4);
         }
+        if (i == 1) {
+            inputs[1][0] = tensor(0x280, 0x2c0, 0x2c8);
+            inputs[1][1] = tensor(0x70, 0x88, 0x90);
+            statistics[1][1] = read_field<uint64_t>(arg,0x318);
+            dot_abi = (read_field<uint64_t>(arg,0x128)==0)
+                    | ((read_field<uint32_t>(arg,0x228)==0)<<1)
+                    | ((read_field<uint32_t>(arg,0x238)==64)<<2)
+                    | ((read_field<uint32_t>(arg,0x1c4)==0x3f800000u)<<3)
+                    | ((read_field<uint32_t>(arg,0xc4)==128)<<4);
+        }
         if (i == 0) outputs[0] = tensor(0x70, 0x88, 0x90);
         if (i == 2) {
             outputs[1] = tensor(0x290, 0x2f0, 0x308);
@@ -81,6 +92,7 @@ extern "C" int begin_probe(const char *const *symbols) {
         std::memset(inputs, 0, sizeof(inputs));
         std::memset(fields, 0, sizeof(fields));
         std::memset(statistics, 0, sizeof(statistics));
+        dot_abi = 0;
         for (unsigned i = 0; i < 4; i++) wanted[i] = symbols[i];
     }
     return roctracer_enable_op_callback(ACTIVITY_DOMAIN_HIP_API,
@@ -143,6 +155,26 @@ extern "C" unsigned output_layout() {
             if ((p < t.ptr ? t.ptr - p : p - t.ptr) < 32768) separate = false;
         }
         if (separate) flags |= 1u << (12+i);
+    }
+    return flags;
+}
+
+// Return only predicates, never addresses. These observations narrow the
+// launch assumptions for the single dense instance of the dot proof.
+extern "C" unsigned dot_layout() {
+    std::lock_guard<std::mutex> guard(lock);
+    auto flags = dot_abi;
+    const auto delta = statistics[1][1];
+    if (delta && delta == statistics[2][1] && delta == statistics[3][1]) flags |= 32;
+    if (inputs[1][1].ptr && inputs[1][1].ptr == outputs[0].ptr) flags |= 64;
+    if (inputs[1][0].ptr && inputs[1][0].ptr == inputs[2][3].ptr &&
+        inputs[1][0].ptr == inputs[3][3].ptr) flags |= 128;
+    for (unsigned j = 0; j < 2; ++j) {
+        const auto &t = inputs[1][j];
+        if (t.row == 128 && t.head == 64) flags |= 256u << j;
+        if (t.ptr && t.ptr % 16 == 0 && t.ptr <= UINT64_MAX-32768 &&
+            (delta < t.ptr ? t.ptr-delta >= 1024 : delta-t.ptr >= 32768))
+            flags |= 1024u << j;
     }
     return flags;
 }

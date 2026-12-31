@@ -486,9 +486,17 @@ def fold_source():
     return template.replace(marker, attention)
 
 
-def with_words(root, fixture, *, upstream=False):
+def chain_source():
+    root = DATA.parents[1] / "integration"
+    dot = (root / "Dot.lean").read_text(encoding="utf8")
+    chain = (root / "Chain.lean").read_text(encoding="utf8")
+    return ("import Hcu.Check.Delta\n" + fold_source() + "\n"
+            + re.sub(r"^import .*?$", "", dot, flags=re.M) + "\n" + chain)
+
+
+def with_words(root, fixture, *, upstream=False, dot_root=None):
     """Check the private code in memory only. No vendor words in the archive."""
-    from . import control_archive, dense, machine, payload, synchrony
+    from . import control_archive, delta, dense, machine, payload, synchrony
     import os
     import subprocess
 
@@ -505,6 +513,7 @@ def with_words(root, fixture, *, upstream=False):
         "import Hcu.Check.Pack",
         "import Hcu.Check.StoreJoin",
         "import Hcu.Check.LSE",
+        "import Hcu.Check.Delta",
         "open Hcu.Attention.Dense",
         "open Hcu.Attention",
         "set_option maxRecDepth 65536",
@@ -692,6 +701,23 @@ def with_words(root, fixture, *, upstream=False):
     ids = [sorted(data).index(key) for key in dense_keys]
     claims.append("LSE.Linked " + " ".join(f"code{i} dense{ix}" for ix, i in enumerate(ids)))
     terms.append("LSE.link " + " ".join(f"(StoreJoin.combined h{i}.2.2.2.2.1)" for i in ids))
+    if dot_root is not None:
+        lines.extend(delta.declarations(dot_root, fixture))
+        goals.append("((Delta.accepted dotCode && Delta.paired dotPairs) && dotNegatives)")
+        pattern = f"⟨{pattern},hDot⟩"
+        claims.extend(["Delta.Checked dotCode dotPairs", "dotNegatives = true"])
+        terms.extend(["Delta.certify hDot.1", "hDot.2"])
+        for ix in (1, 2):
+            i = ids[ix]
+            claims.append(f"Delta.Uses dotCode code{i} dense{ix} {ix}")
+            terms.append(f"Delta.uses (Delta.certify hDot.1).1 (StoreJoin.combined h{i}.2.2.2.2.1)")
+        if upstream:
+            claims.append("Delta.Value dotCode dotPairs")
+            terms.append("Delta.value (Delta.certify hDot.1)")
+            f, v, q = ids
+            claims.append(f"Fold.Chain code{f} dense0 dotCode dotPairs code{v} dense1 code{q} dense2")
+            terms.append(f"Fold.chain (StoreJoin.combined h{f}.2.2.2.2.1) (Delta.certify hDot.1) "
+                         f"(StoreJoin.combined h{v}.2.2.2.2.1) (StoreJoin.combined h{q}.2.2.2.2.1)")
     if upstream:
         for ix, name in enumerate(("Forward", "KeyValue", "Query")):
             i = sorted(data).index(dense_keys[ix])
@@ -715,7 +741,8 @@ def with_words(root, fixture, *, upstream=False):
     if upstream:
         # Print only the two combined declarations here. The universal
         # theorems are also audited separately in tools/integrate.py.
-        bridge = re.sub(r"^#print axioms .*?$", "", fold_source(), flags=re.M)
+        bridge = chain_source() if dot_root is not None else fold_source()
+        bridge = re.sub(r"^#print axioms .*?$", "", bridge, flags=re.M)
         src = src.replace("open Hcu.Attention.Dense", bridge + "\nopen Hcu.Attention.Dense", 1)
         cwd = machine.ROOT.parent / "specs"
         env["LEAN_PATH"] = str(machine.ROOT / ".lake/build/lib/lean")
@@ -739,6 +766,13 @@ def with_words(root, fixture, *, upstream=False):
         closed_instance_axioms=closed,
         synchrony=conditions,
         dense_liveness=list(dense_keys),
+        dense_dot=(dict(code=delta.KEY, instances=512, instructions=480,
+                        negative_edits=len(delta.EDITS), equivalent_edits=1,
+                        ideal_value=upstream,
+                        requires="DTK text, uniform branches, ABI strides 128/64, null prefix "
+                                 "array, unit scale, shared dO/O/Delta and launch ordering, "
+                                 "projected product pairing and exchange, ideal real arithmetic")
+                   if dot_root is not None else None),
         packed_stores=sum(map(len, pairs.values())),
         address_stores=sum(len(routes) for routes in pairs.values()),
         address_negative_checks=9,
@@ -761,7 +795,9 @@ def with_words(root, fixture, *, upstream=False):
         dense_fa2_conditions=(
             "finite real observation of each dynamic MMAC, rescale and store; "
             "predicted bounds require per-slot operand, MMAC, shift and cast limits; "
-            "reference LSE and Delta are inputs, single split, nonzero gradient scale, no dQ cap"
+            "single split, nonzero gradient scale, no dQ cap; "
+            + ("four-kernel ideal chain requires nonempty rows; hardware LSE/Delta errors remain local obligations"
+               if dot_root is not None else "reference LSE and Delta are inputs")
             if upstream else None
         ),
         dense_entry_cuts=[779, 1071, 822],
@@ -774,10 +810,11 @@ def with_words(root, fixture, *, upstream=False):
 if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("root", type=Path, help="private directory with main-*.asm")
+    cli.add_argument("--dot-root", type=Path, help="also bind dense private dot-*.asm and Delta consumers")
     cli.add_argument("--upstream", action="store_true", help="bind FA2 value bounds after tools/integrate.py")
     args = cli.parse_args()
     fixture = json.loads(DATA.with_name("attention.json").read_bytes())
-    private = with_words(args.root, fixture, upstream=args.upstream)
+    private = with_words(args.root, fixture, upstream=args.upstream, dot_root=args.dot_root)
     print(
         "critical guards",
         sum(len(r["guards"]) for r in private.pop("synchrony").values()),

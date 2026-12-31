@@ -436,3 +436,14 @@ $$a=\rho+(1+\rho)10u,\qquad r=a+a(1+a),\qquad b=t+(1+a)t.$$
 2. 在 801–875 区间，用本次布局标志和寄存器求分支。855 选择每个 wave 的前 16 个线程。对线程 t，行号为 $r=64x+16⌊t/64⌋+(t\bmod16)$，其中 x 为 0 或 1。地址经过四对带进位的加法，第 875 条以单字写到 $L+512h+4r$。每条被接受的前向路径必须有且仅有一次该写入。
 3. [LSE.link](Hcu/Check/LSE.lean) 用同一份三个主核的 StoreJoin 证明，给出每个反向 LSE 包内每个字的唯一前向写者，并验证跨 4 GiB 进位和 64 位末端。反解为 $x=⌊r/64⌋$，$t=64⌊(r\bmod64)/16⌋+r\bmod16$。仍要求前向与反向使用同一缓冲区、执行依赖成立、期间数据未被覆盖。
 4. `python -m hcu_verify.main_isa --upstream <主核反汇编目录>` 同时检验 30 个 LSE 错误指令变体及两个应保留的等价改动。公开的 `python -m unittest tests.test_preflight` 可独立重放边界和掩码测试。私有回放所需的 DTK 文件不入仓。
+
+## 四次真实启动共用一份数学输入
+
+[Fold.chain](integration/Chain.lean) 只从 FA2 前向输入与上游梯度 dO 构造中间量。在 B=1、长度 128、2 个头、每头 64 维、每行非空、单分片、比例非零、softcap 为零的密集问题上，联合检查前向、行点积、dK/dV、dQ。用 [README 的实码验收命令](README.md#flashattention-的实测与重放)，或只用 `python -m hcu_verify.main_isa <主核目录> --dot-root <点积目录> --upstream`。省略点积目录会失去四核联合结论。
+
+1. 前向得到 O。令 $M_i=\sum_{j\in V_i}\exp(s_{ij})$，$V_i$ 为有效键集合。证明 $\log(M_i\exp(-t)\exp(u))-u+t=\log M_i$。这里 t 是移位量，u 是对数前的放大修正。由此构造反向的 LSE，并证明反向重算的 P 与同一行前向 softmax 相等。
+2. 第 2 个符号的摘要以 `e49455e3` 开头。[提取器](hcu_verify/delta.py) 对照 480 条指令的字节、文本和归约摘要。[Delta.walk](Hcu/Check/Delta.lean) 对 512 个线程实例分别执行地址和控制投影。对线程 t 和条带 j，行号 $r=⌊t/8⌋+32j$。dO 和 O 各读四次，每次 16 字节，偏移 $256r+128h+16(t\bmod8)$。每个坐标反解到唯一列组和包内半字，验证低位进位与高位来源。第 208 条在覆盖 v1:v4 前用旧 v1:v2 取地址。
+3. [Delta.value](integration/Dot.lean) 将原始乘积配对按列号映射到 8 个线程各 8 个槽位，按 XOR 4、2、1 归约，证明理想值 $\Delta_{ih}=\sum_d dO_{ihd}O_{ihd}$。每组首线程在第 406、430、455、478 条写入。每个反向读取的 Δ 字都追溯到一次写回，和同一主核的 LSE 读取共用同一条入口轨迹。
+4. 两个反向主核在上游规格中使用上述 O、LSE 和 Δ。联合定理同时携带四个输出的指令历史、写地址与条件误差界。真实二进制的回放还拒绝 24 个错误投影，并接受不改变有效掩码的第 192 条阈值变化。公开测试 `python -m unittest tests.test_delta` 只复查可公开的指令位置、配对和边界。
+
+通用定理仅依赖 propext、Classical.choice、Quot.sound。闭合实例另信任 native_decide。点积投影仍信任 DTK 文本解码与 Python 对浮点配对和交换的提取。数值证明采用理想中间量，真实设备的点积舍入、近似函数、BF16 及 MMAC 局部误差不能从该等式自动消除。跨核要求流顺序、无外部改写、参数和指针吻合。新增 `dot_layout` 已在 DTK 容器编译，早先四核启动记录未采集全部新增字段，等待空卡复测。

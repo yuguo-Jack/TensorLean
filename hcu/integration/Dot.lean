@@ -1,4 +1,5 @@
 import Hcu.Check.Butterfly
+import Hcu.Check.Delta
 import CUDA.flash_attention_2.src.csrc.flash_attn.src.flash_bwd_launch_template
 
 noncomputable section
@@ -75,3 +76,59 @@ theorem fromLoads {B H D width row : ℕ} {len : Fin B → ℕ}
 #print axioms Hcu.Butterfly.fromLoads
 #print axioms Hcu.Butterfly.dot
 end Hcu.Butterfly
+
+end
+
+noncomputable section
+namespace Hcu.Attention.Delta
+open Hcu.Butterfly Spec CUDA.flash_attention_2.src.csrc.flash_attn.src.flash_bwd_launch_template
+
+-- Fin 8 is the local lane within a row, then the slot within one load.
+def column : Fin 8 × Fin 8 ≃ Fin 64 where
+  toFun p := ⟨8*p.1.val+p.2.val,by omega⟩
+  invFun d := (⟨d.val/8,by omega⟩,⟨d.val%8,by omega⟩)
+  left_inv p := by
+    ext <;> simp
+    omega
+  right_inv d := by ext; simp; omega
+
+def Value (c : Array Inst) (ps : Pairs) :=
+  ∀ (a : flash_bwd_dot_do_o_kernel_In ℝ 1 2 64 (fun _ => 128))
+    (state : (b : Fin 1) → Tensor ℝ [128,2,64]) (r : Fin 128) (h : Fin 2) (clear : Bool),
+  let terms := ps (r.val/32)
+  let partials := fun l : Fin 8 => (terms.map fun p =>
+    a.dout 0 r h (column (l,⟨p.1%8,by omega⟩)) *
+    a.o 0 r h (column (l,⟨p.2%8,by omega⟩))).sum
+  Written c h r ∧
+  (∀ d : Fin 64, ∃ log u,
+    (walk c h (owner r+d.val/8)).toOption = some log ∧
+    (loadPC (r.val/32),0,u) ∈ log ∧ (loadPC (r.val/32+4),1,u) ∈ log ∧
+    u+2*(d.val%8) = 256*r.val+128*h.val+2*d.val ∧ u+16 ≤ 32768) ∧
+  exchange 1 (exchange 2 (exchange 4 partials)) 0 =
+    ((flash_bwd_dot_do_o_kernel_spec 1 2 64 (fun _ => 128) clear).f_math state a).dsoftmax_sum 0 h r
+
+theorem value {c ps} (ok : Checked c ps) : Value c ps := by
+  intro a state r h clear terms partials
+  refine ⟨writer ok.1 h.isLt r.isLt,?_,?_⟩
+  · intro d
+    obtain ⟨log,u,_,hs⟩ := pairAt ok.1 h.isLt r.isLt d.isLt
+    exact ⟨log,u,hs⟩
+  let left := fun (l : Fin 8) (p : Nat) => a.dout 0 r h (column (l,⟨p%8,by omega⟩))
+  let right := fun (l : Fin 8) (p : Nat) => a.o 0 r h (column (l,⟨p%8,by omega⟩))
+  have loads (l k : Fin 8) :
+      left l (r.val/32*8+k.val) = a.dout 0 r h (column (l,k)) ∧
+      right l ((r.val/32+4)*8+k.val) = a.o 0 r h (column (l,k)) := by
+    unfold left right
+    have eq (n : Nat) : (⟨(n*8+k.val)%8,by omega⟩ : Fin 8) = k := by
+      apply Fin.ext
+      simp only
+      omega
+    rw [eq,eq]
+    exact ⟨rfl,rfl⟩
+  have eq := fromLoads a state 0 r h column terms (ok.2 (r.val/32) (by omega))
+    left right loads clear 1 rfl
+  simpa only [one_mul] using eq
+
+#print axioms Hcu.Attention.Delta.value
+end Hcu.Attention.Delta
+end
