@@ -15,6 +15,21 @@ class FullTile(unittest.TestCase):
         self.assertEqual(len(set(pc for pc, _ in contiguous.EDITS)), 22)
         self.assertTrue(all(0 <= pc < 2634 and mask for pc, mask in contiguous.EDITS))
 
+    def test_tail(self):
+        self.assertEqual(len(set(contiguous.TAIL_EDITS)), 28)
+        check_lean("""import Hcu.Check.Interior
+open Hcu.Contiguous.Interior
+theorem result :
+    (owner 255 255,source 255 255) = (511,127) ∧ pc 127 = 2631 ∧
+    (idx 0 64,col 0 64) = (16,0) ∧
+    location 0 0 0 0 256 511 127 = 131070 ∧
+    location 0 0 0 1 256 0 0 = 131072 ∧
+    location 4096 8 1 1 512 0 0 = 266768 ∧
+    pack 0x3f808000 false = 0x3f80 ∧ pack 0x3f818000 false = 0x3f82 ∧
+    pack 0x7fc10001 true = 0x7fff ∧ check #[] = false := by decide +kernel
+#print axioms result
+""")
+
     def test_roles(self):
         check_lean("""import Hcu.Check.Contiguous
 open Hcu.Contiguous

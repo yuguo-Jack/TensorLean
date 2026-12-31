@@ -2,7 +2,7 @@
 
 从 DTK 导出的设备 ELF 出发，检查 Copy、双 wave LDS 和 BF16 MMAC，重放[海光公开版 DeepGEMM](#复现海光公开版-deepgemm) 的两个内核，验证 [FlashAttention 的主核累加链与归约](#flashattention-的实测与重放)。[NV 对照表](PARITY.md) 按上游入口列出进度。先看[验收记录](STATUS.md)，了解哪些结论由 Lean 检查，哪些只是特定硬件的观测。
 
-**从干净仓库开始。** 所有命令以仓库的 `hcu/` 目录为工作目录，明确写出 `cd hcu` 的片段从仓库根目录开始。`hygon_tmp/` 只保存生成文件，已由 Git 忽略。离线测试所需输入都在 `tests/`，带卡命令的输入由对应构建脚本生成。
+**从干净仓库开始。** 所有命令以仓库的 `hcu/` 目录为工作目录，明确写出 `cd hcu` 的片段从仓库根目录开始。`hygon_tmp/` 只保存生成文件，已由 Git 忽略。默认离线测试所需输入都在 `tests/`。可选的 `--contiguous` 和 `--attention-isa` 需要按下文另取公开 CO 和本机扩展反汇编。
 
 ## 一条命令复查本版
 
@@ -309,7 +309,7 @@ python examples/attention/exchange.py hygon_tmp/gather
 
 没有硬件时执行 `python examples/attention/exchange.py`，根据候选映射生成所有标签的期望摘要并核对[观测记录](tests/exchange.json)。
 
-### 连续分组 BF16 的独立检查
+### 连续分组 BF16 的控制流与写回检查
 
 在 `hcu/` 下运行 `python -m hcu_verify.contiguous --fetch`。只读入[固定版本的海光公开 CO](https://github.com/HYGON-AI/deepgemm-das/blob/36a6ce44f6f6738c853e6e56ae12300fef2f46ea/deepgemm/hsa/gfx938/DeepGemm_W16A16_BF16_PERCHANNEL_ASM_TN_MT256X256X64_BF16.co)，不会加载执行。也可以把这个文件保存为 `contiguous.co` 后离线执行。下列第一条仅在额外比对 DTK 输出时需要。
 

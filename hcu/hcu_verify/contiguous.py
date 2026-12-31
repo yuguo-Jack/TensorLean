@@ -23,6 +23,10 @@ EDITS = [(145, 1), (474, 256), (479, 1), (482, 1 << 32), (498, 256),
          (1063, 1), (1245, 1), (1426, 1), (1444, 1), (1538, 1),
          (2374, 1 << 40), (2633, 1)]
 
+TAIL_EDITS = [521, 529, 535, 539, 545, 549, 1699, 1700, 1701, 1702, 1703, 1704, 1705,
+              2340, 2341, 2358, 2362, 2367, 2373, 2374, 2378, 2498, 2505, 2506, 2507,
+              2508, 2627, 2631]
+
 
 def split(image, asm=None):
     require(sha256(image).hexdigest() == IMAGE, "unreviewed contiguous image")
@@ -64,20 +68,22 @@ def source(rows):
     checks = []
     for pc, flip in EDITS:
         checks.append(f"!accepted (code.set! {pc} (code[{pc}]! ^^^ {flip})) 3")
-    return f"""import Hcu.Check.Contiguous
+    for pc in TAIL_EDITS:
+        checks.append(f"!Interior.check (code.set! {pc} (code[{pc}]! ^^^ 1))")
+    return f"""import Hcu.Check.Interior
 open Hcu.Contiguous
 set_option maxRecDepth 32768
 set_option maxHeartbeats 8000000
 def code : Hcu.Attention.Raw.Code := #{rows}
 def negatives := {" && ".join(checks)}
-def verify := ((List.range 64).all fun j => accepted code (j+1)) && negatives
-def Claims := (∀ n, 0 < n → n ≤ 64 → Checked code n) ∧ negatives = true
+def verify := Interior.check code && ((List.range 64).all fun j => accepted code (j+1)) && negatives
+def Claims := Interior.Stores code ∧ (∀ n, 0 < n → n ≤ 64 → Checked code n) ∧ negatives = true
 theorem sound (ok : verify = true) : Claims := by
   simp only [verify,Bool.and_eq_true,List.all_eq_true,List.mem_range] at ok
-  refine ⟨?_,ok.2⟩
+  refine ⟨Interior.stores ok.1.1,?_,ok.2⟩
   intro n lo hi
   obtain ⟨k,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (by omega : n ≠ 0)
-  exact certify (ok.1 k (by omega))
+  exact certify (ok.1.2 k (by omega))
 #print axioms sound
 theorem result : Claims := sound (by native_decide)
 #print axioms result
@@ -92,11 +98,12 @@ def verify(image, asm=None):
     clean, closed = machine.dependencies(proc.stdout)
     return dict(image=IMAGE, widths=WIDTHS, source=sha256(proof.encode()).hexdigest(),
                 soundness_axioms=clean, closed_instance_axioms=closed,
-                tile=[256, 256, 64], waves=12, depths=64, negative_edits=len(EDITS),
+                tile=[256, 256, 64], waves=12, depths=64, negative_edits=len(EDITS) + len(TAIL_EDITS),
                 scope="PC 474-2633, K=64..4096 step 64, interior, alpha=1, beta=0, "
-                      "projected branches, operand order, store sources, phase progress",
+                      "projected branches, operand order, phase progress, 256x256 store layout, BF16 rounding",
                 requires="DTK row split and live-ins, phase barriers with retirement; "
-                         "no address, full memory, value, dispatch or device execution claim")
+                         "projected descriptor and output ALU, pitch and no-wrap conditions; "
+                         "no input-address, full memory, value, dispatch or device execution claim")
 
 
 if __name__ == "__main__":

@@ -40,3 +40,4 @@ import Hcu.Check.Wide
 import Hcu.Check.Contiguous
 import Hcu.Check.DotWait
 import Hcu.Check.DotGrid
+import Hcu.Check.Interior
