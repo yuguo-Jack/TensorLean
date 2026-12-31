@@ -1,0 +1,8 @@
+pass=0 drain=0 words=2097152 bad= 0 0 0 0 0 0
+pass=0 drain=1 words=2097152 bad= 0 0 0 0 0 0
+pass=1 drain=0 words=2097152 bad= 0 0 0 0 0 0
+pass=1 drain=1 words=2097152 bad= 0 0 0 0 0 0
+pass=2 drain=0 words=2097152 bad= 0 0 0 0 0 0
+pass=2 drain=1 words=2097152 bad= 0 0 0 0 0 0
+pass=3 drain=0 words=2097152 bad= 0 0 0 0 0 0
+pass=3 drain=1 words=2097152 bad= 0 0 0 0 0 0

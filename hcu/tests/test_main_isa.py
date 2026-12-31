@@ -140,7 +140,7 @@ theorem result :
         _, stats = dense.source(fixture)
         self.assertEqual(
             [(x["mmac"], len(x["barriers"]), x["free"]) for x in stats.values()],
-            [(64, 17, 10), (256, 32, 7), (192, 25, 6)],
+            [(64, 17, 10), (256, 32, 6), (192, 25, 6)],
         )
         dk = list(stats.values())[1]
         self.assertEqual(dk["groups"], [0, 1])
@@ -353,13 +353,38 @@ theorem result :
 #print axioms result
 """)
 
+    def test_dense_pipeline(self):
+        check_lean("""import Hcu.Check.Pipeline
+open Hcu.Attention.Pipeline
+def init : State := {}
+def write (s : State) := produce s 0 0xe05d1000 0x0c0a0030
+  (fun stride base => stride == 1024 && base == 0)
+def read (s : State) := tick s 0 280 0 0xd9fe0000 0x0c00002d
+  (fun _ _ => false) (fun i base => i == 301 && base == 0)
+def w := (write init).getD init
+def r := (read (w.wait 0 0).barrier).getD init
+def reuse (s : State) := write {s with buffer := {s.buffer with sent := 6}, reader := s.reader.set! 1 1}
+theorem result :
+    (read (w.wait 1 0).barrier).isNone = true ∧
+    (read (w.wait 0 0)).isNone = true ∧
+    r.ds.sent = 1 ∧
+    (reuse (r.wait 0 1).barrier).isNone = true ∧
+    (reuse (r.wait 0 0)).isNone = true ∧
+    (reuse (r.wait 0 0).barrier).isSome = true ∧
+    (tick r 0 281 0 0x7e180280 0 (fun _ _ => false) (fun _ _ => false)).isNone = true ∧
+    (r.wait 0 0).pending.isEmpty = true ∧
+    source 2 741 1 0xd9f00000 = (13,0) ∧ source 1 852 1 0xd9fe0000 = (19,0) := by
+  decide +kernel
+#print axioms result
+""")
+
     def test_dense_operands(self):
         check_lean("""import Hcu.Check.Operands
 open Hcu.Attention.Operands
 def a : Cell := ⟨0,1,0,2⟩
 def b : Cell := ⟨0,1,1,2⟩
 def facts : Facts := ⟨fun _ => true, fun _ => false, fun _ _ => false,
-                       fun _ => false, fun _ => false, false⟩
+                       fun _ => false, fun _ => false, false, fun _ _ => false, fun _ _ => false⟩
 def input : State := { file := #[.left false 0 0 0, .left false 0 0 1,
   .right false 0 0 0 0, .right false 0 0 0 1, .lost, .lost, .lost, .lost] }
 def once := issue input facts 0 33 0xffd40004 (256+512*258+2^18*260) 0

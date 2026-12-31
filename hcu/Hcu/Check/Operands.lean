@@ -1,4 +1,4 @@
-import Std
+import Hcu.Check.Pipeline
 /-!
 Dense BF16 operand provenance. The boundary is a read event, including
 its encoded address operands, displacement and dynamic visit. A read
@@ -36,9 +36,10 @@ structure State where
   predicate : Option Nat := none
   issued : Nat := 0
   covered : Nat := 0
+  pipe : Pipeline.State := {}
 
 def State.get (s : State) (i : Nat) : Value :=
-  if i < 256 then .lost else s.file[i-256]?.getD .lost
+  if i < 256 || s.pipe.pending.any (·.overlap (i-256) 1) then .lost else s.file[i-256]?.getD .lost
 
 -- Read facts from the companion address/reduction interpreter.
 structure Facts where
@@ -48,11 +49,13 @@ structure Facts where
   negInf : Nat → Bool
   minusZero : Nat → Bool
   writesVcc : Bool
+  m0 : Nat → Nat → Bool
+  address : Nat → Nat → Bool
 
 def count (k : Nat) := if k == 0 then 32 else if k == 1 then 128 else 96
 
 def Complete (k : Nat) (s : State) : Prop :=
-  s.issued = 2 * count k ∧ s.covered = 2^(2 * count k) - 1
+  s.issued = 2 * count k ∧ s.covered = 2^(2 * count k) - 1 ∧ Pipeline.Complete k s.pipe
 
 instance (k s) : Decidable (Complete k s) := by unfold Complete; infer_instance
 
@@ -183,6 +186,8 @@ def step (s : State) (f : Facts) (k pc w y : Nat) : Option State := do
   let op := w/2^25
   let sub := w/512%256
   let visit := s.issued / count k
+  let pipe ← Pipeline.tick s.pipe k pc visit w y f.m0 f.address
+  let s := {s with pipe}
   let mut pred := if f.writesVcc then none else s.predicate
   let mut out := s.file
   if op < 64 then
@@ -199,18 +204,13 @@ def step (s : State) (f : Facts) (k pc w y : Nat) : Option State := do
   else if hi == 0xffd4 then
     return ← issue s f k pc w y visit
   else
-    let load := [0xdc48,0xdc50,0xdc5c,0xd87e,0xd9f0,0xd9fe].contains hi
-    if load || hi/256 == 0xd1 || hi/256 == 0xd2 || hi/256 == 0xd3 then
-      let d := if load then y/2^24 else w%256
-      let n := if [0xdc5c,0xd9f0,0xd9fe].contains hi then 4
-               else if [0xd1e8,0xd28f,0xd393,0xd394,0xd395].contains hi then 2 else 1
-      guard (d+n <= 256)
+    if let some (d,n) := Pipeline.destination w y then
       for i in [:n] do out := out.set! (d+i) (wide s f k pc w y visit i)
   return { s with file := out, predicate := pred }
 
 theorem covers {k : Nat} {s : State} (h : Complete k s) {i : Nat} (lt : i < 2*count k) :
     s.covered.testBit i = true := by
-  rw [h.2, Nat.testBit_two_pow_sub_one]
+  rw [h.2.1, Nat.testBit_two_pow_sub_one]
   exact decide_eq_true lt
 
 end Hcu.Attention.Operands

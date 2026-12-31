@@ -23,6 +23,8 @@ structure Component where
 
 inductive Tag
   | lost | zero | kernLo | kernHi | group | head | tid | first
+  | leader | waveBytes (stride base : Nat) | displ | nonNegOne
+  | scaledTid | ldsAddr (base : Nat)
   | shr2 | shr3 | lo | hi | row | tile | rowStride | headStride
   | component (source : Component)
   | lowCount | lane | waveSize | inWave | toggled (high : Bool) | bytes (high : Bool)
@@ -84,6 +86,26 @@ def scalar (f : File) (w y : Nat) (mask : Nat) : File := Id.run do
   if mask%2^128 != 0 then
     for i in [:128] do
       if mask.testBit i then a := a.set! i .lost
+  -- Slot 254 is reserved for the scalar predicate (not a source SGPR).
+  if mask.testBit 128 then a := a.set! 254 .lost
+  if op == 0x8f00 && b == 134 && decide (x = .first) then a := a.set! d .leader
+  if op == 0x8e00 then
+    if b == 138 && decide (x = .leader) then a := a.set! d (.waveBytes 1024 0)
+    if b == 131 && decide (x = .first) then a := a.set! d (.waveBytes 512 0)
+  if op == 0x8600 && b == 255 && y == 0x7ffffe00 && decide (x = .waveBytes 512 0) then
+    a := a.set! d x
+  if op == 0x8100 && b == 255 && y == 8192 && decide (x = .zero) then a := a.set! d .displ
+  if hi == 0xbf07 && b == 193 && decide (x = .displ) then a := a.set! 254 .nonNegOne
+  if op == 0x8500 && b == 128 then
+    if x = .zero then a := a.set! d .zero
+    if x = .displ ∧ reg f 254 = .nonNegOne then a := a.set! d x
+  if let .waveBytes stride base := x then
+    if op == 0x8100 then
+      if z = .zero then a := a.set! d x
+      if z = .displ then a := a.set! d (.waveBytes stride (base+8192))
+      if b == 255 && [2048,4096,6144].contains y then
+        a := a.set! d (.waveBytes stride (base+y))
+    if w/256 == 0xbefc00 then a := a.set! 124 x
   if [0xc002,0xc006,0xc00a,0xc00e,0xc012].contains hi then
     if w%64 == 2 && decide (reg f 4 = .kernLo ∧ reg f 5 = .kernHi) then
       for i in [:(1 <<< (hi/4%8))] do
@@ -236,6 +258,12 @@ def vector (pc : Nat) (f a : File) (w y : Nat) : File := Id.run do
       return if x = .tid then a.set! d .first else a
     let mut out := a.set! (256+d) .lost
     if op == 63 && sub == 56 then out := out.set! (257+d) .lost
+    if op == 18 && w%512 == 132 && decide (z = .tid) then return out.set! (256+d) .scaledTid
+    if op == 19 && w%512 == 255 && y == 0x3f0 && decide (z = .scaledTid) then
+      return out.set! (256+d) (.ldsAddr 0)
+    if op == 52 && decide (z = .ldsAddr 0) then
+      if w%512 == 128 then return out.set! (256+d) z
+      if w%512 == 255 && y == 8192 then return out.set! (256+d) (.ldsAddr 8192)
     if let some t := nonlinear f w op sub x z then return out.set! (256+d) t
     if let some t := reduceRow f w op x z then return out.set! (256+d) t
     if op == 63 && sub == 56 && w%512 < 127 then
@@ -272,12 +300,7 @@ def vector (pc : Nat) (f a : File) (w y : Nat) : File := Id.run do
     return out
   if hi == 0xd04a && y == 0x20880 && decide (reg f 260 = .denominator) then
     return (a.set! (w%256) .testZero).set! (w%256+1) .testZero
-  let load := [0xdc48,0xdc50,0xdc5c,0xd87e,0xd9f0,0xd9fe].contains hi
-  if !load && !(hi/256 == 0xd1 || hi/256 == 0xd2 || hi/256 == 0xd3 || hi == 0xffd4) then
-    return a
-  let d := if load then y/2^24 else w%256
-  let n := if [0xffd4,0xdc5c,0xd9f0,0xd9fe].contains hi then 4
-           else if [0xd1e8,0xd28f,0xd393,0xd394,0xd395].contains hi then 2 else 1
+  let some (d,n) := Pipeline.destination w y | return a
   let mut out := a
   for i in [:n] do out := out.set! (256+d+i) .lost
   out := wideSum f out w y d
@@ -349,7 +372,9 @@ def advance (k : Nat) (c : Raw.Code) (p : Dense.Program) (g : Sync.Graph) (s : S
   let facts : Operands.Facts :=
     ⟨fun i => decide (reg s.file i = .zero), fun i => decide (reg s.file i = .logScale),
      fun i b => decide (reg s.file i = .offset b), fun i => decide (reg s.file i = .negInf),
-     fun i => decide (reg s.file i = .negativeZero), mask.testBit 106 || mask.testBit 107⟩
+     fun i => decide (reg s.file i = .negativeZero), mask.testBit 106 || mask.testBit 107,
+     fun stride base => decide (reg s.file 124 = .waveBytes stride base),
+     fun i base => decide (reg s.file i = .ldsAddr base)⟩
   let sources ← Operands.step s.sources facts k s.pc w (Raw.snd c s.pc)
   let row ← p[s.control.ip]?
   guard (s.pc ≤ row.pc)

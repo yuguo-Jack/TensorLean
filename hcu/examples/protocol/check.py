@@ -15,13 +15,13 @@ def need(fact, what):
         raise ValueError(what)
 
 
-def inspect(text, image, original=False):
+def windows(text, image):
     (hdr,) = [h for name, h, _ in sections(image) if name == b".text"]
     base = hdr[3] - hdr[4]
     groups = {}
     code = None
     for line in text.splitlines():
-        header = re.match(r"^[0-9a-f]+ <_Z\d+(publish|waits)I([Lb01E]+)v", line)
+        header = re.match(r"^[0-9a-f]+ <_Z\d+(publish|waits|stream)I([Lb01E]+)v", line)
         if header:
             key = header.group(1) + "".join(re.findall("Lb([01])", header.group(2)))
             need(key not in groups, key)
@@ -43,6 +43,11 @@ def inspect(text, image, original=False):
             code.append(op.strip())
             if op.strip() == "s_endpgm":
                 code = None
+    return groups
+
+
+def inspect(text, image, original=False):
+    groups = windows(text, image)
     publish = {"publish00", "publish01", "publish10"}
     if original:
         need(set(groups) == publish | {"waits0", "waits1"}, "original probe set")

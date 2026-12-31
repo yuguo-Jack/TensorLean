@@ -599,6 +599,15 @@ def with_words(root, fixture):
                 edits += [(748, 64), (608, 64), (605, 512), (907, 512), (965, 1)]
             if ix == 2:
                 edits += [(297, 256), (299, 256), (422, 512), (659, 512), (706, 1)]
+            # M0 shift and byte address mask, buffer source, wait bounds,
+            # consumer release before second-generation overwrite.
+            m0, lane, buf, vm, lg, barrier = [
+                (227, 148, 239, 278, 289, 320),
+                (329, 322, 343, 546, 554, 601),
+                (335, 310, 346, 489, 497, 544),
+            ][ix]
+            edits += [(m0, 256), (lane, 16 << 32), (buf, 1 << 32),
+                      (vm, 4 if ix == 2 else 2), (lg, 1024), (barrier, 10 << 16)]
             for pos, flip in edits:
                 code = f"(code{i}.set! {pos} (code{i}[{pos}]! ^^^ {flip}))"
                 bad.append(f"!Entry.accepts {code} dense{ix} {ix}")
@@ -664,11 +673,13 @@ def with_words(root, fixture):
         row_max_negative_checks=4,
         denominator_negative_checks=5,
         operand_negative_checks=22,
+        pipeline_negative_checks=18,
+        dense_buffer_per_active_wave=[12, 24, 16],
         accumulator_halves=2 * sum(map(len, pairs.values())),
         dense_entry_cuts=[779, 1071, 822],
         dense_mmac_per_active_wave=[64, 256, 192],
         scope="private row boundaries, branch targets, all MMAC sites and projected LDS waits, FMA, EXP2, SUB, MUL and packing words, dense scalar registers, liveness masks, EXEC restoration, entry-to-epilogue symbolic scalar and vector addresses with carry, tile index operations and operand provenance from the selected global and LDS reads through QK, dP, P, dS and BF16 packing, both 64-wide MMAC passes from zero with forward max support, exchange waits, exp2 rescaling, multiplicity-checked row sums, optional sink arithmetic and guarded normalization or backward scaling, BF16 conversion and store operands",
-        requires="finite paths sharing selected branch decisions for barrier agreement, DTK row split, projected CFG dataflow, dense kernarg fields and initial work-item IDs, ISA transfer rules, global/LDS read contents and readiness, preserved LSE interval; native evaluation trusts compiler and runtime",
+        requires="finite paths sharing selected branch decisions for barrier agreement, DTK row split, projected CFG dataflow, dense kernarg fields and initial work-item IDs, ISA transfer rules, global contents, class FIFO completion bounds, barrier visibility and LDS layout, preserved LSE interval; native evaluation trusts compiler and runtime",
     )
 
 

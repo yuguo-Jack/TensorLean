@@ -3,13 +3,25 @@
 from pathlib import Path
 import unittest
 
-from examples.protocol import check
+from examples.protocol import check, dense_check
 
 
 ROOT = Path(__file__).with_name("protocol")
 
 
 class ProtocolTests(unittest.TestCase):
+    def test_dense_stream(self):
+        root = ROOT.with_name("dense-stream")
+        self.assertEqual(dense_check.archive(root), 16_777_216)
+        asm = (root / "hip.asm").read_text(encoding="ascii")
+        image = bytes.fromhex((root / "gfx938.hex").read_text(encoding="ascii"))
+        with self.assertRaisesRegex(ValueError, "consumer"):
+            dense_check.inspect(asm.replace("vmcnt(5)", "vmcnt(6)"), image)
+        with self.assertRaisesRegex(ValueError, "code bytes"):
+            dense_check.inspect(asm.replace("BF8C0F75", "BF8C0F76"), image)
+        with self.assertRaisesRegex(ValueError, "incomplete"):
+            dense_check.log((root / "run.txt").read_text().splitlines()[:-1])
+
     def test_archived(self):
         self.assertEqual(check.archived()["observed_words"], 18_874_368)
 
