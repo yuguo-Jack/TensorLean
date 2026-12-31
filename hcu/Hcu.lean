@@ -34,3 +34,4 @@ import Hcu.Check.Exec
 import Hcu.Check.Pack
 import Hcu.Check.Counterexamples
 import Hcu.Check.ReductionInput
+import Hcu.Check.LSE

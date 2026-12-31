@@ -23,6 +23,12 @@ structure Component where
   deriving Inhabited, DecidableEq, Repr
 
 inductive Tag
+  | lseLo | lseHi | lseScale | lengthQ | layout | quarter
+  | normalMin | logFix | logTest | adjustPower | adjustLog | raised
+  | logRaised | logD | scaledLSE | posInf | lseValue
+  | ones | one | headRows | remain | leaderMask | legalMask | selected
+  | headBytes | tileBytes | rowBytes | firstLo | firstHi | nextLo | nextHi
+  | lastLo | lastHi | addressLo | addressHi | carry (step : Nat)
   | lost | zero | kernLo | kernHi | group | head | tid | first
   | leader | waveBytes (stride base : Nat) | displ | nonNegOne
   | scaledTid | ldsAddr (base : Nat)
@@ -55,7 +61,12 @@ def initial (k : Nat) : File := Id.run do
 -- Dense b=0, H=2, D=64. Strides are in elements. Pointer halves
 -- remain symbolic and are instantiated independently for every port.
 def param : Nat → Tag
+  | 0xa0 => .lseLo
+  | 0xa4 => .lseHi
+  | 0xb4 => .lengthQ
+  | 0xd8 => .lseScale
   | 0x1d0 => .scale
+  | 0x228 => .layout
   | 0xdc => .logScale
   | 0x70 => .ptrLo .out
   | 0x74 => .ptrHi .out
@@ -89,6 +100,8 @@ def scalar (f : File) (w y : Nat) (mask : Nat) : File := Id.run do
       if mask.testBit i then a := a.set! i .lost
   -- Slot 254 is reserved for the scalar predicate (not a source SGPR).
   if mask.testBit 128 then a := a.set! 254 .lost
+  if op == 0x9280 && b == 255 && y == 0x80008 && decide (x = .layout) then a := a.set! d .layout
+  if op == 0x8e00 && b == 134 && decide (x = .group) then a := a.set! d .tile
   if op == 0x8f00 && b == 134 && decide (x = .first) then a := a.set! d .leader
   if op == 0x8e00 then
     if b == 138 && decide (x = .leader) then a := a.set! d (.waveBytes 1024 0)
@@ -112,6 +125,7 @@ def scalar (f : File) (w y : Nat) (mask : Nat) : File := Id.run do
       for i in [:(1 <<< (hi/4%8))] do
         a := a.set! (w/64%128+i) (.pending (y+4*i))
   else if op == 0xbe80 && b == 0 then
+    if w%256 == 255 && y == 0x800000 then a := a.set! d .normalMin
     if w%256 == 255 && y == 0xff800000 then a := a.set! d .negInf
     if w%256 == 255 && y == 0x3fb8aa3b then a := a.set! d .log2e
     if x = .logScale then a := a.set! d .logScale
@@ -244,6 +258,8 @@ def vector (pc : Nat) (f a : File) (w y : Nat) : File := Id.run do
   if op < 64 then
     let d := w/2^17%256
     if op == 62 then
+      if w/2^17 == 0x3e44 && decide (reg f (w%512) = .normalMin ∧ reg f (256+sub) = .denominator) then
+        return (a.set! 106 .logTest).set! 107 .logTest
       if w/2^17 == 0x3e4d && decide (reg f (w%512) = .negInf) then
         if let .maxima s := reg f (256+sub) then
           let b := decide (s = RowMax.both)
@@ -259,6 +275,18 @@ def vector (pc : Nat) (f a : File) (w y : Nat) : File := Id.run do
       return if x = .tid then a.set! d .first else a
     let mut out := a.set! (256+d) .lost
     if op == 63 && sub == 56 then out := out.set! (257+d) .lost
+    if op == 19 && w%512 == 176 && decide (z = .tid) then return out.set! (256+d) .quarter
+    if op == 63 && sub == 1 && w%512 == 255 then
+      if y == 0xc1b17218 then return out.set! (256+d) .logFix
+      if y == 0x7f800000 then return out.set! (256+d) .posInf
+    if op == 0 && decide (x = .zero ∧ z = .logFix ∧ reg f 106 = .logTest ∧ reg f 107 = .logTest) then
+      return out.set! (256+d) .adjustLog
+    if op == 63 && sub == 33 && decide (x = .raised) then return out.set! (256+d) .logRaised
+    if op == 59 then
+      if w%512 == 255 && y == 0x3f317218 &&
+          decide (reg f (256+d) = .adjustLog ∧ z = .logRaised) then return out.set! (256+d) .logD
+      if decide (reg f (256+d) = .logD ∧ x = .lseScale ∧ (z = .maxima RowMax.both ∨ z = .safeMax)) then
+        return out.set! (256+d) .scaledLSE
     if op == 18 && w%512 == 132 && decide (z = .tid) then return out.set! (256+d) .scaledTid
     if op == 19 && w%512 == 255 && y == 0x3f0 && decide (z = .scaledTid) then
       return out.set! (256+d) (.ldsAddr 0)
@@ -305,6 +333,14 @@ def vector (pc : Nat) (f a : File) (w y : Nat) : File := Id.run do
   let mut out := a
   for i in [:n] do out := out.set! (256+d+i) .lost
   out := wideSum f out w y d
+  if w/256 == 0xd10000 && y == 0x1a94080 && decide (reg f 106 = .logTest ∧ reg f 107 = .logTest) then
+    out := out.set! (256+d) .adjustPower
+  if w/256 == 0xd28800 && y < 2^18 &&
+      decide (reg f (y%512) = .denominator ∧ reg f (y/512) = .adjustPower) then
+    out := out.set! (256+d) .raised
+  if w/256 == 0xd10000 && y < 2^18 && decide (reg f (y%512) = .scaledLSE ∧
+      reg f (y/512) = .posInf ∧ reg f 0 = .testZero ∧ reg f 1 = .testZero) then
+    out := out.set! (256+d) .lseValue
   if w/256 == 0xd28c00 && y == 0x100c1 then out := out.set! (256+d) .lowCount
   if w/256 == 0xd28d00 && y%512 == 193 && decide (reg f (y/512) = .lowCount) then
     out := out.set! (256+d) .lane
@@ -371,6 +407,93 @@ def known (f : File) (i : Nat) : Fetch.Word :=
   | .row => .val {low := 1,high := 1}
   | _ => .lost
 
+-- Full EXEC holds on entry to the statistics arm (checked by Exec.Full).
+-- The dense ABI has zero packed layout flags. Use symbolic equal halves
+-- for the all-zero and all-one masks. Keep the row selector separate.
+def maskTag (f : File) (i : Nat) : Tag :=
+  if i == 193 then .ones
+  else if i == 128 then .zero
+  else if i < 127 && decide (reg f i = reg f (i+1)) then reg f i else .lost
+
+def pairTag (a : File) (i : Nat) (x : Tag) := (a.set! i x).set! (i+1) x
+
+def statUpdate (f a : File) (w y : Nat) : File := Id.run do
+  let d := w/65536%128
+  let op := w/65536-d
+  let i := w%256
+  let j := w/256%256
+  let x := reg f i
+  let z := reg f j
+  let u := maskTag f i
+  let v := maskTag f j
+  let b := reg f 254
+  if w/65536 == 0xbf0d && j == 128 && decide (x = .layout) then return a.set! 254 .zero
+  if op == 0x8580 && decide (b = .zero) then return pairTag a d v
+  if op == 0x8500 && decide (b = .zero) then return a.set! d z
+  if op == 0x8880 && j == 193 then
+    if decide (u = .zero) then return pairTag a d .ones
+    if decide (u = .ones) then return pairTag a d .zero
+  if op == 0x8680 then
+    if decide (u = .zero) || decide (v = .zero) then return (pairTag a d .zero).set! 254 .zero
+    if decide (u = .ones) && decide (v = .ones) then return (pairTag a d .ones).set! 254 .one
+    if decide (u = .leaderMask) && decide (v = .legalMask) then return pairTag a d .selected
+  if op == 0xbe80 then
+    if j == 1 then return pairTag a d u
+    if j == 0 then
+      if i == 129 then return a.set! d .one
+      if decide (x = .lengthQ) then return a.set! d x
+    if j == 32 && decide (u = .selected) then return pairTag a 126 .selected
+  if op == 0x9200 then
+    if decide (x = .lengthQ) && decide (z = .head) then return a.set! d .headRows
+    if decide (x = .one) && decide (z = .tile) then return a.set! d .tile
+  if op == 0x8100 && decide (x = .headRows) && decide (z = .zero) then return a.set! d .headRows
+  if op == 0x8180 && decide (x = .lengthQ) && decide (z = .tile) then return a.set! d .remain
+  if w/2^17 == 0x3eca && w%512 == 128 && decide (reg f (256+w/512%256) = .quarter) then
+    return pairTag a 106 .leaderMask
+  if w/256 == 0xd0c400 && y < 2^18 && decide (reg f (y%512) = .remain) && decide (reg f (y/512) = .row) then
+    return pairTag a (w%256) .legalMask
+  if w/256 == 0xd28500 && y < 2^18 && decide (reg f (y%512) = .one) && decide (reg f (y/512) = .row) then
+    return a.set! (256+w%256) .row
+  if op == 0x9000 && j == 159 && (decide (x = .headRows) || decide (x = .tile)) then return a.set! d .zero
+  if op == 0x8e80 && j == 130 && decide (reg f (i+1) = .zero) then
+    if decide (x = .headRows) then return (a.set! d .headBytes).set! (d+1) .zero
+    if decide (x = .tile) then return (a.set! d .tileBytes).set! (d+1) .zero
+    if decide (x = .zero) then return pairTag a d .zero
+  if op == 0x8000 then
+    if decide (x = .lseLo) && decide (z = .zero) then return (a.set! d .firstLo).set! 254 (.carry 0)
+    if decide (x = .firstLo) && decide (z = .headBytes) then return (a.set! d .nextLo).set! 254 (.carry 1)
+    if decide (x = .nextLo) && decide (z = .tileBytes) then return (a.set! d .lastLo).set! 254 (.carry 2)
+  if op == 0x8200 && decide (z = .zero) then
+    if decide (x = .lseHi) && decide (b = .carry 0) then return a.set! d .firstHi
+    if decide (x = .firstHi) && decide (b = .carry 1) then return a.set! d .nextHi
+    if decide (x = .nextHi) && decide (b = .carry 2) then return a.set! d .lastHi
+  let dst := 256+w/2^17%256
+  let src := reg f (w%512)
+  let snd := reg f (256+w/512%256)
+  if w/2^25 == 17 && w%512 == 159 && decide (snd = .row) then return a.set! dst .zero
+  if w/256 == 0xd28f00 && y%512 == 130 && y < 2^18 &&
+      decide (reg f (y/512) = .row) && decide (reg f (y/512+1) = .zero) then
+    return (a.set! (256+w%256) .rowBytes).set! (257+w%256) .zero
+  if w/2^25 == 63 && w/512%256 == 1 && decide (src = .lastHi) then return a.set! dst .lastHi
+  if w/2^25 == 25 && decide (src = .lastLo) && decide (snd = .rowBytes) then
+    return pairTag (a.set! dst .addressLo) 106 (.carry 3)
+  if w/2^25 == 28 && decide (src = .lastHi) && decide (snd = .zero) && decide (maskTag f 106 = .carry 3) then
+    return a.set! dst .addressHi
+  return a
+
+def statBranch (f : File) (w : Nat) : Option Bool := do
+  let mode := w/65536
+  if mode == 0xbf88 && decide (reg f 126 = .selected) && decide (reg f 127 = .selected) then
+    -- Each of four waves has exactly sixteen active lanes (LSE.writers).
+    return false
+  if mode == 0xbf86 then
+    if decide (maskTag f 106 = .ones) then return false
+    if decide (maskTag f 106 = .zero) then return true
+  if mode == 0xbf84 || mode == 0xbf85 then
+    if decide (reg f 254 = .zero) then return mode == 0xbf84
+    if decide (reg f 254 = .one) then return mode == 0xbf85
+  none
+
 def advance (k : Nat) (c : Raw.Code) (p : Dense.Program) (g : Sync.Graph) (s : State) : Option Move := do
   let node ← g[s.pc]?
   let (i,j) ← match node with
@@ -382,6 +505,14 @@ def advance (k : Nat) (c : Raw.Code) (p : Dense.Program) (g : Sync.Graph) (s : S
       (s.pc,reg s.file (256+Raw.snd c s.pc/256%256))::s.log else s.log
   let f ← update s.file (Raw.fst c s.pc) (Raw.snd c s.pc) s.pc
   let w := Raw.fst c s.pc
+  let stat := k == 0 && s.pc >= 801 && s.pc <= 875
+  if stat && s.pc == 875 then
+    let y := Raw.snd c s.pc
+    let a := 256+y%256
+    guard (w == 0xdc708000 && y/65536 == 127 && decide (reg s.file a = .addressLo ∧
+      reg s.file (a+1) = .addressHi ∧ reg s.file 126 = .selected ∧ reg s.file 127 = .selected))
+  let f := if stat && s.pc == 801 then pairTag f 126 .ones else f
+  let f := if stat then statUpdate s.file f w (Raw.snd c s.pc) else f
   let mask := (Dense.clobber w).getD 0
   let (seen,panel) ← Fetch.accept s.fetch k w (Raw.snd c s.pc)
   let (seen,statistic) ← Fetch.observe seen k w (Raw.snd c s.pc)
@@ -410,7 +541,11 @@ def advance (k : Nat) (c : Raw.Code) (p : Dense.Program) (g : Sync.Graph) (s : S
       | .test mode _ => (Dense.condition s.control.wave mode).toOption
       | _ => some false
     return .step ⟨if taken then j else i,t,f,saved,log,sources,fetch⟩
-  | .ok (.fork a b) => return .fork ⟨i,a,f,saved,log,sources,fetch⟩ ⟨j,b,f,saved,log,sources,fetch⟩
+  | .ok (.fork a b) =>
+    if stat then
+      let take ← statBranch s.file w
+      return .step ⟨if take then j else i,if take then b else a,f,saved,log,sources,fetch⟩
+    return .fork ⟨i,a,f,saved,log,sources,fetch⟩ ⟨j,b,f,saved,log,sources,fetch⟩
   | _ => none
 
 def Found (f : File) : Port → Prop
@@ -468,7 +603,8 @@ def seen (k : Nat) (c : Raw.Code) (s : State) (hit : Address.Hit) : Bool :=
 def verify (k : Nat) (c : Raw.Code) (o : Port) (hs : List Address.Hit) (s : State) :=
   match s.saved with
   | none => false
-  | some f => decide (Found f o) && hs.all (seen k c s) && decide (Operands.Complete k s.sources ∧ Fetch.Complete k s.fetch)
+  | some f => (k != 0 || (decide ((875,Tag.lseValue) ∈ s.log) &&
+      s.log.countP (fun (t : Nat × Tag) => t.1 == 875) == 1)) && decide (Found f o) && hs.all (seen k c s) && decide (Operands.Complete k s.sources ∧ Fetch.Complete k s.fetch)
 
 def run (c : Raw.Code) (p : Dense.Program) (g : Sync.Graph) (k : Nat)
     (choices : Nat → Bool) : Nat → State → Option State
@@ -559,7 +695,8 @@ def Reached (c : Raw.Code) (p : Dense.Program) (k : Nat) (g : Sync.Graph)
     (o : Port) (s : Site) (choices : Nat → Bool) (f : File) (hit : Address.Hit) : Prop :=
   ∃ t, run c p g k choices fuel (start k s.x) = some t ∧ t.saved = some f ∧ Found f o ∧
     (hit.pc,expected o s.ver (Raw.fst c hit.pc % 4096 / 16)) ∈ t.log ∧
-    t.log.countP (fun z => z.1 == hit.pc) = 1 ∧ Operands.Complete k t.sources ∧ Fetch.Complete k t.fetch
+    t.log.countP (fun z => z.1 == hit.pc) = 1 ∧ Operands.Complete k t.sources ∧ Fetch.Complete k t.fetch ∧
+    (k = 0 → (875,Tag.lseValue) ∈ t.log ∧ t.log.countP (fun z => z.1 == 875) = 1)
 
 def Bound (c : Raw.Code) (p : Dense.Program) (k : Nat) :=
   ∃ g hs, Sync.graph c = some g ∧ Dense.linked c p = true ∧
@@ -598,11 +735,16 @@ theorem certify {c p k} (ok : accepts c p k = true) (addr : Address.accepts c k 
     | none => simp [saved] at found
     | some f =>
       simp only [saved,Bool.and_eq_true,decide_eq_true_eq,List.all_eq_true] at found
+      have stats : k = 0 → (875,Tag.lseValue) ∈ t.log ∧
+          t.log.countP (fun z => z.1 == 875) = 1 := by
+        intro h
+        have v := found.1.1.1
+        simpa [h] using v
       have tracked := found.1.2 hit m
       simp only [seen,eq,Bool.and_eq_true,decide_eq_true_eq,beq_iff_eq] at tracked
-      refine ⟨f,⟨t,done,saved,found.1.1,by rw [ver]; exact tracked.1,tracked.2,found.2⟩,?_⟩
+      refine ⟨f,⟨t,done,saved,found.1.1.2,by rw [ver]; exact tracked.1,tracked.2,found.2.1,found.2.2,stats⟩,?_⟩
       intro base other mem
-      obtain ⟨live,th⟩ := inputs found.1.1 base s other
+      obtain ⟨live,th⟩ := inputs found.1.1.2 base s other
       exact (each hit m).2 v eq _ _ _ ver l mem live th
 
 end Hcu.Attention.Entry

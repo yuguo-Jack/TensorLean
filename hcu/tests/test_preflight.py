@@ -59,3 +59,21 @@ set_option maxHeartbeats 2000000
 theorem result : (List.range 64).map trace = {rows} := by decide +kernel
 #print axioms result
 """), [])
+
+    def test_lse_producer(self):
+        check_lean("""import Hcu.Check.LSE
+open Hcu.Attention Hcu.Attention.LSE
+theorem result :
+    Active 1 207 ∧ ¬ Active 1 208 ∧ position 1 207 = 127 ∧
+    address (2^32 - 4) 1 1 207 = 2^32 + 1016 ∧
+    Written (2^64 - 1024) 1 (2^64 - 4) ∧
+    Entry.maskTag (Entry.pairTag (Array.replicate 128 .lost) 126 .selected) 126 = .selected ∧
+    Entry.statBranch (Entry.pairTag (Array.replicate 128 .lost) 126 .selected) 0xbf880016 =
+      some false ∧
+    Entry.statBranch (Array.replicate 128 .lost) 0xbf880016 = none := by
+  refine ⟨by unfold Active; decide +kernel, by unfold Active; decide +kernel,
+    by decide +kernel, by decide +kernel, ?_,
+    by decide +kernel, by decide +kernel, by decide +kernel⟩
+  exact covered (r := 127) (by decide) (by decide) (by decide)
+#print axioms result
+""")

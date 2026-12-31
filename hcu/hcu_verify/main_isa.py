@@ -504,6 +504,7 @@ def with_words(root, fixture, *, upstream=False):
         "import Hcu.Check.Exec",
         "import Hcu.Check.Pack",
         "import Hcu.Check.StoreJoin",
+        "import Hcu.Check.LSE",
         "open Hcu.Attention.Dense",
         "open Hcu.Attention",
         "set_option maxRecDepth 65536",
@@ -639,6 +640,23 @@ def with_words(root, fixture, *, upstream=False):
                 [(318, 4), (326, 1 << 32), (1049, 1), (350, 1 << 41), (366, 64 << 32)],
                 [(306, 4), (333, 1 << 32), (800, 1), (409, 1 << 41), (417, 64 << 32)],
             ][ix]
+            if ix == 0:
+                # LSE producer: pointer, flags, row, both log arms, mask,
+                # high carries and the final value and store displacement.
+                edits += [
+                    (11, 8 << 32), (18, 1 << 32), (46, 256), (103, 1),
+                    (717, 1 << 32), (728, 1), (736, 1 << 32), (741, 1),
+                    (752, 1 << 32), (764, 1 << 32), (766, 1), (771, 1 << 32),
+                    (776, 1), (778, 1 << 32), (801, 2), (842, 1),
+                    (851, 1), (852, 1), (853, 1 << 32), (854, 1), (855, 1),
+                    (860, 1), (863, 1), (866, 1), (869, 1 << 32), (871, 1),
+                    (873, 1), (874, 1), (875, 256 << 32), (875, 1),
+                ]
+                # s60 and s61 have the same zero layout bit here. s0 at
+                # 839 is not consumed on the selected dense layout path.
+                for pos in (801, 839):
+                    same = f"(code{i}.set! {pos} (code{i}[{pos}]! ^^^ 1))"
+                    bad.append(f"Entry.accepts {same} dense{ix} {ix}")
             for pos, flip in edits:
                 code = f"(code{i}.set! {pos} (code{i}[{pos}]! ^^^ {flip}))"
                 bad.append(f"!Entry.accepts {code} dense{ix} {ix}")
@@ -671,6 +689,9 @@ def with_words(root, fixture, *, upstream=False):
             terms.append(f"⟨Raw.certify h{i}.1,Sync.certify h{i}.2⟩")
         if i:
             pattern = f"⟨{pattern},h{i}⟩"
+    ids = [sorted(data).index(key) for key in dense_keys]
+    claims.append("LSE.Linked " + " ".join(f"code{i} dense{ix}" for ix, i in enumerate(ids)))
+    terms.append("LSE.link " + " ".join(f"(StoreJoin.combined h{i}.2.2.2.2.1)" for i in ids))
     if upstream:
         for ix, name in enumerate(("Forward", "KeyValue", "Query")):
             i = sorted(data).index(dense_keys[ix])
@@ -729,6 +750,8 @@ def with_words(root, fixture, *, upstream=False):
         panel_negative_checks=12,
         statistic_negative_checks=10,
         buffer_negative_checks=15,
+        lse_negative_checks=30,
+        lse_compatible_changes=2,
         unused_pointer_controls=1,
         dense_statistic_loads=[0, 16, 4],
         dense_direct_panels=[2, 8, 8],
@@ -744,7 +767,7 @@ def with_words(root, fixture, *, upstream=False):
         dense_entry_cuts=[779, 1071, 822],
         dense_mmac_per_active_wave=[64, 256, 192],
         scope="private row boundaries, branch targets, all MMAC sites and projected LDS waits, FMA, EXP2, SUB, MUL and packing words, dense scalar registers, liveness masks, EXEC restoration, entry-to-epilogue symbolic scalar and vector addresses with carry, tile index operations and affine direct A-panel, BUFFER descriptors and per-lane vector offsets, LSE and Delta addresses including ADDC and signed prefetch offsets and operand provenance from the selected global and LDS reads through QK, dP, P, dS and BF16 packing, both 64-wide MMAC passes from zero with forward max support, exchange waits, exp2 rescaling, multiplicity-checked row sums, optional sink arithmetic and guarded normalization or backward scaling, BF16 conversion and store operands",
-        requires="finite paths sharing selected branch decisions for barrier agreement, DTK row split, projected CFG dataflow, dense kernarg fields and initial work-item IDs, ISA transfer rules, global contents, class FIFO completion bounds, barrier visibility and LDS layout, preserved LSE interval; native evaluation trusts compiler and runtime",
+        requires="finite paths sharing selected branch decisions for barrier agreement, DTK row split, projected CFG dataflow, dense kernarg fields and initial work-item IDs, ISA transfer rules, global contents, class FIFO completion bounds, barrier visibility and LDS layout, zero dense layout flags, shared LSE pointer with no intervening writes; native evaluation trusts compiler and runtime",
     )
 
 

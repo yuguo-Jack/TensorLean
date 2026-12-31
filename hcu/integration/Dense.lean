@@ -223,7 +223,7 @@ theorem bind {c p o rs events} (ok : StoreJoin.Checked c p (kind o) rs events)
   intro s choices
   obtain ⟨g,hs,f,stores,hit,r,graph,_,_,_,_,_,_,reach,route,imm,_,_,_,addr⟩ :=
     ok.2.2.2.2 o rfl row head col row.isLt head.isLt col.isLt choices (fun _ => false)
-  obtain ⟨t,run,saved,_,mem,once,ops,fetch⟩ := reach
+  obtain ⟨t,run,saved,_,mem,once,ops,fetch,_⟩ := reach
   rw [imm,Nat.mul_div_cancel_left _ (by decide : 0 < 16)] at mem
   let pc := Entry.firstPC o s.ver s.j+s.b
   refine ⟨g,f,hit,t,History.schedule o pc,graph,run,saved,ops,fetch,
