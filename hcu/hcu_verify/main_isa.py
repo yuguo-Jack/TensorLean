@@ -500,11 +500,13 @@ def chain_source():
     gradient = (root / "ScheduledGradient.lean").read_text(encoding="utf8")
     probability = (root / "QueryProbability.lean").read_text(encoding="utf8")
     kv_probability = (root / "KVProbability.lean").read_text(encoding="utf8")
-    return ("import Hcu.Check.NormalPath\nimport Hcu.Check.KBiasFault\nimport Mathlib.Tactic.Linarith\n"
+    gain = (root / "GainScore.lean").read_text(encoding="utf8")
+    return ("import Hcu.Check.NormalPath\nimport Hcu.Check.KBiasFault\nimport Hcu.Check.Gain\n"
+            "import Mathlib.Analysis.Complex.ExponentialBounds\nimport Mathlib.Tactic.Linarith\n"
             "import Hcu.Check.OutputGrid\nimport Reconstruct.Numerics.StandardModel\n"
             "import Spec.Numerics.FloatFormat\nimport Hcu.Check.CausalTail\n" + fold_source() + "\n"
             + re.sub(r"^import .*?$", "", dot, flags=re.M) + "\n" + chain + "\n" + transfer + "\n" + wide + "\n" + tree + "\n" + handoff
-            + "\n" + word + "\n" + scheduled + "\n" + log_stat + "\n" + gradient + "\n" + probability + "\n" + kv_probability)
+            + "\n" + word + "\n" + scheduled + "\n" + log_stat + "\n" + gradient + "\n" + probability + "\n" + kv_probability + "\n" + gain)
 
 
 def loading(rows, record):
@@ -575,6 +577,7 @@ def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
         "import Hcu.Check.DeltaUse",
         "import Hcu.Check.QBias",
         "import Hcu.Check.KBiasFault",
+        "import Hcu.Check.Gain",
         "import Hcu.Check.StoreJoin",
         "import Hcu.Check.LSE",
         "import Hcu.Check.Wide",
@@ -956,6 +959,15 @@ def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
                     claims.append(f"DeltaUse.Fault {arg}")
                     terms.append(f"DeltaUse.fault huse{i}.2")
                     delta_inputs[key] = (i, arg, workgroup)
+                    gain_args = f"code{i} {label} paths{i} {lane}"
+                    goals.append(f"(Gain.accepts {gain_args} && Gain.mutation {gain_args})")
+                    pattern = f"⟨{pattern},hgain{i}⟩"
+                    gain_fault = f"Gain.fault hgain{i}.1 hm{i}.1 hgain{i}.2"
+                    claims.append(f"Gain.Fault code{i} paths{i} {lane}")
+                    terms.append(gain_fault)
+                    if upstream and dot_root is not None:
+                        claims.append(f"GainScore.Checked code{i} paths{i} {lane}")
+                        terms.append(f"GainScore.certify ({gain_fault})")
                 if key == dkv:
                     kv_code, kv_work = f"code{i}", workgroup
                     goals.append(f"KVStats.accepts code{i}")
@@ -1271,6 +1283,9 @@ def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
                                  every_transposed_half=bool(wide_dot), numerical_bridge=bool(wide_dot and upstream),
                                  wrong_row_mutations=[1212, 1581],
                                  local_bf16_after_redirect=[0, 128] if wide_dot and upstream else None),
+            backward_gain=dict(offset=0xdc, edited_offset=0xd8, dq=[21, 35, 1034, 2924],
+                               kv=[24, 29, 1252, 3153], same_graph=True,
+                               nv_score_bound=bool(upstream and dot_root is not None)),
             kv_statistics=dict(priming_loads=[802, 2710], last_query=128,
                                dot_packets=[1257, 3159], reverse_prefetch=[1387, 3289],
                                skip_on_last=[1379, 3281], trips=[[3, 1], [2, 2]],

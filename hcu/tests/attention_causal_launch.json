@@ -4,6 +4,12 @@
   "lse": 4095,
   "normalization": 3,
   "stat_inputs": 16383,
+  "gain_words": [
+    1040356334,
+    1040356334,
+    1035273459,
+    1035273459
+  ],
   "forward": 255,
   "outputs": 65535,
   "window": 13,

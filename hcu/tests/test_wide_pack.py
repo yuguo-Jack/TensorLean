@@ -4,6 +4,32 @@ from hcu_verify.pipeline import check_lean
 
 
 class WidePackTest(unittest.TestCase):
+    def test_gain_provenance(self):
+        check_lean("""import Hcu.Check.Gain
+open Hcu.Attention Hcu.Attention.Gain
+def c : Raw.Code :=
+  #[Raw.two 0xc0021402 0xdc,Raw.two 0xc00e0b02 0x40,0xbf8cc07f,0xbe862106,
+    0xbed10050,0x7e127050,0xbf810000]
+def g := (Sync.graph c).getD #[]
+def l : Reconverge.Labels := Array.replicate 7 .full
+def r : Route := ⟨0,2,4,5,80,9⟩
+def valid (w : Raw.Code) := group w g (CausalSource.parents g) l 0xdc r
+#guard valid c
+#guard !valid (c.set! 0 (Raw.two 0xc0021402 0xd8))
+#guard !valid (c.set! 0 (Raw.two 0xc0021401 0xdc))
+#guard !valid (c.set! 1 (Raw.two 0xc00e1402 0x40))
+#guard !valid (c.set! 2 0xbf8cc17f)
+#guard !valid (c.set! 3 (0xbe802100+65537*80))
+#guard !valid (c.set! 4 0xbed10051)
+#guard !valid (c.set! 5 0x7e127052)
+#guard !group c g (CausalSource.parents g) (l.set! 5 .free) 0xdc r
+theorem result : batch c 0 2 80 0xdc = true ∧
+    stable c 3 80 = true ∧ stable c 3 7 = false ∧ stable c 3 6 = false ∧
+    stable c 3 126 = false ∧ stable c 3 127 = false ∧
+    linear (g.set! 5 (.edge 1 6)) 2 = false := by decide +kernel
+#print axioms result
+""")
+
     def test_iteration_closure_and_scalar_preservation(self):
         check_lean("""import Hcu.Check.KBiasFault
 open Hcu.Attention

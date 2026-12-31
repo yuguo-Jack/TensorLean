@@ -13,8 +13,17 @@ class MainTests(unittest.TestCase):
         calls = json.loads(DATA.read_bytes())["calls"]
         dense = json.loads(DATA.with_name("attention_launch.json").read_bytes())
         wide = json.loads(DATA.with_name("attention_causal_launch.json").read_bytes())
-        launches(calls, dense, wide)
-        old = {k: v for k, v in wide.items() if k not in ("normalization", "stat_inputs")}
+        self.assertTrue(launches(calls, dense, wide, require_gain=True)["gain_words_observed"])
+        previous = {k: v for k, v in wide.items() if k != "gain_words"}
+        self.assertFalse(launches(calls, dense, previous)["gain_words_observed"])
+        with self.assertRaises(Unsupported):
+            launches(calls, dense, previous, require_gain=True)
+        for i in range(4):
+            bad = copy.deepcopy(wide)
+            bad["gain_words"][i] = wide["gain_words"][(i+2) % 4]
+            with self.assertRaises(Unsupported):
+                launches(calls, dense, bad)
+        old = {k: v for k, v in wide.items() if k not in ("normalization", "stat_inputs", "gain_words")}
         self.assertFalse(launches(calls, dense, old)["statistic_inputs_observed"])
         with self.assertRaises(Unsupported):
             launches(calls, dense, old, require_statistics=True)

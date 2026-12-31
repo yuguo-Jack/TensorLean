@@ -1320,3 +1320,23 @@ $$x_K=B\big(R(R(dP-D)p')\big),\qquad x_V=B(p').$$
 python -m unittest discover -s tests -p test_wide_pack.py -k iteration_closure
 python -m unittest discover -s tests -p test_wide_pack.py -k reverse_lse
 ```
+
+## 反向换底系数来自哪个字段
+
+前向写出的 LSE 用自然对数，反向执行指数的指令以 2 为底。反汇编中的两个相邻 FP32 字容易混淆。D128 启动观察器分别读取两次反向的字段，按 dK/dV、dQ 的顺序记录偏移 0xdc，再按同样顺序记录 0xd8。实机归档为 `[0x3e0293ee, 0x3e0293ee, 0x3db504f3, 0x3db504f3]`，记两个解码值为 $k$ 和 $s$。
+
+| 主核 | 加载 0xdc | lgkmcnt(0) | 复制为寄存器对 | 广播到 VGPR |
+|---|---|---|---|---|
+| dQ | 21，s80 | 35 | 789 或 2679，s81 | 1034 或 2924，v[9:10] |
+| dK/dV | 24，s88 | 29 | 1070 或 2972，s89 | 1252，v[180:181] 或 3153，v[183:184] |
+
+[Gain](Hcu/Check/Gain.lean) 对从入口到等待的每条入边检查顺序，验证基址 s[4:5] 未变，中间加载不会覆盖目标。随后沿控制流图检查所有到达复制、广播和 FMA 的路径。对 `s_or_saveexec_b64` 只保留其目的寄存器对之外的普通 SGPR。加载批次在等待后的可见性、复制、广播和算术指令的局部语义仍是硬件前提。
+
+[GainScore](integration/GainScore.lean) 把 NV FlashAttention-2 的可见分数展开。关闭 softcap 和 ALiBi，参考缩放选为 $s$，$D=\sum_{d=0}^{127}Q_{ihd}K_{jhd}$。若 FMA 的实际分数操作数是 $S$，则
+
+$$|\ln(2)k-s|\le 2.4\times10^{-9},\qquad
+|\ln(2)(Sk)-sD|\le 0.089|S-D|+2.4\times10^{-9}|D|.$$
+
+这是上文概率误差界中分数项的上界。$|S-D|$ 仍需从实际 QK 路径和掩码推导。定理不会把该项设为零。把加载改到 0xd8 并保持控制流不变，检查器拒绝原字段结论，再对新字段证明一遍。给两个程序相同的局部分数 1 和偏置 0，FP32 FMA 原值比修改值大超过 1/64。
+
+公开回归可在 `hcu` 下运行 `python -m unittest discover -s tests -p test_wide_pack.py -k gain_provenance`。启动归档还要通过 `test_main_isa.py` 的 `abi_evidence`。两类检查各自独立，归档验证样本，Lean 定理对满足字段及指令语义条件的轨迹成立。

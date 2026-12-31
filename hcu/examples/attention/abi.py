@@ -191,7 +191,13 @@ def observe(symbols, lib, wide=False):
         print("zero window flags", window, "checked at 0x1d8 in O, dK/dV and dQ")
         print("causal forward flags", forward, "grid from HIP, hidden packet unobserved")
         print("causal output flags", outputs, "O, dK, dV, dQ intervals checked")
-        return rows, [flags, lse, forward, outputs, window, seq, norm, stat_inputs]
+        callback.causal_gain.restype = ctypes.c_uint
+        callback.causal_gain.argtypes = [ctypes.c_uint]
+        gains = [callback.causal_gain(i) for i in range(4)]
+        if gains != [0x3e0293ee, 0x3e0293ee, 0x3db504f3, 0x3db504f3]:
+            raise ValueError("unexpected D128 backward gain or scale")
+        print("observed words", [hex(x) for x in gains])
+        return rows, [flags, lse, forward, outputs, window, seq, norm, stat_inputs, gains]
     info = (ctypes.c_uint * 27)()
     callback.input_layout.argtypes = [ctypes.POINTER(ctypes.c_uint)]
     callback.input_layout.restype = None
@@ -257,7 +263,8 @@ if __name__ == "__main__":
         print("launch observations", rows)
         if args.wide_dot:
             records = dict(key=fixture["calls"][1][1], flags=info[0],
-                           lse=info[1], normalization=info[6], stat_inputs=info[7], forward=info[2], outputs=info[3], window=info[4], sequence=info[5],
+                           lse=info[1], normalization=info[6], stat_inputs=info[7],
+                           gain_words=info[8], forward=info[2], outputs=info[3], window=info[4], sequence=info[5],
                            grid=rows[1][1:4],
                            block=rows[1][4:7], lengths=rows[1][7:9])
         else:

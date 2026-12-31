@@ -110,7 +110,7 @@ def validate(data):
     }
 
 
-def launches(calls, dense_rows, causal, *, require_statistics=False):
+def launches(calls, dense_rows, causal, *, require_statistics=False, require_gain=False):
     """Recheck observed predicates against the archived dispatch identities."""
     grids = ([2, 2, 1], [1, 1, 2], [2, 2, 1], [1, 2, 1])
     inputs = ([1, 0, 256, 0, 1, 15, 15, 15, 0], None,
@@ -129,10 +129,13 @@ def launches(calls, dense_rows, causal, *, require_statistics=False):
     # The first archived launch predates these two measurements. Never
     # infer them from a successful pointer comparison.
     extended = "normalization" in causal or "stat_inputs" in causal
-    if require_statistics or extended:
+    gain = "gain_words" in causal
+    if require_statistics or extended or gain or require_gain:
         layout.update(normalization=3, stat_inputs=0x3fff)
+    if gain or require_gain:
+        layout.update(gain_words=[0x3e0293ee, 0x3e0293ee, 0x3db504f3, 0x3db504f3])
     require(causal == layout, "D128 launch or interval mismatch")
-    return dict(statistic_inputs_observed=extended,
+    return dict(statistic_inputs_observed=extended, gain_words_observed=gain,
                 dense=sha256(encode(dense_rows)).hexdigest(),
                 causal_dot=sha256(encode(causal)).hexdigest())
 
@@ -144,7 +147,7 @@ def verify(target, replay=False):
     stats = validate(data)
     stats["observed_abi"] = launches(
         data["calls"], json.loads(DATA.with_name("attention_launch.json").read_bytes()),
-        json.loads(DATA.with_name("attention_causal_launch.json").read_bytes()), require_statistics=True)
+        json.loads(DATA.with_name("attention_causal_launch.json").read_bytes()), require_statistics=True, require_gain=True)
     files = certificate(data["dots"], data["inputs"])
     files["Main.lean"], main = main_isa.certificate(data)
     files["Synchrony.lean"], control = control_archive.certificate(data)

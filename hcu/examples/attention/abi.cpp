@@ -31,6 +31,7 @@ struct Argument {
 };
 bool invalid_field{};
 unsigned forward_flags{}, zero_window{}, normalization{}, stat_inputs{};
+unsigned gains[4]{};
 
 template <typename T> T read_field(Argument arg, unsigned offset) {
     if (offset > arg.size || sizeof(T) > arg.size-offset) {
@@ -87,6 +88,8 @@ void observe(uint32_t domain, uint32_t id, const void *payload, void *) {
             fields[i][3] = read_field<uint32_t>(arg,0xd4);
         }
         if (i == 2 || i == 3) {
+            gains[i-2] = read_field<uint32_t>(arg,0xdc);
+            gains[i] = read_field<uint32_t>(arg,0xd8);
             unsigned bits = (read_field<uint32_t>(arg,0x60) == 2)
                 | ((fields[i][1] == 0) << 1)
                 | ((fields[i][2] == 256) << 2)
@@ -143,6 +146,7 @@ extern "C" int begin_probe(const char *const *symbols) {
         std::memset(inputs, 0, sizeof(inputs));
         std::memset(fields, 0, sizeof(fields));
         std::memset(statistics, 0, sizeof(statistics));
+        for (auto &word : gains) word = 0;
         count = forward_flags = zero_window = normalization = stat_inputs = 0;
         invalid_field = false;
         ordered = shared_stream = true;
@@ -297,4 +301,9 @@ extern "C" unsigned sequence() {
     bool lse = statistics[0][0] && statistics[0][0] == statistics[2][0] &&
                statistics[0][0] == statistics[3][0];
     return (count == 4) | (ordered << 1) | (shared_stream << 2) | (same << 3) | (lse << 4);
+}
+
+extern "C" unsigned causal_gain(unsigned index) {
+    std::lock_guard<std::mutex> guard(lock);
+    return invalid_field || count != 4 || index >= 4 ? 0 : gains[index];
 }

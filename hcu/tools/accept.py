@@ -166,6 +166,11 @@ def main():
             private = main_isa.with_words(args.attention_isa, fixture, **opts)
             if private != main_isa.with_words(args.attention_isa, fixture, **opts):
                 raise SystemExit("private word replay mismatch")
+            gain = private["store_cells"]["backward_gain"]
+            if not (gain["offset"] == 0xdc and gain["edited_offset"] == 0xd8 and gain["same_graph"]
+                    and gain["nv_score_bound"] == bool(args.upstream and args.dot_root is not None)
+                    and results["attention"]["observed_abi"]["gain_words_observed"]):
+                raise SystemExit("missing backward gain provenance, launch evidence or offset fault")
             if args.upstream and args.dot_root is not None:
                 norm = private["store_cells"]["causal_lse"]["normalization"]
                 fault = norm["offline_edit"]
