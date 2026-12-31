@@ -9,7 +9,7 @@ open Butterfly
 -- operands and resolved branch targets. F32 expression trees and
 -- butterfly operands are extracted independently by the dot verifier.
 inductive Op where
-  | arg | mv | pair | sel | sel2 | shl | shl2 | shr | sign | band | both | either | inv
+  | arg | mv | pair | sel | sel2 | shl | shl2 | shr | sign | band | vor | both | either | inv
   | mul | upper | add | sub | low | high | mad | eq | ne | eq2 | ne2 | le | bit0
   | gt | vle | veq | bz | bnz | vz | ez | save | read | write | kill | skip | halt
   deriving BEq, Repr, Inhabited
@@ -56,7 +56,7 @@ def arg : Nat → Word
 def plus (f : File) (d flag : Nat) (x y : Word) : Option File := do
   match x,y with
   | .lo p u,.num v | .num v,.lo p u =>
-    guard (u+v < 32768)
+    guard (u+v < 2^32)
     return (f.set! d (.lo p (u+v))).set! flag (.carry p u v)
   | .num u,.num v =>
     return (f.set! d (.num ((u+v)%2^32))).set! flag (.num ((u+v)/2^32))
@@ -120,7 +120,7 @@ def alu (f : File) (i : Inst) : Option File := do
     let .num v := b | none
     let f' := put2 f i.aux .lost .lost
     if let .lo p off := get f i.z then
-      guard (get f (i.z+1) == .hi p off && off+u*v < 32768)
+      guard (get f (i.z+1) == .hi p off && off+u*v < 2^32)
       return put2 f' d (.lo p (off+u*v)) (.hi p (off+u*v))
     -- Only the low limb of the high-stride correction is live.
     if u*v == 0 && i.z < 512 then return put2 f' d (get f i.z) .lost

@@ -490,16 +490,18 @@ def chain_source():
     root = DATA.parents[1] / "integration"
     dot = (root / "Dot.lean").read_text(encoding="utf8")
     chain = (root / "Chain.lean").read_text(encoding="utf8")
-    return ("import Hcu.Check.Delta\n" + fold_source() + "\n"
-            + re.sub(r"^import .*?$", "", dot, flags=re.M) + "\n" + chain)
+    wide = (root / "WideDot.lean").read_text(encoding="utf8")
+    return ("import Hcu.Check.Wide\n" + fold_source() + "\n"
+            + re.sub(r"^import .*?$", "", dot, flags=re.M) + "\n" + chain + "\n" + wide)
 
 
-def with_words(root, fixture, *, upstream=False, dot_root=None):
+def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
     """Check the private code in memory only. No vendor words in the archive."""
     from . import control_archive, delta, dense, machine, payload, synchrony
     import os
     import subprocess
 
+    require(not wide_dot or dot_root is not None, "wide dot requires a dot root")
     data = archive()
     require(project(root, fixture) == data, "fresh projection differs")
     pairs = payload.archive()
@@ -513,7 +515,7 @@ def with_words(root, fixture, *, upstream=False, dot_root=None):
         "import Hcu.Check.Pack",
         "import Hcu.Check.StoreJoin",
         "import Hcu.Check.LSE",
-        "import Hcu.Check.Delta",
+        "import Hcu.Check.Wide",
         "open Hcu.Attention.Dense",
         "open Hcu.Attention",
         "set_option maxRecDepth 65536",
@@ -718,6 +720,15 @@ def with_words(root, fixture, *, upstream=False, dot_root=None):
             claims.append(f"Fold.Chain code{f} dense0 dotCode dotPairs code{v} dense1 code{q} dense2")
             terms.append(f"Fold.chain (StoreJoin.combined h{f}.2.2.2.2.1) (Delta.certify hDot.1) "
                          f"(StoreJoin.combined h{v}.2.2.2.2.1) (StoreJoin.combined h{q}.2.2.2.2.1)")
+    if wide_dot:
+        lines.extend(delta.declarations(dot_root, fixture, wide=True))
+        goals.append("((Wide.accepted wideCode && Wide.paired widePairs) && wideNegatives)")
+        pattern = f"⟨{pattern},hWide⟩"
+        claims.extend(["Wide.Checked wideCode widePairs", "wideNegatives = true"])
+        terms.extend(["Wide.certify hWide.1", "hWide.2"])
+        if upstream:
+            claims.append("Wide.Value wideCode widePairs")
+            terms.append("Wide.value (Wide.certify hWide.1)")
     if upstream:
         for ix, name in enumerate(("Forward", "KeyValue", "Query")):
             i = sorted(data).index(dense_keys[ix])
@@ -766,6 +777,13 @@ def with_words(root, fixture, *, upstream=False, dot_root=None):
         closed_instance_axioms=closed,
         synchrony=conditions,
         dense_liveness=list(dense_keys),
+        causal_dot=(dict(code=delta.WIDE, instances=1024, instructions=832,
+                         negative_edits=len(delta.WIDE_EDITS), equivalent_edits=1,
+                         ideal_value=upstream,
+                         requires="DTK text, ABI 129 rows, strides 256/128, padded Delta pitch 256, "
+                                  "null prefix array, unit scale, projected product pairing and "
+                                  "butterflies, zero propagation and ideal real arithmetic")
+                    if wide_dot else None),
         dense_dot=(dict(code=delta.KEY, instances=512, instructions=480,
                         negative_edits=len(delta.EDITS), equivalent_edits=1,
                         ideal_value=upstream,
@@ -810,11 +828,12 @@ def with_words(root, fixture, *, upstream=False, dot_root=None):
 if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("root", type=Path, help="private directory with main-*.asm")
+    cli.add_argument("--wide-dot", action="store_true", help="require the D128 causal dot under --dot-root")
     cli.add_argument("--dot-root", type=Path, help="also bind dense private dot-*.asm and Delta consumers")
     cli.add_argument("--upstream", action="store_true", help="bind FA2 value bounds after tools/integrate.py")
     args = cli.parse_args()
     fixture = json.loads(DATA.with_name("attention.json").read_bytes())
-    private = with_words(args.root, fixture, upstream=args.upstream, dot_root=args.dot_root)
+    private = with_words(args.root, fixture, upstream=args.upstream, dot_root=args.dot_root, wide_dot=args.wide_dot)
     print(
         "critical guards",
         sum(len(r["guards"]) for r in private.pop("synchrony").values()),

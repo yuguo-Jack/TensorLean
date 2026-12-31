@@ -126,7 +126,7 @@ def evidence(kernel):
     if kernel == "flash_bwd_dot_do_o_kernel":
         return (
             "Dot",
-            "FA2 密集点积的访存、归约和两处反向消费，三个变体的局部配对",
+            "FA2 D64 联合，D128 长度 129 有效行与填充写，三个变体的局部配对",
             "其他变体的寻址、动态掩码与浮点误差",
         )
     if kernel in {"FlashAttnFwdCombine", "FlashAttentionForwardCombine"}:
@@ -297,11 +297,35 @@ def obligation(record, name):
                 target=target, witness=path)
 
 
+def fa2_specialization(root, kernel):
+    """A PTX bundle contains several entries. Bind the symbol used by Lean."""
+    source = root / "Internal/Structural/Structural.lean"
+    with source.open(encoding="utf8") as stream:
+        (symbol,) = re.findall(r"^open (_Z\S+)$", stream.read(8192), re.M)
+    if kernel + "I" not in symbol or "bfloat16_t" not in symbol:
+        raise ValueError(f"unexpected FA2 symbol in {source}")
+    ptx = root / "kernel.ptx"
+    if ptx.exists() and not re.search(
+        r"\.entry\s+" + re.escape(symbol) + r"\s*\(", ptx.read_text(encoding="utf8")
+    ):
+        raise ValueError(f"unbound FA2 entry in {source}")
+    (shape,) = re.findall(r"Flash_(?:bwd|fwd)_kernel_traitsI((?:Li\d+E){4,})", symbol)
+    dim, m, n, warps, *others = map(int, re.findall(r"Li(\d+)E", shape))
+    data = dict(symbol=symbol, dimension=dim, dtype="bf16", block_m=m, block_n=n,
+                warps=warps, other_int_params=others)
+    if kernel == "flash_bwd_dot_do_o_kernel":
+        (flag,) = re.findall(r"dot_do_o_kernelILb([01])E", symbol)
+        data["clear_dq"] = flag == "1"
+    return data
+
+
 def classify(record):
     root = (REPO / record["path"]).parent
     if record["kernel"] in BF16 and record["kind"] == "Goal":
         text = (root / "Internal/Structural/Structural.lean").read_text(encoding="utf8")
         (record["mode"],) = set(re.findall(r"\.(normal|mGrouped\w+)\b", text))
+    if record["family"] == "FA2" and record["kind"] == "Goal":
+        record["fa2"] = fa2_specialization(root, record["kernel"])
     record["has_ptx"] = (root / "kernel.ptx").is_file()
     record["obligations"] = [obligation(record, name) for name in record["exports"]]
     if len(set(record["exports"])) != len(record["exports"]):
@@ -338,6 +362,15 @@ def cases(records):
         "本仓 masked 整核执行只能直接对照两个 BF16 反例入口。"
         "FP8、FP4、TF32 及其他库没有仅凭名称被排除。",
     ]
+    specializations = [r["fa2"] for r in entries if "fa2" in r]
+    clear = collections.Counter(s["clear_dq"] for s in specializations if "clear_dq" in s)
+    if (len(specializations) != 54 or {s["dimension"] for s in specializations} != {128}
+            or clear != {False: 4, True: 4}):
+        raise ValueError("FA2 specialization inventory changed")
+    lines += ["", "FA2 54 个 Goal 均为 BF16、头维 128。按 Structural 实际引用的符号核对，"
+              "表中 M×N 来自对应 kernel_traits。8 个行点积入口按是否清零 dQ 累加区分为 4+4。"
+              "头维 128 的 [gfx938 行点积](integration/WideDot.lean) 对照长度 129 的有效行数学值和填充写范围，"
+              "不替代任意长度或清零义务。头维 64 的[联合证明](integration/Chain.lean)独立列示。"]
     for kind in ("BugDisproof", "Goal"):
         lines += ["", "## " + kind, "", "| 上游特化 | 正向导出 | 反例、范围及证据 |",
                   "|---|---|---|"]
@@ -349,6 +382,11 @@ def cases(records):
             positive, notes = [], []
             if r.get("mode"):
                 notes.append("待补 " + r["mode"])
+            if "fa2" in r:
+                cfg = r["fa2"]
+                notes.append(f'BF16 D{cfg["dimension"]}，M×N={cfg["block_m"]}×{cfg["block_n"]}')
+                if "clear_dq" in cfg:
+                    notes.append("另需清零 dQ" if cfg["clear_dq"] else "无清零 dQ 要求")
             if not r["has_ptx"]:
                 notes.append("上游无 kernel.ptx，保留声明")
             for o in r["obligations"]:

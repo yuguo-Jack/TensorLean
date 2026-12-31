@@ -102,7 +102,7 @@ def main():
         chain_source(),
         ["Hcu.Attention." + name for name in (
             "equivalent", "empty", "backward", "queryKey",
-            "Fold.forward", "Fold.keyValue", "Fold.query", "Fold.chain", "Delta.value",
+            "Fold.forward", "Fold.keyValue", "Fold.query", "Fold.chain", "Delta.value", "Wide.value",
         )] + ["Hcu.Butterfly.dot", "Hcu.Butterfly.fromLoads"],
         specs,
     )
