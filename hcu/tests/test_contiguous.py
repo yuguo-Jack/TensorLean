@@ -67,6 +67,38 @@ theorem result :
 #print axioms _root_.result
 """)
 
+    def test_register_schedule(self):
+        emitted = contiguous.source([])
+        for term in ("GridRegs.Delivered", "GridFold.Audited", "GridRegs.WrongBank",
+                     "GridRegs.rejects", "GridRegs.aliasWitness"):
+            self.assertIn(term, emitted)
+        check_lean("""import Hcu.Check.GridFold
+open Hcu.Contiguous Hcu.Contiguous.Port Hcu.Contiguous.GridLDS
+open Hcu.Contiguous.GridRegs Hcu.Contiguous.GridFold
+theorem result :
+    (macAt early,selB early,bAt 1 1) = (107,196,95) ∧
+    event 95 = .load 1 1 ∧ loadTouches (word (event 95)) 196 = false ∧
+    loadTouches (word (event 95) ^^^ 2^44) 196 = true ∧
+    event 106 = .lg ∧ event 171 = .vm ∧ event 172 = .ds 1 0 0 ∧
+    update 0 (event 107) = some 2 ∧ update 4 (event 107) = none ∧
+    count 127 (size 64) = 256 ∧ count 0 (macAt early) = 2 ∧
+    count 0 (macAt early+1) = 3 ∧
+    (∀ clk : Completion 3, Visible clk 107 17 1) ∧
+    ¬Run 127 2 (fun _ (v w : Nat) => w = v+1) 0 7 := by
+  refine ⟨by decide,by decide,by decide,by decide,by decide,by decide,by decide,
+    by decide,by decide,by decide,by decide,by decide,?_,?_⟩
+  · intro clk
+    exact visibleB (g:=0) (h:=1) (s:=1) (j:=0) clk (by decide) (by decide) (by decide) (by decide)
+  intro path
+  obtain ⟨v,base,last,step⟩ := chain (by decide) path
+  have exactCount (k : Nat) (hk : k ≤ 8) : v k = k := by
+    induction k with
+    | zero => exact base
+    | succ k ih => rw [step k (by omega),ih (by omega)]
+  exact (by decide : (8:Nat) ≠ 7) ((exactCount 8 (by decide)).symm.trans last)
+#print axioms _root_.result
+""")
+
     def test_feed(self):
         self.assertEqual(len(set(contiguous.FEED_EDITS)), 46)
         check_lean("""import Hcu.Check.Feed

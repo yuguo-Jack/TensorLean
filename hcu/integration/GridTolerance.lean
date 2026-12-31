@@ -288,9 +288,12 @@ theorem inhabitedRun (f : ℕ → ℝ) :
 -- value, rather than the zero selected for a padded row.
 def Stored (code : Attention.Raw.Code) (g : Attention.Sync.Graph) (ext : Bool)
     (m i j : Nat) (rows : Nat → Nat) (f : ℕ → ℝ) (y : ℝ) :=
-  ∃ p c u, GridScale.factors code g ext m i j rows (fun _ _ => (1:ℝ)) (fun _ => 1) 0 = some p ∧
-    0 ≤ u ∧ u ≤ 1/2^18 ∧ Alignment.Run f c 256 u ∧
-    (let v := (p.1*p.2)*c 256
+  ∃ p last u, GridScale.factors code g ext m i j rows (fun _ _ => (1:ℝ)) (fun _ => 1) 0 = some p ∧
+    0 ≤ u ∧ u ≤ 1/2^18 ∧
+    GridFold.Run (Interior.source (i%256) (j%256)) 64
+      (fun k a b => ∃ z, Alignment.Half f (2*k) u a z ∧ Alignment.Half f (2*k+1) u z b)
+      0 last ∧
+    (let v := (p.1*p.2)*last
      |y-v| ≤ rel16 * |v| + floor16)
 
 def UnitScales (code : Attention.Raw.Code) (g : Attention.Sync.Graph) :=
@@ -308,13 +311,20 @@ theorem unitScales {code g} (ok : GridScale.Certified code) (hg : Entry.graph co
   obtain ⟨_,_,_,_,_,_,_,_,values⟩ := scale
   have pair := values ℝ (fun _ _ => 1) (fun _ => 1) 0
   rw [ite_eq_right active] at pair
+  have hr : Interior.source (i%256) (j%256) < 128 :=
+    (Interior.onto _ _ (by omega : i%256 < 256) (by omega : j%256 < 256)).2.1
   constructor
-  · rintro ⟨p,c,u,fetch,pos,lim,run,cast⟩
+  · rintro ⟨p,last,u,fetch,pos,lim,run,cast⟩
     rw [pair] at fetch
     cases fetch
-    exact ⟨c,u,pos,lim,run,by simpa only [one_mul] using cast⟩
+    obtain ⟨c,init,stop,steps⟩ := GridFold.chain hr run
+    refine ⟨c,u,pos,lim,⟨init,steps⟩,?_⟩
+    change c 256 = last at stop
+    rw [stop]
+    simpa only [one_mul] using cast
   · rintro ⟨c,u,pos,lim,run,cast⟩
-    exact ⟨_,c,u,pair,pos,lim,run,by simpa only [one_mul] using cast⟩
+    exact ⟨_,c 256,u,pair,pos,lim,GridFold.run hr ⟨c,run.1,rfl,run.2⟩,
+      by simpa only [one_mul] using cast⟩
 
 def AcceptedReads (code : Attention.Raw.Code) (g : Attention.Sync.Graph) :=
   ∀ m, m ∈ [1,8,11] → ∀ ext (rows : Nat → Nat) (a : TensorIn m) (i : Fin (256*m))

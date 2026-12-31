@@ -201,16 +201,12 @@ theorem dot (d : Data) (n t r : Nat) :
 def dsPC (cohort page h a : Nat) :=
   702 + 363*cohort + 181*page + 84*h + a + (if h = 1 ∧ a ≥ 8 then 4 else 0)
 
-def dsWord (page h a : Nat) :=
-  let v := if a%2 = 0 then 242 else if h = 0 then 244 else 249
-  two (0xd9fe0000 + page*32768 + a/2*4096 + a%2*512 + h*64)
-      (16777216*(128+4*a)+v)
+abbrev dsWord := Port.aWord
 
 def macPC (cohort page h j : Nat) :=
   719 + 364*cohort + 181*page + 93*h + j + (if j = 0 then 0 else 1)
 
-def bWord (page s : Nat) :=
-  two 0xe05c3000 (0x800cc0e8 + 4096*page + 1026*s)
+abbrev bWord := Port.bWord
 
 def pk (d a b : Nat) := two (0xd3954000 + d) (256+a + 512*(256+b))
 
