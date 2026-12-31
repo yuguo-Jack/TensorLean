@@ -11,6 +11,9 @@ namespace {
 std::string wanted[4];
 std::mutex lock;
 unsigned observed[4][12]{};
+unsigned count{};
+hipStream_t first_stream{};
+bool ordered{}, shared_stream{};
 struct Tensor {
     uint64_t ptr, row, head;
 };
@@ -18,7 +21,7 @@ Tensor outputs[4]{};
 Tensor inputs[4][4]{};
 unsigned fields[4][4]{};
 uint64_t statistics[4][2]{};
-unsigned dot_abi{};
+unsigned dot_abi{}, dot_width{}, dot_pitch{};
 
 template <typename T> T read_field(const void *arg, unsigned offset) {
     T value;
@@ -40,6 +43,10 @@ void observe(uint32_t domain, uint32_t id, const void *payload, void *) {
         const auto b = launch.dimBlocks;
         std::lock_guard<std::mutex> guard(lock);
         auto *row = observed[i];
+        if (count == 0) first_stream = launch.stream;
+        ordered &= count == i;
+        shared_stream &= first_stream == launch.stream;
+        ++count;
         ++row[0];
         row[1] = g.x; row[2] = g.y; row[3] = g.z;
         row[4] = b.x; row[5] = b.y; row[6] = b.z;
@@ -68,11 +75,11 @@ void observe(uint32_t domain, uint32_t id, const void *payload, void *) {
             inputs[1][0] = tensor(0x280, 0x2c0, 0x2c8);
             inputs[1][1] = tensor(0x70, 0x88, 0x90);
             statistics[1][1] = read_field<uint64_t>(arg,0x318);
+            dot_width = read_field<uint32_t>(arg,0x238);
+            dot_pitch = read_field<uint32_t>(arg,0xc4);
             dot_abi = (read_field<uint64_t>(arg,0x128)==0)
                     | ((read_field<uint32_t>(arg,0x228)==0)<<1)
-                    | ((read_field<uint32_t>(arg,0x238)==64)<<2)
-                    | ((read_field<uint32_t>(arg,0x1c4)==0x3f800000u)<<3)
-                    | ((read_field<uint32_t>(arg,0xc4)==128)<<4);
+                    | ((read_field<uint32_t>(arg,0x1c4)==0x3f800000u)<<3);
         }
         if (i == 0) outputs[0] = tensor(0x70, 0x88, 0x90);
         if (i == 2) {
@@ -92,7 +99,9 @@ extern "C" int begin_probe(const char *const *symbols) {
         std::memset(inputs, 0, sizeof(inputs));
         std::memset(fields, 0, sizeof(fields));
         std::memset(statistics, 0, sizeof(statistics));
-        dot_abi = 0;
+        count = 0;
+        ordered = shared_stream = true;
+        dot_abi = dot_width = dot_pitch = 0;
         for (unsigned i = 0; i < 4; i++) wanted[i] = symbols[i];
     }
     return roctracer_enable_op_callback(ACTIVITY_DOMAIN_HIP_API,
@@ -160,21 +169,38 @@ extern "C" unsigned output_layout() {
 }
 
 // Return only predicates, never addresses. These observations narrow the
-// launch assumptions for the single dense instance of the dot proof.
-extern "C" unsigned dot_layout() {
+// launch assumptions for the two BF16 instances of the dot proof.
+static unsigned check_dot(unsigned width, unsigned pitch, unsigned input_bytes) {
     std::lock_guard<std::mutex> guard(lock);
-    auto flags = dot_abi;
+    auto flags = dot_abi | ((dot_width==width)<<2) | ((dot_pitch==pitch)<<4);
     const auto delta = statistics[1][1];
-    if (delta && delta == statistics[2][1] && delta == statistics[3][1]) flags |= 32;
+    if (delta && delta % 16 == 0 && delta <= UINT64_MAX - 8*pitch &&
+        delta == statistics[2][1] && delta == statistics[3][1]) flags |= 32;
     if (inputs[1][1].ptr && inputs[1][1].ptr == outputs[0].ptr) flags |= 64;
     if (inputs[1][0].ptr && inputs[1][0].ptr == inputs[2][3].ptr &&
         inputs[1][0].ptr == inputs[3][3].ptr) flags |= 128;
     for (unsigned j = 0; j < 2; ++j) {
         const auto &t = inputs[1][j];
-        if (t.row == 128 && t.head == 64) flags |= 256u << j;
-        if (t.ptr && t.ptr % 16 == 0 && t.ptr <= UINT64_MAX-32768 &&
-            (delta < t.ptr ? t.ptr-delta >= 1024 : delta-t.ptr >= 32768))
+        if (t.row == 2*width && t.head == width) flags |= 256u << j;
+        if (t.ptr && t.ptr % 16 == 0 && t.ptr <= UINT64_MAX-input_bytes &&
+            (delta < t.ptr ? t.ptr-delta >= 8*pitch : delta-t.ptr >= input_bytes))
             flags |= 1024u << j;
     }
     return flags;
+}
+
+extern "C" unsigned dot_layout() { return check_dot(64, 128, 32768); }
+extern "C" unsigned causal_dot_layout() { return check_dot(128, 256, 66048); }
+
+// Compare only the four selected launches. The stream handle never
+// leaves the callback library. Unrelated work is outside this check.
+extern "C" unsigned sequence() {
+    std::lock_guard<std::mutex> guard(lock);
+    bool same = true;
+    for (unsigned j=0; j<3; ++j)
+        same &= inputs[0][j].ptr && inputs[0][j].ptr == inputs[2][j].ptr &&
+                inputs[0][j].ptr == inputs[3][j].ptr;
+    bool lse = statistics[0][0] && statistics[0][0] == statistics[2][0] &&
+               statistics[0][0] == statistics[3][0];
+    return (count == 4) | (ordered << 1) | (shared_stream << 2) | (same << 3) | (lse << 4);
 }

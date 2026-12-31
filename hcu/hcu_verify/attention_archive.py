@@ -110,11 +110,33 @@ def validate(data):
     }
 
 
+def launches(calls, dense_rows, causal):
+    """Recheck observed predicates against the archived dispatch identities."""
+    grids = ([2, 2, 1], [1, 1, 2], [2, 2, 1], [1, 2, 1])
+    inputs = ([1, 0, 256, 0, 1, 15, 15, 15, 0], None,
+              [1, 0, 128, 0, 15, 31, 31, 31, 31],
+              [1, 0, 128, 0, 15, 15, 15, 15, 15])
+    expected = {}
+    for key, grid, flags in zip(calls[0], grids, inputs, strict=True):
+        row = dict(grid=grid, block=[256, 1, 1], lengths=[128, 128], null=[1, 1, 1])
+        if flags is not None:
+            row["inputs"] = flags
+        expected[key] = row
+    require(dense_rows == expected, "D64 launch mismatch")
+    require(causal == dict(key=calls[1][1], flags=0xfff, grid=[2, 1, 2],
+                           block=[256, 1, 1], lengths=[129, 129]), "D128 dot launch mismatch")
+    return dict(dense=sha256(encode(dense_rows)).hexdigest(),
+                causal_dot=sha256(encode(causal)).hexdigest())
+
+
 def verify(target, replay=False):
     raw = DATA.read_bytes()
     require(sha256(raw).hexdigest() == DIGEST, "attention fixture changed")
     data = json.loads(raw)
     stats = validate(data)
+    stats["observed_abi"] = launches(
+        data["calls"], json.loads(DATA.with_name("attention_launch.json").read_bytes()),
+        json.loads(DATA.with_name("attention_causal_launch.json").read_bytes()))
     files = certificate(data["dots"], data["inputs"])
     files["Main.lean"], main = main_isa.certificate(data)
     files["Synchrony.lean"], control = control_archive.certificate(data)

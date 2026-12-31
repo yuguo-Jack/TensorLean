@@ -8,6 +8,20 @@ from hcu_verify.pipeline import check_lean
 
 
 class MainTests(unittest.TestCase):
+    def test_abi_evidence(self):
+        from hcu_verify.attention_archive import DATA, launches
+        calls = json.loads(DATA.read_bytes())["calls"]
+        dense = json.loads(DATA.with_name("attention_launch.json").read_bytes())
+        wide = json.loads(DATA.with_name("attention_causal_launch.json").read_bytes())
+        launches(calls, dense, wide)
+        for key, value in [("flags", 0xffe), ("grid", [1, 1, 2]), ("lengths", [128, 129]),
+                           ("block", [128, 1, 1]), ("key", calls[0][1])]:
+            with self.assertRaises(Unsupported):
+                launches(calls, dense, {**wide, key: value})
+        dense[calls[0][3]]["inputs"][4] ^= 8
+        with self.assertRaises(Unsupported):
+            launches(calls, dense, wide)
+
     def test_shapes(self):
         raw = isa.archive()
         data = json.loads(isa.DATA.with_name("attention.json").read_bytes())

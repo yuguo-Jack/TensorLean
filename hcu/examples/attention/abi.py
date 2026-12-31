@@ -66,14 +66,24 @@ def descriptors(blob):
     return out
 
 
-def metadata(fixture):
+# Several symbols in the pinned extension have identical instruction
+# bytes. Bind the exact launch names of the profiled causal case as well.
+CAUSAL_NAMES = (
+    "b6c1f432c9aa30d2069dbe439eca4a982fb65e2b7bd49d91c0e555f7df58b3d9",
+    "a90448ff2d513cead3c945c212fa7aa7a3109455f8384d8c623a39f77f0423f8",
+    "8027d821acc17bd801617c8630aea99fa59f56c9391e6f7651d96c905307f747",
+    "97fb59639ba830f147dfa1140c427b8132064e8307f804201d610529905e726c",
+)
+
+
+def metadata(fixture, wide=False):
     d = distribution("flash_attn")
     (lib,) = [
         Path(d.locate_file(x))
         for x in d.files
         if x.name.startswith("flash_attn_2_cuda.") and x.suffix == ".so"
     ]
-    keys = fixture["calls"][0]
+    keys = fixture["calls"][int(wide)]
     wanted = {}
     with lib.open("rb") as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as data:
         if sha256(data).hexdigest() != fixture["extension"]:
@@ -88,14 +98,25 @@ def metadata(fixture):
                 digest = sha256(names[key][1]).hexdigest()
                 if digest not in keys:
                     continue
+                if wide and sha256(key.encode()).hexdigest() != CAUSAL_NAMES[keys.index(digest)]:
+                    continue
                 # DTK AMDHSAKernelDescriptor.h: 6 user SGPRs, XYZ enabled,
                 # private segment + kernarg pointers, no preload.
                 if desc.get(key) != (names[key][0], 0x38C, 0x9, 0):
                     raise ValueError("wrong kernel descriptor or entry address")
                 size = 640 if digest == keys[0] else 816
+                args = [{".offset": 0, ".size": size, ".value_kind": "by_value"}]
+                if wide and digest == keys[0]:
+                    for name, base, width in [("block_count", 640, 4), ("group_size", 652, 2),
+                                              ("remainder", 658, 2), ("global_offset", 680, 8)]:
+                        for j, axis in enumerate("xyz"):
+                            args.append({".offset": base+j*width, ".size": width,
+                                         ".value_kind": f"hidden_{name}_{axis}"})
+                    args += [{".offset": 704, ".size": 2, ".value_kind": "hidden_grid_dims"},
+                             {".offset": 760, ".size": 4, ".value_kind": "hidden_dynamic_lds_size"}]
+                    size = 896
                 if (
-                    entry[".args"]
-                    != [{".offset": 0, ".size": size, ".value_kind": "by_value"}]
+                    entry[".args"] != args
                     or entry[".kernarg_segment_size"] != size
                     or entry[".wavefront_size"] != 64
                 ):
@@ -108,7 +129,7 @@ def metadata(fixture):
     return [wanted[k].encode() for k in keys]
 
 
-def observe(symbols, lib):
+def observe(symbols, lib, wide=False):
     import probe
 
     callback = ctypes.CDLL(str(lib.resolve(strict=True)))
@@ -120,13 +141,27 @@ def observe(symbols, lib):
     if callback.begin_probe(names):
         raise RuntimeError("cannot start launch observer")
     try:
-        result = probe.run("dense", [128], [128], 2, 2, 64, False)
+        result = (probe.run("causal", [129], [129], 2, 2, 128, True) if wide else
+                  probe.run("dense", [128], [128], 2, 2, 64, False))
         probe.torch.cuda.synchronize()
     finally:
         if callback.end_probe(out):
             raise RuntimeError("cannot finish launch observer")
     if any(r["violations"] for r in result["checks"].values()):
         raise ValueError("numeric mismatch")
+    callback.sequence.restype = ctypes.c_uint
+    seq = callback.sequence()
+    if seq != 31:
+        raise ValueError(f"unexpected order/stream/QKV/LSE flags {seq:02x}")
+    print("matched launch order, stream handle, QKV and LSE identity")
+    if wide:
+        callback.causal_dot_layout.restype = ctypes.c_uint
+        flags = callback.causal_dot_layout()
+        rows = [list(out[12*i:12*i+12]) for i in range(4)]
+        if flags != 0xfff or any(row[0] != 1 for row in rows) or rows[1][1:9] != [
+                2, 1, 2, 256, 1, 1, 129, 129]:
+            raise ValueError(f"unexpected D128 dot flags {flags:03x} or launch {rows}")
+        return rows, [flags]
     info = (ctypes.c_uint * 27)()
     callback.input_layout.argtypes = [ctypes.POINTER(ctypes.c_uint)]
     callback.input_layout.restype = None
@@ -170,6 +205,7 @@ def validate(rows, keys):
 
 if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("--wide-dot", action="store_true", help="observe the 129-row causal case")
     cli.add_argument("--metadata-only", action="store_true")
     cli.add_argument("--library", type=Path)
     cli.add_argument("--out", type=Path)
@@ -177,21 +213,25 @@ if __name__ == "__main__":
     fixture = json.loads(
         (Path(__file__).resolve().parents[2] / "tests/attention.json").read_bytes()
     )
-    names = metadata(fixture)
+    names = metadata(fixture, args.wide_dot)
     if args.metadata_only:
         print(
-            "dense module metadata matches: forward 640, dot/dK-dV/dQ 816 bytes, wave64"
+            f"module metadata matches: forward {896 if args.wide_dot else 640}, dot/dK-dV/dQ 816 bytes, wave64"
         )
     else:
         if not os.environ.get("HIP_VISIBLE_DEVICES", "").isdigit():
             cli.error("require a single pre-checked idle device")
         if not args.library or not args.out:
             cli.error("--library and --out are required")
-        rows, info = observe(names, args.library)
-        print("dense launch observations", rows)
-        records = validate(rows, fixture["calls"][0])
-        for idx, j in enumerate((0, 2, 3)):
-            records[fixture["calls"][0][j]]["inputs"] = info[idx * 9 : idx * 9 + 9]
+        rows, info = observe(names, args.library, args.wide_dot)
+        print("launch observations", rows)
+        if args.wide_dot:
+            records = dict(key=fixture["calls"][1][1], flags=info[0], grid=rows[1][1:4],
+                           block=rows[1][4:7], lengths=rows[1][7:9])
+        else:
+            records = validate(rows, fixture["calls"][0])
+            for idx, j in enumerate((0, 2, 3)):
+                records[fixture["calls"][0][j]]["inputs"] = info[idx * 9 : idx * 9 + 9]
         with args.out.open("x") as stream:
             json.dump(records, stream, indent=2)
             stream.write("\n")

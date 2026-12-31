@@ -490,9 +490,10 @@ def chain_source():
     root = DATA.parents[1] / "integration"
     dot = (root / "Dot.lean").read_text(encoding="utf8")
     chain = (root / "Chain.lean").read_text(encoding="utf8")
+    transfer = (root / "Transfer.lean").read_text(encoding="utf8")
     wide = (root / "WideDot.lean").read_text(encoding="utf8")
     return ("import Hcu.Check.Wide\n" + fold_source() + "\n"
-            + re.sub(r"^import .*?$", "", dot, flags=re.M) + "\n" + chain + "\n" + wide)
+            + re.sub(r"^import .*?$", "", dot, flags=re.M) + "\n" + chain + "\n" + transfer + "\n" + wide)
 
 
 def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
@@ -717,6 +718,9 @@ def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
             claims.append("Delta.Value dotCode dotPairs")
             terms.append("Delta.value (Delta.certify hDot.1)")
             f, v, q = ids
+            claims.append(f"Fold.Transfer code{f} dense0 dotCode dotPairs")
+            terms.append(f"Fold.transfer (Fold.forward (StoreJoin.combined h{f}.2.2.2.2.1)) "
+                         "(Delta.certify hDot.1)")
             claims.append(f"Fold.Chain code{f} dense0 dotCode dotPairs code{v} dense1 code{q} dense2")
             terms.append(f"Fold.chain (StoreJoin.combined h{f}.2.2.2.2.1) (Delta.certify hDot.1) "
                          f"(StoreJoin.combined h{v}.2.2.2.2.1) (StoreJoin.combined h{q}.2.2.2.2.1)")
@@ -810,11 +814,13 @@ def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
         dense_buffer_per_active_wave=[12, 24, 16],
         accumulator_halves=2 * sum(map(len, pairs.values())),
         dense_fa2_bounds=upstream,
+        dense_delta_to_ds=upstream and dot_root is not None,
         dense_fa2_conditions=(
             "finite real observation of each dynamic MMAC, rescale and store; "
             "predicted bounds require per-slot operand, MMAC, shift and cast limits; "
             "single split, nonzero gradient scale, no dQ cap; "
-            + ("four-kernel ideal chain requires nonempty rows; hardware LSE/Delta errors remain local obligations"
+            + ("four-kernel ideal chain requires nonempty rows; Delta-to-dS transfer requires dense "
+               "forward slot budgets, local lane and butterfly errors, P/dP and dS formation errors"
                if dot_root is not None else "reference LSE and Delta are inputs")
             if upstream else None
         ),

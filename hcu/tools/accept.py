@@ -163,6 +163,9 @@ def main():
     if args.attention:
         sources.extend(ROOT / "examples/protocol" / name
                        for name in ("check.py", "dense_check.py", "dense.hip", "dense.sh"))
+        sources.extend(ROOT / "examples/attention" / name for name in ("abi.cpp", "abi.py"))
+        sources.extend(ROOT / "tests" / name for name in
+                       ("attention_launch.json", "attention_causal_launch.json"))
         sources.extend(ROOT / "tests/dense-stream" / name
                        for name in ("hip.asm", "gfx938.hex", "run.txt"))
     if args.contiguous is not None:

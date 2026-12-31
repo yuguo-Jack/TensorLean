@@ -295,7 +295,7 @@ python -m hcu_verify.dot replay hygon_tmp/fa1 hygon_tmp/fa1/linked
 python -m hcu_verify.attention_archive export hygon_tmp/fa1/public.json --from-run hygon_tmp/fa1
 ```
 
-同时提供 `--dot-root` 和 `--upstream` 时，额外执行[四核联合定理](integration/Chain.lean)。`--dot-root` 指向 `dot-*.asm` 所在目录，可与主核目录不同。省略它就不会检查 Δ 的实际生产者。`--wide-dot` 还要求同一目录包含头维 128、长度 129 的 BF16 行点积反汇编，用来检查有效行与填充写。新增的 `dot_layout` 回调要求 O、dO、Δ 跨核指针一致、点积比例为 1 且布局正确。原始启动记录未包含这组新断言的结果，复测时需要重新编译观察器。
+同时提供 `--dot-root` 和 `--upstream` 时，额外执行[四核联合定理](integration/Chain.lean)。`--dot-root` 指向 `dot-*.asm` 所在目录，可与主核目录不同。省略它就不会检查 Δ 的实际生产者。`--wide-dot` 还要求同一目录包含头维 128、长度 129 的 BF16 行点积反汇编，用来检查有效行与填充写。新增的 `dot_layout` 回调要求 O、dO、Δ 跨核指针一致、点积比例为 1 且布局正确。密集用例已再次上卡通过 12 项检查。复测时需要重新编译观察器。
 
 使用 `--attention-isa` 时还会在内存里把完整的指令字交给 Lean 核对，两次计算必须一致。原始汇编不会写入验收目录。记录中 `private` 标明该步骤额外的编译器信任。去掉该选项并使用 `--attention` 即只运行可公开重放的部分。
 
@@ -320,3 +320,15 @@ python tools/accept.py --deepgemm --contiguous contiguous.co
 ```
 
 省略 `--asm` 时使用[行宽位图](tests/contiguous.widths)，位 1 表示第 i 行占两个 DWORD，最低位在前。CO、位图均校验 SHA-256。统一验收对这份 CO 独立重放两次，范围见[验证状态](STATUS.md#连续分组的内块控制流)。
+
+### 因果行点积的实机启动检查
+
+用上述 `abi.cpp` 重新编译观察器。先在无卡模式核对 896 字节的前向参数段和三个 816 字节的反向参数段。确认所选卡空闲后，再运行第二条。若有同机器字的别名，必须匹配实际启动符号的摘要。
+
+```sh
+HIP_VISIBLE_DEVICES=-1 python -B examples/attention/abi.py --metadata-only --wide-dot
+HIP_VISIBLE_DEVICES=${IDLE_DEVICE:?} python -B examples/attention/abi.py --wide-dot --library hygon_tmp/fa1/observe.so --out hygon_tmp/fa1/causal-launch.json
+cmp tests/attention_causal_launch.json hygon_tmp/fa1/causal-launch.json
+```
+
+[设备记录](tests/attention_causal_launch.json) 的网格为 2×1×2，块为 256×1×1。12 项标志覆盖点积比例、参数、地址范围、跨核 O/dO/Δ 对应关系、行跨度 256 和头跨度 128。两个 66,048 字节的输入区间均与 2,048 字节的 Δ 区间分离。O、dQ、dK 和 dV 各 33,024 个元素，本次运行均在脚本的回归阈值内。另加的 `sequence` 检查四个选定符号的提交顺序、流句柄和 Q/K/V、LSE 地址是否相同。它的结果只在终端报告，旧记录没有保存这些条件。它不能证明异步执行完成或者中间没有其他写入。

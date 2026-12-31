@@ -19,7 +19,7 @@
 
 [复现入口](README.md)覆盖三个受限程序、公开 DeepGEMM 两种内核、实机 FlashAttention 和布局、同步探针。先区分三类结论。实测记录只说明特定二进制和输入的表现。公开 DeepGEMM 的九次启动分别用 Python 和 Lean 执行所有工作组。Lean 自行译码 ELF 指令字，执行后才与外部任务表比对。只有完成了某一层的证明才在该层记为通过。
 
-离线运行 `python tools/accept.py --deepgemm --attention`，准备好上游后可加 `--upstream`。已通过 79 个测试方法和 copy33、pingpong、tile、deepgemm、dispatch、attention 的独立重放。故障注入与指令变体不重复计入。离线只需受版本控制的输入。全新 Git 归档和完整工作树均已复验。上游检查额外构建适配定理，本次核对 56 条 `#print axioms` 回执，依赖只含 `propext`、`Classical.choice`、`Quot.sound` 的子集。
+离线运行 `python tools/accept.py --deepgemm --attention`，准备好上游后可加 `--upstream`。已通过 copy33、pingpong、tile、deepgemm、dispatch、attention 的独立重放。故障注入与指令变体不重复计入。离线只需受版本控制的输入。全新 Git 归档和完整工作树均已复验。上游检查额外构建适配定理，本次核对 56 条 `#print axioms` 回执，依赖只含 `propext`、`Classical.choice`、`Quot.sound` 的子集。
 
 原仓 `lean/`、`specs/` 的默认 `lake build` 在本机通过，分别完成 4,019 和 2,690 个构建任务。`proofs/tools/verify.py` 的静态检查通过。另重编译了 FA2.flash_bwd_dot_do_o_kernel.d091f5de45.Goal。尚未逐一重编译全部上游证明。[PARITY.md](PARITY.md) 将 36 类入口逐一关联到相关定理。关联可以只复用数学等式，表格末列列出仍缺的 HCU 证据。不能按这 36 类计算整核通过率。
 
@@ -446,7 +446,7 @@ $$a=\rho+(1+\rho)10u,\qquad r=a+a(1+a),\qquad b=t+(1+a)t.$$
 3. [Delta.value](integration/Dot.lean) 将原始乘积配对按列号映射到 8 个线程各 8 个槽位，按 XOR 4、2、1 归约，证明理想值 $\Delta_{ih}=\sum_d dO_{ihd}O_{ihd}$。每组首线程在第 406、430、455、478 条写入。每个反向读取的 Δ 字都追溯到一次写回，和同一主核的 LSE 读取共用同一条入口轨迹。
 4. 两个反向主核在上游规格中使用上述 O、LSE 和 Δ。联合定理同时携带四个输出的指令历史、写地址与条件误差界。真实二进制的回放还拒绝 24 个错误投影，并接受不改变有效掩码的第 192 条阈值变化。公开测试 `python -m unittest tests.test_delta` 只复查可公开的指令位置、配对和边界。
 
-通用定理仅依赖 propext、Classical.choice、Quot.sound。闭合实例另信任 native_decide。点积投影仍信任 DTK 文本解码与 Python 对浮点配对和交换的提取。数值证明采用理想中间量，真实设备的点积舍入、近似函数、BF16 及 MMAC 局部误差不能从该等式自动消除。跨核要求流顺序、无外部改写、参数和指针吻合。新增 `dot_layout` 已在 DTK 容器编译，早先四核启动记录未采集全部新增字段，等待空卡复测。
+通用定理仅依赖 propext、Classical.choice、Quot.sound。闭合实例另信任 native_decide。点积投影仍信任 DTK 文本解码与 Python 对浮点配对和交换的提取。数值证明采用理想中间量，真实设备的点积舍入、近似函数、BF16 及 MMAC 局部误差不能从该等式自动消除。跨核要求流顺序、无外部改写、参数和指针吻合。在 gfx938 上复测 `dot_layout`，12 项均通过，四个张量各 16,384 项无超阈值。启动记录与原文件逐字节相同。
 
 ## 头维 128 的 BF16 行点积
 
@@ -480,3 +480,16 @@ python -m examples.mmac.halves --middle mid.raw --second-input high.bin
 HIP_VISIBLE_DEVICES="${DEVICE:?}" hygon_tmp/arith/probe high.bin split.raw
 python -m examples.mmac.halves --middle mid.raw --read split.raw
 ```
+
+## 从前向写回误差推到反向 dS
+
+[Transfer.lean](integration/Transfer.lean) 在 D64 的同一组实码上增加 `Fold.transfer`。取前向对应行和列的实际累加顺序，由上一层局部界推得写回误差 $|\widehat O_d-O_d|\le B_d$。对每个 lane，把实测或给定的局部乘加误差上界记为 $b_0$。三轮交换按实码的 4、2、1 顺序进行。令 $T_k(x)_i=x_i+x_{i\oplus k}$，每轮加法误差的界为 $b_k$，则
+
+$$E_\Delta=\sum_{d=0}^{63}|dO_d| B_d+
+\big[T_1\big(T_2(T_4(b_0)+b_4)+b_2\big)+b_1\big]_0.$$
+
+Lean 对实际选定的配对列表重新实例化点积定理，输入是前向已写回的那行。由三次逐 lane 三角不等式推出 $|\widehat\Delta-\Delta|\le E_\Delta$。再取 $v=dO\cdot V_j$，$p=P_{ij}$，概率和内积的局部误差界为 $e_p,e_v$，形成未缩放乘积的误差为 $e_l$。未缩放 dS 的界为
+
+$$|p|(e_v+E_\Delta)+e_p|\widehat v-\widehat\Delta|+e_l.$$
+
+最终和上游梯度比较时还要乘以分数导数的绝对值。这里使用实数缩放，硬件乘法和转换误差仍需另计。没有假设最终 Δ 或 dS 已经满足目标容差。dO 以输入张量值为准，概率误差仍含 LSE、掩码和指数近似，局部误差不是通过参考运行自动测得。实例检查在同时传入 `--dot-root`、`--attention-isa` 和 `--upstream` 时执行。
