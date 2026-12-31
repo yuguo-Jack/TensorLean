@@ -311,10 +311,13 @@ def obligation(record, name):
         evidence = {
             "DRF": ("Hcu/Check/Dispatch.lean", "raceFree", "全块网格短写不相交，缺输入及工作区间隔"),
             "DLF": ("Hcu/Check/Contiguous.lean", "certify", "固定深度范围的分阶段进展，依赖退休条件"),
-            "Structural": ("Hcu/Check/Feed.lean", "refineTile", "符号寻址、K 置换和寄存器对应，缺分派指令细化"),
+            "Structural": ("Hcu/Check/GridEntry.lean", "cell", "三种形状从入口到读写与物理 K 对应，缺一般启动域"),
             "Concrete": ("Hcu/Check/Dispatch.lean", "covers", "全块网格字节覆盖，缺完整访存日志"),
             "Numerics": ("integration/Contiguous.lean", lemma, "单位缩放的精确值条件，缺浮点误差界"),
         }
+        if case["groups"] == 4:
+            evidence["Numerics"] = ("integration/GridTolerance.lean", "within",
+                                    "活跃行在局部误差条件下满足两份规格的容差，缺硬件界及填充行")
         path, theorem, note = evidence[role]
         if f"theorem {theorem} " not in (HCU / path).read_text(encoding="utf8"):
             raise ValueError(theorem)
@@ -403,6 +406,7 @@ def cases(records):
         "设备数值见[偏移探针](tests/offsets.txt)，对应[复验方法](STATUS.md#偏移与分派反例)。",
         "",
         "上游六个 BF16 Goal 均为 N=K=4096。各链接是部分证据。[SM90 与 SM100 的实数规格对照](integration/Contiguous.lean)采用单位缩放和精确整数输入。"
+        "四专家连续分组有[入口到退出](Hcu/Check/GridEntry.lean)和[活跃行条件容差](integration/GridTolerance.lean)的额外证据。"
         "两个掩码反例使用独立的整核执行。连续分组的[控制流切片](Hcu/Check/Contiguous.lean)、[输入与点积](Hcu/Check/Feed.lean)及[内块写回](Hcu/Check/Interior.lean)仍依赖 M0 轮转、分派和数值前提。"
         "FP8、FP4、TF32 及其他库没有仅凭名称被排除。",
     ]
@@ -426,8 +430,9 @@ def cases(records):
             positive, notes = [], []
             if r.get("mode"):
                 f = r["bf16"]
-                notes.append(f"{r['mode']}，N=K=4096，G={f['groups']}。{f['condition']}。"
-                             "缺物理分派细化、尾块与浮点容差")
+                gap = ("三种启动投影与活跃行条件容差，缺硬件界、填充和尾块"
+                       if f["groups"] == 4 else "缺普通核物理分派、尾块与浮点容差")
+                notes.append(f"{r['mode']}，N=K=4096，G={f['groups']}。{f['condition']}。{gap}")
             if "fa2" in r:
                 cfg = r["fa2"]
                 notes.append(f'BF16 D{cfg["dimension"]}，M×N={cfg["block_m"]}×{cfg["block_n"]}')

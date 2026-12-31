@@ -26,6 +26,8 @@ def main():
             "Mathlib.Analysis.Calculus.Deriv.Inv",
             "Mathlib.Tactic.FieldSimp",
             "Mathlib.Tactic.Ring",
+            "Mathlib.Tactic.Linarith",
+            "Mathlib.Tactic.Positivity",
             "Mathlib.Data.Rat.Floor",
             "Reconstruct.Numerics.Fold",
             "Reconstruct.Numerics.StandardModel",
@@ -168,10 +170,13 @@ def main():
         ],
         specs,
     )
+    from hcu_verify import contiguous
+
     elaborate(
-        (HCU / "integration/Contiguous.lean").read_text(encoding="utf8"),
+        contiguous.bridge(),
         ["Hcu.Contiguous.NV." + n for n in
-         ("joined", "checked", "comparison", "ordinary", "grouped", "preconditions", "padding")],
+         ("joined", "checked", "comparison", "ordinary", "grouped", "preconditions", "padding")]
+        + ["Hcu.Contiguous.Budget." + n for n in ("scaled", "within", "certify")],
         specs,
     )
     masked = (HCU / "integration/Masked.lean").read_text(encoding="utf8")

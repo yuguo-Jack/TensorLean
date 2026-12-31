@@ -79,6 +79,19 @@ def split(image, asm=None):
     return rows[:2634]
 
 
+def bridge():
+    """Elaborate the adapters in specs with the audited MMAC model."""
+    root = machine.ROOT / "integration"
+    grid = (root / "Contiguous.lean").read_text(encoding="utf8")
+    model = (root / "Accumulation.lean").read_text(encoding="utf8")
+    numeric = (root / "GridTolerance.lean").read_text(encoding="utf8")
+    marker = "-- Insert the audited real and grid definitions here."
+    require(numeric.count(marker) == 1 and grid.count("noncomputable section") == 1,
+            "missing contiguous integration marker")
+    model = re.sub(r"^#print axioms .*?$", "", model, flags=re.M)
+    return numeric.replace(marker, grid.replace("noncomputable section", model + "\nnoncomputable section"))
+
+
 def source(rows, upstream=False):
     checks = []
     for pc, flip in EDITS:
@@ -94,14 +107,14 @@ def source(rows, upstream=False):
     proof = "theorem sound (ok : verify = true) : Claims"
     close = "theorem result : Claims := sound (by native_decide)"
     if upstream:
-        adapter = (machine.ROOT / "integration/Contiguous.lean").read_text(encoding="utf8")
+        adapter = bridge()
         header = re.sub(r"^#print axioms .*?$", "", adapter, flags=re.M)
         proof = "theorem proveTile (ok : verify = true) : Claims"
         close = "theorem result : ComparedTile := sound (by native_decide)"
-    bind = """def ComparedTile := Claims ∧ NV.ComparedGrid code
+    bind = """def ComparedTile := Claims ∧ Budget.Tolerated code
 theorem sound (yes : verify = true) : ComparedTile :=
   let h := proveTile yes
-  ⟨h,NV.joined h.2.2.1⟩
+  ⟨h,Budget.certify h.2.2.1⟩
 """ if upstream else ""
     return f"""{header}
 open Hcu.Contiguous
@@ -135,6 +148,10 @@ def verify(image, asm=None, upstream=False):
     require(proc.returncode == 0, "contiguous proof failed: " + (proc.stdout + proc.stderr)[:800])
     clean, closed = machine.dependencies(proc.stdout)
     return dict(nv_bf16_contract=upstream, image=IMAGE, widths=WIDTHS, source=sha256(proof.encode()).hexdigest(),
+                scaled_tolerance=(dict(relative="88/1000", floor="2^-126", align_max="2^-18",
+                                       requires="matching active expert, unit scales, both MMAC halves "
+                                                "satisfy Alignment.Run, finite BF16 store bound")
+                                  if upstream else None),
                 soundness_axioms=clean, closed_instance_axioms=closed,
                 tile=[256, 256, 64], waves=12, depths=64, negative_edits=len(EDITS) + len(TAIL_EDITS) + len(FEED_EDITS) + len(GRID_EDITS) + len(ENTRY_EDITS),
                 entry=dict(m=[256, 2048, 2816], n=4096, k=4096, modes=2, experts=4, wave_runs=30720,

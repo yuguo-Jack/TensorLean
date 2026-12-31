@@ -98,7 +98,11 @@ theorem result :
     def test_entry(self):
         self.assertEqual(len(set(contiguous.ENTRY_EDITS)), 47)
         self.assertIn("Entry.Whole code", contiguous.source([]))
-        self.assertIn("NV.joined", contiguous.source([], True))
+        src = contiguous.source([], True)
+        self.assertIn("Budget.certify", src)
+        self.assertIn("NV.joined", src)
+        self.assertIn("Alignment.trace", src)
+        self.assertIn("GemmIn.abs", src)
         check_lean("""import Hcu.Check.GridEntry
 open Hcu.Contiguous.Entry
 open Hcu.Attention.Raw
