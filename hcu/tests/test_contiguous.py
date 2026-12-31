@@ -30,6 +30,46 @@ theorem result :
 #print axioms _root_.result
 """)
 
+    def test_conversion_trace(self):
+        src = contiguous.source([])
+        for name in ("Trace", "WrongTie", "check", "flipped"):
+            self.assertIn("CastReplay." + name, src)
+        check_lean("""import Hcu.Check.CastReplay
+open Hcu.Contiguous.CastReplay Hcu.Attention.Raw
+theorem result :
+    decode (two 0x7ff802ff 32767) = some (.mov 252 32767) ∧
+    decode (two 0xd0480062 0x00020100) = some (.unordered 0 0) ∧
+    decode (two 0xd1c800fd 0x02052100) = some (.bfe 253 0 16 1) ∧
+    decode (two 0xd1ff00fd 0x07f3fb00) = some (.add3 253 0 253 252) ∧
+    decode (two 0xd1000000 0x018bf7fd) = some (.choose 0 253 251) ∧
+    decode 0x20000090 = some (.shr 0 0 16) ∧
+    decode (two 0xd1000000 0x018ff7fd) = none ∧
+    decode (two 0xd1c800fd 0x0a052100) = none ∧
+    decode (two 0x20000090 0) = none ∧ decode 0xd1ff00fd = none ∧
+    convert 0x7fc10001 = 0x7fff ∧ convert 0x7f800000 = 0x7f80 ∧
+    convert 0x80000000 = 0x8000 ∧ convert 0xff800001 = 0x7fff := by decide +kernel
+#print axioms _root_.result
+""")
+
+    def test_short_in_flight(self):
+        self.assertIn("WriteQueue.Certified code", contiguous.source([]))
+        check_lean("""import Hcu.Check.WriteQueue
+open Hcu.Contiguous.WriteQueue
+def s : State 1 Nat := init 1 (fun i => i)
+def j : Job 1 := (0,0,0)
+def k : Job 1 := (1,0,1)
+def inFlight := start (start s j 2 (8,9)) k 4 (6,7)
+def last := commit inFlight k 4 (6,7)
+theorem result :
+    peek inFlight.mem 2 = (2,3) ∧ peek inFlight.mem 4 = (4,5) ∧
+    peek last.mem 2 = (2,3) ∧ peek last.mem 4 = (6,7) ∧
+    peek (commit last j 2 (8,9)).mem 2 = (8,9) ∧
+    peek (commit last j 2 (8,9)).mem 4 = (6,7) ∧
+    peek (put (put s.mem 2 (8,9)) 3 (6,7)) 2 = (8,6) ∧
+    peek (put (put s.mem 3 (6,7)) 2 (8,9)) 2 = (8,9) := by decide +kernel
+#print axioms _root_.result
+""")
+
     def test_writeback(self):
         src = contiguous.source([])
         for term in ("GridWrite.Certified", "GridWrite.Aliased", "GridWrite.check", "GridWrite.changed"):
@@ -258,6 +298,10 @@ theorem result :
         self.assertEqual(contiguous.routing(rows)["conflicting_rows"], [37])
         src = contiguous.source([], True, rows)
         self.assertIn("Budget.Audit code groups conflicts blocks", src)
+        self.assertIn("GridBytes.AuditBytes code groups conflicts blocks", src)
+        self.assertIn("GridBytes.audited bytes", src)
+        self.assertIn("RunsToEnd l a", src)
+        self.assertIn("CastReplay.Emits c r w z", src)
         self.assertIn("Budget.audited reads written yes.2", src)
         self.assertIn("def conflicts : List Nat := [37]", src)
         self.assertIn("def groups : Array Nat := #[3, 4294967295, 3", src)

@@ -90,7 +90,10 @@ def bridge():
     require(numeric.count(marker) == 1 and grid.count("noncomputable section") == 1,
             "missing contiguous integration marker")
     model = re.sub(r"^#print axioms .*?$", "", model, flags=re.M)
-    return numeric.replace(marker, grid.replace("noncomputable section", model + "\nnoncomputable section"))
+    shared = (root / "Cast.lean").read_text(encoding="utf8")
+    output = (root / "GridBytes.lean").read_text(encoding="utf8")
+    checked = numeric.replace(marker, grid.replace("noncomputable section", model + "\nnoncomputable section"))
+    return "\n".join((checked, shared, output))
 
 
 def routing(layout):
@@ -132,7 +135,7 @@ def source(rows, upstream=False, layout=None):
     checks.append("GridRegs.rejects code")
     checks.append("GridBuffer.extra code")
     checks.append("GridProducer.controls code")
-    header = "import Hcu.Check.GridWrite"
+    header = "import Hcu.Check.WriteQueue\nimport Hcu.Check.CastReplay"
     proof = "theorem sound (ok : core = true) : Claims"
     close = "theorem result : Claims := sound (by native_decide)"
     if upstream:
@@ -149,14 +152,17 @@ def source(rows, upstream=False, layout=None):
                  f"def blocks : Nat := {len(layout)//256}\n")
         test = " && NV.audit groups conflicts blocks"
         claim = " ∧ NV.Audited code groups conflicts blocks ∧ Budget.Audit code groups conflicts blocks"
+        claim += " ∧ GridBytes.AuditBytes code groups conflicts blocks"
         term = ",NV.audited (NV.routing h.2.2.1) yes.2,Budget.audited reads written yes.2"
-    bind = f"""def ComparedTile := Claims ∧ Budget.Tolerated code ∧ Budget.Disagreement code ∧ Budget.ReadResult code ∧ Budget.GridResult code ∧ NV.Routing code{claim}
+        term += ",GridBytes.audited bytes (Budget.audited reads written yes.2) yes.2"
+    bind = f"""def ComparedTile := Claims ∧ Budget.Tolerated code ∧ Budget.Disagreement code ∧ Budget.ReadResult code ∧ Budget.GridResult code ∧ GridBytes.Certified code ∧ NV.Routing code{claim}
 theorem sound (yes : verify = true) : ComparedTile := by
   {"rw [verify,Bool.and_eq_true] at yes" if layout is not None else ""}
   let h := proveTile {"yes.1" if layout is not None else "yes"}
   have reads := Budget.readResult h.2.2.1 h.2.2.2.2.2.1 h.2.2.2.2.2.2.1
   have written := Budget.gridResult reads h.2.2.2.2.2.2.2.1 h.2.2.2.2.2.1
-  exact ⟨h,Budget.certify h.2.2.1,Budget.disagree h.2.2.1,reads,written,NV.routing h.2.2.1{term}⟩
+  have bytes := GridBytes.certify reads written h.2.2.2.2.2.1 h.2.2.2.2.2.2.2.2.1
+  exact ⟨h,Budget.certify h.2.2.1,Budget.disagree h.2.2.1,reads,written,bytes,NV.routing h.2.2.1{term}⟩
 """ if upstream else ""
     return f"""{header}
 open Hcu.Contiguous
@@ -164,9 +170,9 @@ set_option maxRecDepth 32768
 set_option maxHeartbeats 8000000
 def code : Hcu.Attention.Raw.Code := #{rows}
 def negatives := {" && ".join(checks)}
-{extra}def core := Dispatch.guards code && Feed.check code && Interior.check code && ((List.range 64).all fun j => accepted code (j+1)) && (Entry.check code && GridScale.check code && (GridScale.separated && negatives && (GridRegs.aliasCheck code && GridBuffer.check code && (GridBuffer.negative code && GridProducer.check code && (GridProducer.hazard code && GridWrite.check code && GridWrite.changed code)))))
+{extra}def core := Dispatch.guards code && Feed.check code && Interior.check code && ((List.range 64).all fun j => accepted code (j+1)) && (Entry.check code && GridScale.check code && (GridScale.separated && negatives && (GridRegs.aliasCheck code && GridBuffer.check code && (GridBuffer.negative code && GridProducer.check code && (GridProducer.hazard code && GridWrite.check code && (GridWrite.changed code && CastReplay.check code && CastReplay.flipped code))))))
 def verify := core{test}
-def Claims := Interior.Stores code ∧ (∀ n, 0 < n → n ≤ 64 → Dispatch.Grid code n) ∧ Entry.Whole code ∧ Entry.Reading code ∧ GridMemory.Supplied code ∧ GridScale.Certified code ∧ GridProducer.Supplied code ∧ GridWrite.Certified code ∧ GridWrite.Aliased code ∧ GridProducer.Mapped code ∧ GridProducer.Altered code ∧ GridBuffer.Core code ∧ GridBuffer.Supplied code ∧ GridBuffer.Edited code ∧ (∀ n, 0 < n → n ≤ 64 → GridBuffer.Ordered code n ∧ GridBuffer.AtIssue code n) ∧ GridScale.Observed code ∧ (∀ n, 0 < n → n ≤ 64 → GridLDS.Certified code n) ∧ GridLDS.Delivery code ∧ (∀ n, 0 < n → n ≤ 64 → GridFold.Audited code n) ∧ GridRegs.Delivered code ∧ GridRegs.WrongBank code ∧ Entry.FirstLane ∧ negatives = true
+def Claims := Interior.Stores code ∧ (∀ n, 0 < n → n ≤ 64 → Dispatch.Grid code n) ∧ Entry.Whole code ∧ Entry.Reading code ∧ GridMemory.Supplied code ∧ GridScale.Certified code ∧ GridProducer.Supplied code ∧ GridWrite.Certified code ∧ CastReplay.Trace code ∧ CastReplay.WrongTie code ∧ GridWrite.Aliased code ∧ GridProducer.Mapped code ∧ GridProducer.Altered code ∧ GridBuffer.Core code ∧ GridBuffer.Supplied code ∧ GridBuffer.Edited code ∧ (∀ n, 0 < n → n ≤ 64 → GridBuffer.Ordered code n ∧ GridBuffer.AtIssue code n) ∧ GridScale.Observed code ∧ (∀ n, 0 < n → n ≤ 64 → GridLDS.Certified code n) ∧ GridLDS.Delivery code ∧ (∀ n, 0 < n → n ≤ 64 → GridFold.Audited code n) ∧ GridRegs.Delivered code ∧ GridRegs.WrongBank code ∧ Entry.FirstLane ∧ WriteQueue.Certified code ∧ negatives = true
 {proof} := by
   simp only [core,Bool.and_eq_true,List.all_eq_true,List.mem_range] at ok
   have grid (n : Nat) (lo : 0 < n) (hi : n ≤ 64) : Dispatch.Grid code n := by
@@ -179,9 +185,11 @@ def Claims := Interior.Stores code ∧ (∀ n, 0 < n → n ≤ 64 → Dispatch.G
   have aligned := (grid 64 (by decide) (by decide)).2.1.2.2.1
   have loads := GridBuffer.full ok.2.2.2.1.2 aligned (Entry.reading whole)
   have packets := GridProducer.mapped ok.2.2.2.2.1.2 aligned (Entry.reading whole)
+  have writes := GridWrite.certify ok.2.2.2.2.2.1.2 (Entry.reading whole)
+  have tail := ok.2.2.2.2.2.2
   exact ⟨Interior.stores ok.1.1.2,grid,whole,Entry.reading whole,stream,scales,
     GridProducer.supplied (Entry.reading whole) loads packets,
-    GridWrite.certify ok.2.2.2.2.2.1.2 (Entry.reading whole),GridWrite.aliased ok.2.2.2.2.2.2,
+    writes,CastReplay.trace tail.1.2,CastReplay.wrongTie tail.1.2 tail.2,GridWrite.aliased tail.1.1,
     packets,GridProducer.altered ok.2.2.2.2.2.1.1,
     loads,GridBuffer.supplied (Entry.reading whole) loads,GridBuffer.edited ok.2.2.2.2.1.1,
     fun n lo hi => ⟨GridBuffer.ordered (grid n lo hi).2.1.1,GridBuffer.atIssue (grid n lo hi).2.1.1⟩,
@@ -190,7 +198,7 @@ def Claims := Interior.Stores code ∧ (∀ n, 0 < n → n ≤ 64 → Dispatch.G
     GridLDS.delivery (Entry.reading whole),
     fun n lo hi => GridFold.audit (grid n lo hi).2.1.1,
     GridRegs.deliver (Entry.reading whole),GridRegs.aliasWitness ok.2.2.2.1.1,
-    Entry.sufficient,ok.2.2.1.2⟩
+    Entry.sufficient,WriteQueue.certify writes,ok.2.2.1.2⟩
 {bind}#print axioms sound
 {close}
 #print axioms result
@@ -210,6 +218,13 @@ def verify(image, asm=None, upstream=False, layout=None):
     clean, closed = machine.dependencies(proc.stdout)
     return dict(nv_bf16_contract=upstream, image=IMAGE, widths=WIDTHS, source=sha256(proof.encode()).hexdigest(),
                 routing=audit,
+                conversion=dict(start=1699, end_inclusive=2340, registers=128,
+                                tie_edit=dict(pc=1700, before=32767, after=32768,
+                                              fp32="3f808000", original="3f80", edited="3f81")),
+                write_queue=dict(per_block=65536, bytes_per_request=2,
+                                 steps_upper_bound_per_256_rows=2097152,
+                                 frame="pending, retired and outside D, arbitrary issue and retire order",
+                                 confluence="for identical per-request data", byte_refinement=upstream),
                 layout_tolerance=(dict(
                     failing_elements=len(audit["conflicting_rows"])*4096,
                     active_elements=(len(layout)-layout.count(-1))*4096,
@@ -217,8 +232,10 @@ def verify(image, asm=None, upstream=False, layout=None):
                     relative="88/1000", absolute="2^-126", local_u_max="2^-18",
                     padded_abs_max="2^-134", padded_zero_if_bf16=True,
                     reference="per-row tag 4096*(1+expert), not an NV Pre check",
-                    scope="one nonempty set of shared output images, same verdict on every image, "
-                          "conditional MMAC and BF16 bounds, diagnostic inputs only")
+                    finite_queue=dict(exists_for_every_initial_memory=True, padded_exact_zero=True,
+                                      requests=len(layout)*4096, diagnostic_only=True,
+                                      requires="8+8 MMAC error relation, finite representable scaled FP32 and finite BF16"),
+                    scope="all completed diagnostic runs with a common byte memory, conditional MMAC model")
                     if layout is not None else None),
                 active_switch=(dict(
                     status="refuted_in_projection", alignment=128, first_row=128,

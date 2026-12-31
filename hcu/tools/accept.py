@@ -131,6 +131,10 @@ def main():
             if (counts["failing_elements"], counts["active_elements"], counts["padded_elements"]) != (
                     128*4096, 256*4096, 0):
                 raise SystemExit("incorrect conditional diagnostic footprint")
+            byte_run = counts["finite_queue"]
+            if not (byte_run["requests"] == 256*4096 and byte_run["exists_for_every_initial_memory"]
+                    and byte_run["padded_exact_zero"] and results["contiguous"]["write_queue"]["byte_refinement"]):
+                raise SystemExit("missing diagnostic byte-memory proof")
             print("REFUTED in projection: W16A16 switch at row 128", report["first"])
     if args.attention:
         from examples.attention.exchange import archived as exchange

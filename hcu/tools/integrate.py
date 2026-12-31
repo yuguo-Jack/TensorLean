@@ -176,7 +176,9 @@ def main():
         contiguous.bridge(),
         ["Hcu.Contiguous.NV." + n for n in
          ("joined", "checked", "comparison", "ordinary", "grouped", "preconditions", "padding", "switchCase", "routing", "audited")]
-        + ["Hcu.Contiguous.Budget." + n for n in ("scaled", "within", "certify", "disagree", "readResult", "padding", "quantizedZero", "gridResult", "audited")],
+        + ["Hcu.Contiguous.Budget." + n for n in ("scaled", "within", "certify", "disagree", "readResult", "padding", "quantizedZero", "gridResult", "audited")]
+        + ["Hcu.Masked.Packet.storedBound"]
+        + ["Hcu.Contiguous.GridBytes." + n for n in ("completed", "supplied", "exactZero", "certify", "audited")],
         specs,
     )
     masked = (HCU / "integration/Masked.lean").read_text(encoding="utf8")
@@ -204,7 +206,7 @@ def main():
     if packet.count(marker) != 1:
         raise RuntimeError("missing packet integration marker")
     elaborate(
-        packet.replace(marker, numeric),
+        packet.replace(marker, numeric + "\n" + (HCU / "integration/Cast.lean").read_text(encoding="utf8")),
         [
             "Hcu.Accumulation." + n
             for n in ("rounded", "groupedError", "traceError", "lostBit", "distinguish", "Alignment.witness", "Alignment.trace")
