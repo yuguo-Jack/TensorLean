@@ -14,6 +14,12 @@ class IndexProbe(unittest.TestCase):
             with self.assertRaises(ValueError):
                 probe.inspect_text(damaged)
 
+    def test_device_archive(self):
+        r = probe.archive(Path(__file__).parent)
+        self.assertEqual((r["cases"], r["observed_words"], r["observed_zero"]),
+                         (36, 294912, 114560))
+        self.assertEqual(r["text"], probe.TEXT)
+
     def test_synthetic_log_validation(self):
         # A parser fixture only. These lines are not recorded device data.
         rows = ["arch=gfx938 threads=512 wave=64 bound=512"]

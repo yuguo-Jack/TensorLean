@@ -113,10 +113,12 @@ def main():
         call(sys.executable, "-X", "utf8", "tools/inventory.py")
         call(sys.executable, "-X", "utf8", "tools/integrate.py")
     if args.contiguous is not None:
+        from examples.protocol import bindex_check
         from hcu_verify import contiguous, contiguous_observations
 
         cases = ROOT / "examples/contiguous"
         results["contiguous_device_archive"] = contiguous_observations.replay(cases)
+        results["contiguous_device_archive"]["b_index"] = bindex_check.archive(ROOT / "tests")
         labels = json.loads((cases / "switch128.json").read_bytes()) if args.upstream else None
         results["contiguous"] = contiguous.verify(args.contiguous.read_bytes(), upstream=args.upstream,
                                                   layout=labels)
@@ -196,7 +198,7 @@ def main():
         sources.extend(ROOT / "examples/protocol" / name
                        for name in ("rotate.hip", "rotate.sh", "quotient.hip", "quotient.sh",
                           "bindex.hip", "bindex.sh", "bindex_check.py"))
-        sources.extend(ROOT / "tests" / name for name in ("test_bindex.py", "bindex.text.hex"))
+        sources.extend(ROOT / "tests" / name for name in ("test_bindex.py", "bindex.text.hex", "bindex.run.txt"))
         sources.extend([ROOT / "tests/contiguous.widths", ROOT / "tests/test_contiguous.py"])
         sources.extend(ROOT / "examples/contiguous" / name for name in
                        ("group_probe.cpp", "dispatch_probe.py", "scale_probe.py", "run.sh",

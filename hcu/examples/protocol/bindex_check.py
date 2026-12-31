@@ -52,6 +52,16 @@ def log(lines):
     return 36*8192
 
 
+def archive(folder):
+    """Recheck the recorded summary and device text, without running a GPU."""
+    text = bytes.fromhex((folder / "bindex.text.hex").read_text(encoding="ascii"))
+    rows = (folder / "bindex.run.txt").read_text(encoding="ascii").splitlines()
+    size = log(rows)
+    return dict(text=inspect_text(text), observed_words=size, cases=len(rows)-2,
+                observed_zero=sum(int(line.split("unbounded=")[1]) for line in rows[1:-1]),
+                evidence="gfx938 returned words and guards, no physical request visibility")
+
+
 def verify(root, static=False):
     ((_, image),) = images((root / "probe").read_bytes())
     need(image == (root / "hip.co").read_bytes(), "unexpected embedded image")

@@ -1081,7 +1081,11 @@ HIP_VISIBLE_DEVICES="${CARD:?select an idle card}" ./hygon_tmp/bindex/probe > hy
 python examples/protocol/bindex_check.py hygon_tmp/bindex
 ```
 
-[检查器](examples/protocol/bindex_check.py) 对比宿主程序的嵌入代码对象，复核指令与等待、线程上限、36 组设备观测和保护区。每组应有 $32(256-\min(256,\lceil limit/2\rceil))$ 个零，忽略限长的解释应恰在这些位置与结果不同。[解析器测试](tests/test_bindex.py) 中的合成文本只测试拒绝条件。
+[检查器](examples/protocol/bindex_check.py) 对比宿主程序的嵌入代码对象，复核指令与等待、线程上限、36 组设备观测和保护区。每组应有 $32(256-\min(256,\lceil limit/2\rceil))$ 个零，忽略限长的解释应恰在这些位置与结果不同。[实机记录](tests/bindex.run.txt) 包含每组统计。[解析器测试](tests/test_bindex.py) 从该记录重放 36 组检查，另用合成文本测试拒绝条件。
+
+在 gfx938 上以编译上限和启动线程数均为 512 的版本运行。代号 $g$ 取 0、1、63、64，每代将限长依次设为 0、1、255、256、257、510、511、512、5632。独立逆映射逐字检查了 294912 个返回值，没有不一致。输入和两端保护区保持完整。若完全忽略限长，将有 114560 个字的预测与观察不同。例如末代限长 1 时，仅索引 0 的 32 个字非零。限长 511 时，最大的偶数索引 510 也有效。
+
+记录对应的宿主程序 SHA-256 为 `46adb6f9b7b52c333d37b9d805a8fb98845dc363fff9e3aa5ec46c6609cab3ca`，已逐字节核对程序中嵌入的 CO 和提取文件，后者的 SHA-256 为 `3a92655dbdd48c4db1657b30a4b36cfa8ac3adf1e9f260cf5d6464275a3b004e`。仓库收录设备指令段与逐组统计。离线重放检查机器码和日志内部一致性，无法重获设备原始数据。该实验只对返回值、输入及保护区作判断，不能观察被屏蔽的读取是否在物理总线上产生事务。
 
 ## W16A16 从舍入机器字到最终的两个字节
 
