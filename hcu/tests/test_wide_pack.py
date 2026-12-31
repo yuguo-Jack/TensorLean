@@ -299,3 +299,36 @@ theorem result :
     by decide +kernel,exactStream v 0 0 es⟩
 #print axioms result
 """)
+
+    def test_accumulator_backtrace(self):
+        check_lean("""import Hcu.Check.Accumulator
+open Hcu.Attention Hcu.Attention.Raw Hcu.Attention.Accumulator
+def a : Step := ⟨4,8,0,2,4,0,0,0,0,0,0,0⟩
+def b : Step := ⟨7,12,16,18,4,0,0,0,0,0,0,0⟩
+def first : Chain := ⟨1,true,4,[a]⟩
+def second : Chain := ⟨1,true,4,[b]⟩
+def l := Array.replicate 9 Reconverge.Fact.full
+def c : Code := #[0xbe880080,0xbe890008,0x7e087008,0x7e0c7104,
+    two 0xffd40008 (triplet 0 2 4),two 0xd3954004 (0x18000000+264+512*270),
+    0x7e0c710a,two 0xffd4000c (triplet 16 18 4),0xbf810000]
+def validate (z : Code) := Accumulator.accepts z l false [first,second]
+set_option maxRecDepth 8192
+set_option maxHeartbeats 2000000
+-- Hash set operations require the evaluator. Keep the decoder and
+-- paired-branch checks as kernel reductions.
+#guard validate c && Accumulator.rejects c l false [first,second]
+#guard !validate (c.set! 0 0xbe880081)
+#guard !validate (c.set! 1 0xbe890007)
+#guard !validate (c.set! 3 0xbf800000)
+#guard !validate (c.set! 5 (two 0xd3954004 (0x18000000+304+512*270)))
+#guard !Accumulator.accepts c l false [second]
+#guard !Accumulator.accepts c l false [first,{second with transposed := false}]
+#guard !Accumulator.accepts c (l.set! 2 .free) false [first,second]
+theorem result :
+    decode c l 0 8 = .zero ∧ decode c l 2 261 = .copy 9 ∧
+    decode c l 5 261 = .scale 265 271 ∧ decode c l 6 263 = .copy 267 ∧
+    mark true 3311 3427 false = true ∧ mark true 3310 3311 true = true ∧
+    allowed true 3213 3310 true = false ∧ allowed true 3309 3310 true = true ∧
+    allowed false 3213 3310 true = true := by decide +kernel
+#print axioms result
+""")

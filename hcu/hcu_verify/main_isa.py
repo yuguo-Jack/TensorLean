@@ -555,6 +555,7 @@ def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
         "import Hcu.Check.CausalSource",
         "import Hcu.Check.CausalFlow",
         "import Hcu.Check.DynamicChain",
+        "import Hcu.Check.Accumulator",
         "import Hcu.Check.StoreJoin",
         "import Hcu.Check.LSE",
         "import Hcu.Check.Wide",
@@ -791,9 +792,17 @@ def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
         goals.append(f"(DynamicChain.accepts {chain_args} && DynamicChain.rejects {chain_args})")
         pattern = f"⟨{pattern},hdyn{i}⟩"
         claims.extend([f"DynamicChain.Certified {params}", f"DynamicChain.rejects {chain_args} = true"])
-        terms.extend([f"DynamicChain.certify hdyn{i}.1 "
-                      f"(CausalSource.certify hsrc{i}.1 (Raw.certify {raw_ok}) hm{i}.1) "
-                      f"(CausalFlow.certify hflow{i}.1 hm{i}.1) hm{i}.1", f"hdyn{i}.2"])
+        dynamic = (f"DynamicChain.certify hdyn{i}.1 "
+                   f"(CausalSource.certify hsrc{i}.1 (Raw.certify {raw_ok}) hm{i}.1) "
+                   f"(CausalFlow.certify hflow{i}.1 hm{i}.1) hm{i}.1")
+        terms.extend([dynamic, f"hdyn{i}.2"])
+        counter = "true" if key == dq else "false"
+        acc_args = f"code{i} {label} {counter} program{i}"
+        goals.append(f"(Accumulator.accepts {acc_args} && Accumulator.rejects {acc_args})")
+        pattern = f"⟨{pattern},hacc{i}⟩"
+        claims.extend([f"Accumulator.Certified code{i} {bf} {label} {counter} program{i} paths{i}",
+                       f"Accumulator.rejects {acc_args} = true"])
+        terms.extend([f"Accumulator.certify hacc{i}.1 hm{i}.1 ({dynamic})", f"hacc{i}.2"])
         if key in (fwd, dkv, dq):
             name = f"pairs128_{i}"
             decl, wide_packing[key] = payload.wide_decl(rows, key == fwd, name)
@@ -991,6 +1000,17 @@ def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
             requires=("one wave history for all lanes and output components; projected ALU frame, "
                       "retired memory, wave64 MMAC semantics with the supplied instruction operator. "
                       "Conditional on reaching the terminal PC. No tensor address or FP guarantee."),
+        ),
+        accumulators=dict(
+            functions=len(data),
+            components=4 * sum(len(p["chains"]) for p in data.values()),
+            direct_zero=sum(not tr for p in data.values() for tr, _ in p["chains"]),
+            transposed=sum(bool(tr) for p in data.values() for tr, _ in p["chains"]),
+            counter_kernel=dq,
+            requires=("Chain tail reached. D128 causal dQ uses CausalK.Trace, others use Arrive. "
+                      "Local move, packed multiply, frame and wave64 arithmetic semantics. "
+                      "Reconstructs the seed from zero, prior chain visits and scale operands. "
+                      "Scale factors and tile correspondence to tensors remain separate."),
         ),
         nonlinear_delivery=dict(
             functions=len(data), probability=304, gradient=288, source_edges=2336,
