@@ -113,9 +113,10 @@ def main():
         call(sys.executable, "-X", "utf8", "tools/inventory.py")
         call(sys.executable, "-X", "utf8", "tools/integrate.py")
     if args.contiguous is not None:
-        from hcu_verify import contiguous
+        from hcu_verify import contiguous, contiguous_observations
 
         cases = ROOT / "examples/contiguous"
+        results["contiguous_device_archive"] = contiguous_observations.replay(cases)
         labels = json.loads((cases / "switch128.json").read_bytes()) if args.upstream else None
         results["contiguous"] = contiguous.verify(args.contiguous.read_bytes(), upstream=args.upstream,
                                                   layout=labels)
@@ -188,7 +189,8 @@ def main():
                        for name in ("rotate.hip", "rotate.sh", "quotient.hip", "quotient.sh"))
         sources.extend([ROOT / "tests/contiguous.widths", ROOT / "tests/test_contiguous.py"])
         sources.extend(ROOT / "examples/contiguous" / name for name in
-                       ("group_probe.cpp", "dispatch_probe.py", "run.sh", "direct.txt",
+                       ("group_probe.cpp", "dispatch_probe.py", "scale_probe.py", "run.sh",
+                        "direct.txt", "dispatch.json", "scales.json",
                         "switch128.json", "aligned.json"))
     if args.deepgemm:
         sources.extend(ROOT / "examples/masked" / name for name in ("run.cpp", "run.sh"))

@@ -238,3 +238,49 @@ theorem result :
                                       "padding1", "tail128", "switch128", "reverse128"})
         self.assertEqual(cases["switch128"]["r128"], "4580")
         self.assertEqual(cases["reverse128"]["r128"], "4600")
+
+    def test_scale_sources(self):
+        check_lean("""import Hcu.Check.GridScale
+open Hcu.Contiguous.GridScale
+open Hcu.Contiguous.Entry
+def descriptor := put (put (both {} 44 scaleA) 46 1024) 47 0x20000
+def pred : Hcu.Attention.Raw.Code :=
+  (Array.replicate 1541 0).set! 1539 (Hcu.Attention.Raw.two 0xd0ca0032 0x183b0)
+def selectCode := pred.set! 1540 (Hcu.Attention.Raw.two 0xd10000a8 0xc901a8)
+theorem result :
+    place 0 255 = 1020 ∧ place 0 256 = 1024 ∧ place 2 128 = 8704 ∧
+    dword descriptor 44 1020 = some (scaleA+1020) ∧ dword descriptor 44 1024 = none ∧
+    dword descriptor 44 2 = none ∧ dword (put descriptor 47 0) 44 0 = none ∧
+    untouched 0x8060652c = false ∧ untouched 0x802c652c = true ∧
+    choose selectCode 0 1 37 0 = some 37 ∧ choose selectCode 0 0xffffffff 37 0 = some 0 ∧
+    choose pred 0 0xffffffff 37 0 = none ∧ choose selectCode 8 0 37 0 = none ∧
+    scaledWord (ws 0 0) (xs 128) = 0x4720 ∧
+    scaledWord (ws 1 0) (xs 128) = 0x49a5 ∧
+    scaledWord (ws 3 0) (xs 255) = 0x48c2 := by decide +kernel
+#print axioms result
+""")
+
+    def test_dispatch_archive(self):
+        from copy import deepcopy
+        import json
+        from pathlib import Path
+        from hcu_verify import contiguous_observations as observations
+        folder = Path(__file__).resolve().parents[1] / "examples" / "contiguous"
+        receipt = observations.replay(folder)
+        self.assertEqual(receipt["unit_switch"]["wrong_row"], 524288)
+        self.assertEqual(receipt["scale_switch"]["first_expected"], 1351680)
+        self.assertEqual(receipt["scale_switch"]["first_value"], 40960)
+        direct = (folder / "direct.txt").read_text()
+        dispatch = json.loads((folder / "dispatch.json").read_bytes())
+        scales = json.loads((folder / "scales.json").read_bytes())
+        for target, field, value in [
+                (dispatch, "wrong_row", 0), (dispatch, "first", None),
+                (dispatch, "guard", 1), (scales, "first_value", 1351680),
+                (scales, "wrong_head", 1)]:
+            bad = deepcopy(target)
+            bad["cases"]["switch128"][field] = value
+            with self.assertRaises(Unsupported):
+                observations.validate(direct, bad if target is dispatch else dispatch,
+                                      bad if target is scales else scales)
+        with self.assertRaises(Unsupported):
+            observations.validate(direct.replace("4580", "4600", 1), dispatch, scales)

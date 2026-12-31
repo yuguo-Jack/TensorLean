@@ -1,0 +1,69 @@
+{
+  "cases": {
+    "aligned256": {
+      "first": null,
+      "first_expected": null,
+      "first_value": null,
+      "guard": 0,
+      "padding_nonzero": 0,
+      "wrong_head": 0,
+      "wrong_row": 0
+    },
+    "last": {
+      "first": [
+        255,
+        0
+      ],
+      "first_expected": 397312.0,
+      "first_value": 4096.0,
+      "guard": 0,
+      "padding_nonzero": 0,
+      "wrong_head": 0,
+      "wrong_row": 4096
+    },
+    "padding1": {
+      "first": null,
+      "first_expected": null,
+      "first_value": null,
+      "guard": 0,
+      "padding_nonzero": 0,
+      "wrong_head": 0,
+      "wrong_row": 0
+    },
+    "reverse128": {
+      "first": [
+        128,
+        0
+      ],
+      "first_expected": 40960.0,
+      "first_value": 1351680.0,
+      "guard": 0,
+      "padding_nonzero": 0,
+      "wrong_head": 0,
+      "wrong_row": 524288
+    },
+    "switch128": {
+      "first": [
+        128,
+        0
+      ],
+      "first_expected": 1351680.0,
+      "first_value": 40960.0,
+      "guard": 0,
+      "padding_nonzero": 0,
+      "wrong_head": 0,
+      "wrong_row": 524288
+    },
+    "uniform3": {
+      "first": null,
+      "first_expected": null,
+      "first_value": null,
+      "guard": 0,
+      "padding_nonzero": 0,
+      "wrong_head": 0,
+      "wrong_row": 0
+    }
+  },
+  "rev": "36a6ce44f6f6738c853e6e56ae12300fef2f46ea",
+  "torch": "2.13.0"
+}

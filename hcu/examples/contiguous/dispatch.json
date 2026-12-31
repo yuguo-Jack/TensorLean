@@ -1,0 +1,68 @@
+{
+  "cases": {
+    "aligned256": {
+      "first": null,
+      "guard": 0,
+      "padding_zero": 0,
+      "row128": 4096.0,
+      "wrong_head": 0,
+      "wrong_row": 0
+    },
+    "padding1": {
+      "first": null,
+      "guard": 0,
+      "padding_zero": 4096,
+      "row128": 4096.0,
+      "wrong_head": 0,
+      "wrong_row": 0
+    },
+    "reverse128": {
+      "first": [
+        128,
+        0
+      ],
+      "guard": 0,
+      "padding_zero": 0,
+      "row128": 8192.0,
+      "wrong_head": 0,
+      "wrong_row": 524288
+    },
+    "switch128": {
+      "first": [
+        128,
+        0
+      ],
+      "guard": 0,
+      "padding_zero": 0,
+      "row128": 4096.0,
+      "wrong_head": 0,
+      "wrong_row": 524288
+    },
+    "tail128": {
+      "first": null,
+      "guard": 0,
+      "padding_zero": 524288,
+      "row128": 0.0,
+      "wrong_head": 0,
+      "wrong_row": 0
+    },
+    "uniform0": {
+      "first": null,
+      "guard": 0,
+      "padding_zero": 0,
+      "row128": 4096.0,
+      "wrong_head": 0,
+      "wrong_row": 0
+    },
+    "uniform1": {
+      "first": null,
+      "guard": 0,
+      "padding_zero": 0,
+      "row128": 8192.0,
+      "wrong_head": 0,
+      "wrong_row": 0
+    }
+  },
+  "rev": "36a6ce44f6f6738c853e6e56ae12300fef2f46ea",
+  "torch": "2.13.0"
+}

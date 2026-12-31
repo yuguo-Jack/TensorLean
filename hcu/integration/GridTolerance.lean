@@ -284,37 +284,78 @@ theorem inhabitedRun (f : ℕ → ℝ) :
     exact ⟨_,one (2*k),by simpa only [c,mul_add,mul_one,add_assoc] using one (2*k+1)⟩
   · exact ErrorBound.abs_roundTo_sub_le FloatFormat.bf16.p FloatFormat.bf16.emin (c 256)
 
+-- Even with unit scales we must show that the lane reads the active
+-- value, rather than the zero selected for a padded row.
+def Stored (code : Attention.Raw.Code) (g : Attention.Sync.Graph) (ext : Bool)
+    (m i j : Nat) (rows : Nat → Nat) (f : ℕ → ℝ) (y : ℝ) :=
+  ∃ p c u, GridScale.factors code g ext m i j rows (fun _ _ => (1:ℝ)) (fun _ => 1) 0 = some p ∧
+    0 ≤ u ∧ u ≤ 1/2^18 ∧ Alignment.Run f c 256 u ∧
+    (let v := (p.1*p.2)*c 256
+     |y-v| ≤ rel16 * |v| + floor16)
+
+def UnitScales (code : Attention.Raw.Code) (g : Attention.Sync.Graph) :=
+  ∀ m, m ∈ [1,8,11] → ∀ ext i j (rows : Nat → Nat), i < 256*m → j < 4096 →
+    rows (i/256*256) < 4 → rows i ≠ 0xffffffff →
+    ∀ f y, Stored code g ext m i j rows f y ↔ Arithmetic f y
+
+theorem unitScales {code g} (ok : GridScale.Certified code) (hg : Entry.graph code = some g) :
+    UnitScales code g := by
+  obtain ⟨_,_,g',hg',all⟩ := ok
+  obtain rfl := Option.some.inj (hg'.symm.trans hg)
+  intro m hm ext i j rows hi hj he active f y
+  obtain ⟨_,_,scale⟩ := all m hm ext i j rows hi hj he
+  simp only [GridScale.Cell,Dispatch.writer] at scale
+  obtain ⟨_,_,_,_,_,_,_,_,values⟩ := scale
+  have pair := values ℝ (fun _ _ => 1) (fun _ => 1) 0
+  rw [ite_eq_right active] at pair
+  constructor
+  · rintro ⟨p,c,u,fetch,pos,lim,run,cast⟩
+    rw [pair] at fetch
+    cases fetch
+    exact ⟨c,u,pos,lim,run,by simpa only [one_mul] using cast⟩
+  · rintro ⟨c,u,pos,lim,run,cast⟩
+    exact ⟨_,c,u,pair,pos,lim,run,by simpa only [one_mul] using cast⟩
+
 def AcceptedReads (code : Attention.Raw.Code) (g : Attention.Sync.Graph) :=
   ∀ m, m ∈ [1,8,11] → ∀ ext (rows : Nat → Nat) (a : TensorIn m) (i : Fin (256*m))
     (j : Fin 4096) (e : Fin 4), rows (i.val/256*256) = e.val →
       rows i = e.val → a.blockGroup i = e.val → a.grouped_layout i = e.val →
-      ∀ f y, Reads code g ext a rows i j f → Arithmetic f y →
+      ∀ f y, Reads code g ext a rows i j f → Stored code g ext m i j rows f y →
         fits y (sm90 a i j) (sm90 (magnitude a) i j) ∧
         fits y (sm100 a i j) (sm100 (magnitude a) i j)
 
-theorem agrees {code g} (src : Source code g) : AcceptedReads code g := by
-  intro m hm ext rows a i j e first _ head _ f y data run
+theorem agrees {code g} (src : Source code g) (unit : UnitScales code g) : AcceptedReads code g := by
+  intro m hm ext rows a i j e first lane head _ f y data written
+  have run := (unit m hm ext i j rows i.isLt j.isLt (by rw [first]; exact e.isLt)
+    (by rw [lane]; omega) f y).mp written
   obtain rfl := (src m hm ext rows a i j e first f).mp data
   obtain ⟨c,u,pos,hi,run,cast⟩ := run
   exact within a i j e head c u y pos hi run cast
 
 def RejectedReads (code : Attention.Raw.Code) (g : Attention.Sync.Graph) :=
   ∀ (i : Fin 256) (j : Fin 4096), 128 ≤ i.val →
-    (∃ f y, Reads code g true (m:=1) active NV.switched.layout i j f ∧ Arithmetic f y) ∧
-    ∀ f y, Reads code g true (m:=1) active NV.switched.layout i j f → Arithmetic f y →
+    (∃ f y, Reads code g true (m:=1) active NV.switched.layout i j f ∧
+      Stored code g true 1 i j NV.switched.layout f y) ∧
+    ∀ f y, Reads code g true (m:=1) active NV.switched.layout i j f →
+      Stored code g true 1 i j NV.switched.layout f y →
       ¬ fits y (sm90 active i j) (sm90 (magnitude active) i j) ∧
       ¬ fits y (sm100 active i j) (sm100 (magnitude active) i j)
 
 set_option maxRecDepth 16384 in
 set_option maxHeartbeats 1600000 in
-theorem refutes {code g} (src : Source code g) (bad : Disagreement code) :
+theorem refutes {code g} (src : Source code g) (unit : UnitScales code g)
+    (bad : Disagreement code) :
     RejectedReads code g := by
   intro i j hi
   obtain ⟨_,_,_,_,cells⟩ := bad.1
-  obtain ⟨_,first,_,_,val,_⟩ := cells i j hi
+  obtain ⟨lane,first,_,_,val,_⟩ := cells i j hi
   have lift := src 1 (by simp) true NV.switched.layout active i j 0 first
-  refine ⟨⟨_,_,(lift _).mpr rfl,inhabitedRun _⟩,?_⟩
-  intro f y record arith
+  have relation := unit 1 (by simp) true i j NV.switched.layout i.isLt j.isLt
+    (by change NV.switched.layout (NV.base i) < 4; rw [first]; decide)
+    (by rw [lane]; decide)
+  refine ⟨⟨_,_,(lift _).mpr rfl,(relation _ _).mpr (inhabitedRun _)⟩,?_⟩
+  intro f y record written
+  have arith := (relation f y).mp written
   obtain rfl := (lift f).mp record
   obtain ⟨c,u,pos,hiu,run,cast⟩ := arith
   apply bad.2 i j hi
@@ -336,11 +377,13 @@ theorem refutes {code g} (src : Source code g) (bad : Disagreement code) :
   simpa only [fits,abs_of_pos (by norm_num : (0:ℝ)<4096)] using bound
 
 def ReadResult (code : Attention.Raw.Code) :=
-  ∃ g, Entry.graph code = some g ∧ Source code g ∧ AcceptedReads code g ∧ RejectedReads code g
+  ∃ g, Entry.graph code = some g ∧ Source code g ∧ UnitScales code g ∧ AcceptedReads code g ∧ RejectedReads code g
 
-theorem readResult {code} (ok : Entry.Whole code) : ReadResult code := by
+theorem readResult {code} (ok : Entry.Whole code) (metaOk : GridScale.Certified code) :
+    ReadResult code := by
   obtain ⟨g,hg,src⟩ := source (GridMemory.supplied (Entry.reading ok))
-  exact ⟨g,hg,src,agrees src,refutes src (disagree ok)⟩
+  have unit := unitScales metaOk hg
+  exact ⟨g,hg,src,unit,agrees src unit,refutes src unit (disagree ok)⟩
 
 #print axioms readResult
 

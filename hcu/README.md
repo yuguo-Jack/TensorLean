@@ -347,7 +347,7 @@ cd "$work"
 bash "$src/run.sh" prepare
 ```
 
-每次启动前均需间隔检查两次 `hy-smi`、`hy-smi --showpids`、`hy-smi --showmeminfo vram` 和 `hy-smi --healthcheck`。有未归属进程或无法确认空闲时停止。仅将已确认健康、无进程、无负载且显存空闲的一张卡的编号赋给 `IDLE_DEVICE`。两次启动分开执行，各自重新确认。
+每次启动前均需间隔检查两次 `hy-smi`、`hy-smi --showpids`、`hy-smi --showmeminfo vram` 和 `hy-smi --healthcheck`。有未归属进程或无法确认空闲时停止。仅将已确认健康、无进程、无负载且显存空闲的一张卡的编号赋给 `IDLE_DEVICE`。下面三次启动分开执行，各自重新确认。
 
 ```sh
 HIP_VISIBLE_DEVICES=${IDLE_DEVICE:?} bash "$src/run.sh" direct
@@ -358,7 +358,13 @@ diff -u "$src/direct.txt" direct.txt
 HIP_VISIBLE_DEVICES=${IDLE_DEVICE:?} bash "$src/run.sh" dispatch
 ```
 
-`direct` 直接加载 CO。`dispatch` 在隔离的绑定中执行公开 Python 函数和编译后的 C++ 分派，输出 `dispatch.json`，不包含整包初始化逻辑。两者均检查有效行与哨兵。保留新观测与原始记录的差异，尤其是第 128 行换专家的两个方向。
+```sh
+HIP_VISIBLE_DEVICES=${IDLE_DEVICE:?} bash "$src/run.sh" scales
+```
+
+`scales` 直接调用 C++ 接口，用完全相同的专家权重单独区分尺度来源，输出 [scales.json](examples/contiguous/scales.json)。[三组记录的解释与局限](STATUS.md#连续分组写回前的第二次行表读取)包括第 128 行切换测试和最后一行切换测试。离线验收会读取并检查归档，复测如有变化应保留新旧差异。
+
+`direct` 直接加载 CO。`dispatch` 在隔离的绑定中执行公开 Python 函数和编译后的 C++ 分派，输出 `dispatch.json`，不包含整包初始化逻辑。[分派记录](examples/contiguous/dispatch.json)与[直接启动](examples/contiguous/direct.txt)均检查有效行与哨兵。保留新观测与原始记录的差异，尤其是第 128 行换专家的两个方向。
 
 #### 独立硬件探针
 
