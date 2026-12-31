@@ -403,3 +403,5 @@ cmp tests/attention_causal_launch.json hygon_tmp/fa1/causal-launch.json
 [反向 QK 分数与掩码](STATUS.md#qk-分数从哪个寄存器来)追踪两条分支的 MMAC 来源，核对 dK 和 dV 的坐标和可见性，并说明改错寄存器或索引时的后果。
 
 [dQ 的掩码与 LDS 取数](STATUS.md#dq-的掩码和-lds-读取如何交叉检查)从 MMAC 选 lane 推导键列，分别注入掩码和取数错误。
+
+[反向掩码选择与 NV 可见性](STATUS.md#选择位怎样决定进入-fma-的分数)把实际分支、每次比较和分数来源接起来，并用同一条指令的两个错误选择检验规格。

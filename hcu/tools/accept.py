@@ -166,6 +166,12 @@ def main():
             private = main_isa.with_words(args.attention_isa, fixture, **opts)
             if private != main_isa.with_words(args.attention_isa, fixture, **opts):
                 raise SystemExit("private word replay mismatch")
+            selected = private["store_cells"]["selected_score"]
+            if not (selected["uses"] == dict(dq=64, dk=32, dv=32)
+                    and selected["predicate_swap"] == 972 and selected["wrong_visible"] == [0, 64]
+                    and selected["wrong_hidden"] == [0, 0]
+                    and selected["nv_bound"] == bool(args.upstream and args.dot_root is not None)):
+                raise SystemExit("missing mask-to-FMA connection or reversed selection")
             query = private["store_cells"]["query_mask"]
             panel = private["store_cells"]["query_panel"]
             if not (query["branches"] == [928, 2818] and query["vector_steps"] == 105

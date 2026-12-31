@@ -61,7 +61,7 @@ import Hcu.Check.QBias
 import Hcu.Check.KBiasFault
 import Hcu.Check.Gain
 import Hcu.Check.Direct
-import Hcu.Check.QueryPanel
+import Hcu.Check.KVLink
 import Hcu.Check.Counterexamples
 import Hcu.Check.ReductionInput
 import Hcu.Check.LSE

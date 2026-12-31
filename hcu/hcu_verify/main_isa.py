@@ -501,15 +501,16 @@ def chain_source():
     probability = (root / "QueryProbability.lean").read_text(encoding="utf8")
     kv_probability = (root / "KVProbability.lean").read_text(encoding="utf8")
     logit = (root / "LogitCost.lean").read_text(encoding="utf8")
+    selected = (root / "SelectedCost.lean").read_text(encoding="utf8")
     direct = (root / "DirectCost.lean").read_text(encoding="utf8")
     gain = (root / "GainScore.lean").read_text(encoding="utf8")
     return ("import Hcu.Check.NormalPath\nimport Hcu.Check.KBiasFault\nimport Hcu.Check.Gain\n"
-            "import Hcu.Check.QueryPanel\nimport Mathlib.Analysis.Complex.ExponentialBounds\nimport Mathlib.Tactic.Linarith\n"
+            "import Hcu.Check.KVLink\nimport Mathlib.Analysis.Complex.ExponentialBounds\nimport Mathlib.Tactic.Linarith\n"
             "import Hcu.Check.OutputGrid\nimport Reconstruct.Numerics.StandardModel\n"
             "import Spec.Numerics.FloatFormat\nimport Hcu.Check.CausalTail\n" + fold_source() + "\n"
             + re.sub(r"^import .*?$", "", dot, flags=re.M) + "\n" + chain + "\n" + transfer + "\n" + wide + "\n" + tree + "\n" + handoff
             + "\n" + word + "\n" + scheduled + "\n" + log_stat + "\n" + gradient + "\n" + probability + "\n" + kv_probability
-            + "\n" + gain + "\n" + direct + "\n" + logit)
+            + "\n" + gain + "\n" + direct + "\n" + logit + "\n" + selected)
 
 
 def loading(rows, record):
@@ -581,7 +582,7 @@ def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
         "import Hcu.Check.QBias",
         "import Hcu.Check.KBiasFault",
         "import Hcu.Check.Gain",
-        "import Hcu.Check.QueryPanel",
+        "import Hcu.Check.KVLink",
         "import Hcu.Check.StoreJoin",
         "import Hcu.Check.LSE",
         "import Hcu.Check.Wide",
@@ -1006,6 +1007,19 @@ def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
                     if upstream and dot_root is not None:
                         claims.append(f"QueryVisibility.Checked code{i}")
                         terms.append(f"QueryVisibility.certify ({mask_ok})")
+                    goals.append(f"(QueryLink.check code{i} {label} paths{i} && "
+                                 f"QueryLink.mutation code{i} {label} paths{i})")
+                    pattern = f"⟨{pattern},hql{i}⟩"
+                    claims.extend([f"QueryLink.Checked code{i} {label} {counter} paths{i}",
+                                   f"QueryLink.Fault code{i} {label} paths{i}"])
+                    terms.extend([f"QueryLink.certify hql{i}.1 hqmask{i}.1.1.1 ({score})",
+                                  f"QueryLink.fault hql{i}.2"])
+                    if upstream and dot_root is not None:
+                        claims.append(f"SelectedCost.Checked code{i} {label} true {counter} paths{i}")
+                        terms.append(f"SelectedCost.certify (q:=true) ⟨hql{i}.1,hqmask{i}.1.1.1⟩ "
+                                     f"(LogitCost.certify ({score}) (GainScore.certify ({gain_fault})))")
+                        claims.append(f"SelectedCost.Fault code{i} {label}")
+                        terms.append(f"SelectedCost.fault (QueryLink.fault hql{i}.2)")
                 if key == dkv:
                     kv_code, kv_work = f"code{i}", workgroup
                     goals.append(f"(KVMask.check code{i} && KVMask.mutation code{i} && "
@@ -1020,6 +1034,14 @@ def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
                     if upstream and dot_root is not None:
                         claims.append(f"KVVisibility.Checked code{i}")
                         terms.append(f"KVVisibility.certify ({mask_inputs}) ({mask_edit})")
+                    goals.append(f"KVLink.check code{i} {label} paths{i}")
+                    pattern = f"⟨{pattern},hkl{i}⟩"
+                    claims.append(f"KVLink.Checked code{i} {label} {counter} paths{i}")
+                    terms.append(f"KVLink.certify hkl{i} hkm{i}.1.2 ({mask_inputs}) ({score})")
+                    if upstream and dot_root is not None:
+                        claims.append(f"SelectedCost.Checked code{i} {label} false {counter} paths{i}")
+                        terms.append(f"SelectedCost.certify (q:=false) ⟨hkl{i},hkm{i}.1.2⟩ "
+                                     f"(LogitCost.certify ({score}) (GainScore.certify ({gain_fault})))")
                     goals.append(f"KVStats.accepts code{i}")
                     pattern = f"⟨{pattern},hKVStats⟩"
                     claims.extend([f"KVStats.Checked code{i}", f"KVStats.Fault code{i}"])
@@ -1333,6 +1355,10 @@ def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
                                  every_transposed_half=bool(wide_dot), numerical_bridge=bool(wide_dot and upstream),
                                  wrong_row_mutations=[1212, 1581],
                                  local_bf16_after_redirect=[0, 128] if wide_dot and upstream else None),
+            selected_score=dict(uses=dict(dq=64, dk=32, dv=32), predicate_swap=972,
+                                wrong_visible=[0, 64], wrong_hidden=[0, 0],
+                                nv_bound=bool(upstream and dot_root is not None),
+                                scope="local branch and predicate semantics, decoded live inputs, slot coordinates"),
             query_mask=dict(branches=[928, 2818], vector_steps=105, slots=64, trips=[2, 3],
                             diagonal_edit=970, nv_visible=bool(upstream and dot_root is not None),
                             scope="length 129, live input slices and nonempty EXEC"),

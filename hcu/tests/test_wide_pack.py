@@ -4,6 +4,55 @@ from hcu_verify.pipeline import check_lean
 
 
 class WidePackTest(unittest.TestCase):
+    def test_query_choice(self):
+        check_lean("""import Hcu.Check.QueryLink
+open Hcu.Attention Hcu.Attention.QueryLink
+-- A finite register and a -Inf literal enter the same conditional.
+-- Include the raw compare and OR, and a later write of s[4:5].
+def c : Raw.Code := Id.run do
+  let mut c := Array.replicate 973 0x7e000300
+  for (i,w) in [(780,Raw.two 0x7fca02ff QBias.negInf),
+      (912, Raw.two 0xffd400a9 0x6a61723),
+      (930,0x6803c855), (942,0x7e1e03a9), (964,0x6c2202bf),
+      (965,0x7d83bd11), (968,0x6c2002c0),
+      (969,Raw.two 0xd0c10004 0x3bd10), (970,0x87ea046a),
+      (971,Raw.two 0xd0c10004 0x3bf11), (972,0x01521fe5)] do
+    c := c.set! i w
+  return c
+def l := Reconverge.expand [(973,1)]
+def window := [972,942,912,780]
+#guard sample c false 972 106 = some ⟨222,0⟩
+#guard sample c false 972 4 = some ⟨223,1⟩
+#guard sample c false 969 106 = some ⟨222,1⟩
+#guard sample c false 968 4 = none
+#guard probe (c.set! 970 0) l (QueryMask.standard false 1 0) window 425 = none
+theorem result :
+    probe c l (QueryMask.standard false 1 0) window 425 = some (true,[972]) ∧
+    probe (swap c) l (QueryMask.standard false 1 0) window 425 = some (false,[972]) ∧
+    probe c l (QueryMask.standard false 0 0) window 425 = some (false,[972]) ∧
+    probe (swap c) l (QueryMask.standard false 0 0) window 425 = some (true,[972]) := by
+  decide +kernel
+#print axioms result
+""")
+
+    def test_kv_choice(self):
+        check_lean("""import Hcu.Check.KVLink
+open Hcu.Attention Hcu.Attention.KVLink
+def v : Array (Option Bool) := #[none,some false,some true]
+#guard sample false v 1187 106 == none
+#guard sample false v 1188 106 == some false
+#guard sample false v 1189 106 == some true
+#guard sample false v 1189 4 == none
+#guard sample true v 1189 106 == none
+#guard sample false v 1190 106 == none
+theorem result : branch false 1185 1249 true = true ∧
+    branch false 1185 1249 false = false ∧ branch false 1248 1249 false = true ∧
+    branch true 3087 3151 true = true ∧ branch true 3150 3151 true = false ∧
+    sentinel false 432 = true ∧ sentinel true 432 = false ∧ sentinel true 72 = true := by
+  decide +kernel
+#print axioms result
+""")
+
     def test_query_mask_slice(self):
         check_lean("""import Hcu.Check.QueryMask
 open Hcu.Attention Hcu.Attention.QueryMask
