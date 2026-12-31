@@ -1,0 +1,1 @@
+trials=128 waves=2048 failed=0 words=2113536 bad=0 middle=1048576 stale=0 outside=0

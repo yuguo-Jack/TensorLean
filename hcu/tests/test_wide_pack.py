@@ -77,3 +77,34 @@ theorem result :
     guards #[] true = false ∧ guards #[] false = false := by decide +kernel
 #print axioms result
 """)
+
+    def test_gradient_grid(self):
+        check_lean("""import Hcu.Check.CausalGrid
+open Hcu.Attention
+open Hcu.Attention.CausalGrid
+def g : Sync.Graph := #[.edge 1 3, .barrier 2, .edge 2 3, .halt]
+def w : Write := ⟨1,1,false,false,48,15,1⟩
+theorem result :
+    (∀ xs, WidePack.Arrive g 1 xs → ∀ j ∈ xs, j < 2) ∧
+    separated (g.set! 2 (.edge 1 3)) 2 = false ∧
+    separated (g.set! 2 (.barrier 0)) 2 = false ∧
+    owner false false 1 64 127 = w ∧
+    last false false 1 64 127 = {w with alt := true} ∧
+    (last false true 1 127 0).alt = true ∧
+    (last false true 1 63 0).alt = false ∧
+    (last true false 1 127 0).alt = false ∧
+    (last true false 1 128 0).alt = true ∧
+    loc false 0 w = 33278 ∧ loc false 0 {w with alt := true} = 33278 ∧
+    loc true 0 (last true false 1 128 127) = 66046 ∧
+    run #[] false true 0 = none ∧ accepts #[] true = false ∧
+    scalar #[] 0xbf800000 = none := by
+  exact ⟨fun _ p => noReturn (by decide +kernel) p (by decide), by decide +kernel⟩
+#print axioms result
+""")
+
+    def test_visit_observation(self):
+        from pathlib import Path
+        fields = Path(__file__).with_name("kv_visit.txt").read_text().split()
+        obs = {k: int(v) for k, v in (field.split("=") for field in fields)}
+        self.assertEqual(obs, dict(trials=128, waves=128 * 16, failed=0, words=128 * 129 * 128,
+                                   bad=0, middle=128 * 64 * 128, stale=0, outside=0))

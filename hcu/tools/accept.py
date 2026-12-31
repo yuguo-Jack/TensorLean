@@ -171,7 +171,9 @@ def main():
     if args.attention or args.contiguous is not None:
         sources.extend(ROOT / "tests" / name for name in ("gfx938_protocol.json", "test_device_protocol.py"))
     if args.attention_isa is not None:
-        sources.extend(ROOT / "tests" / name for name in ("test_reconverge.py", "test_wide_pack.py"))
+        sources.extend(ROOT / "tests" / name for name in
+                       ("test_reconverge.py", "test_wide_pack.py", "kv_visit.txt"))
+        sources.extend(ROOT / "examples/protocol" / name for name in ("kv_visit.hip", "kv_visit.sh"))
     if args.contiguous is not None:
         sources.extend(ROOT / "examples/protocol" / name
                        for name in ("rotate.hip", "rotate.sh", "quotient.hip", "quotient.sh"))

@@ -519,6 +519,7 @@ def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
         "import Hcu.Check.WidePack",
         "import Hcu.Check.CausalTail",
         "import Hcu.Check.CausalGrad",
+        "import Hcu.Check.CausalGrid",
         "import Hcu.Check.StoreJoin",
         "import Hcu.Check.LSE",
         "import Hcu.Check.Wide",
@@ -761,6 +762,12 @@ def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
                                f"CausalGrad.rejects {grad} = true"])
                 terms.extend([f"CausalGrad.certify hg{i}.1 hm{i}.1 (WidePack.certify hp{i}.1)",
                               f"hg{i}.2"])
+                goals.append(f"(CausalGrid.accepts {grad} && CausalGrid.rejects {grad})")
+                pattern = f"⟨{pattern},hj{i}⟩"
+                claims.extend([f"CausalGrid.Certified {grad} {name}",
+                               f"CausalGrid.rejects {grad} = true"])
+                terms.extend([f"CausalGrid.certify hj{i}.1 (CausalGrad.certify hg{i}.1 "
+                              f"hm{i}.1 (WidePack.certify hp{i}.1))", f"hj{i}.2"])
     require(len(wide_packing) == 3, "missing causal BF16 packing proof")
     ids = [sorted(data).index(key) for key in dense_keys]
     claims.append("LSE.Linked " + " ".join(f"code{i} dense{ix}" for ix, i in enumerate(ids)))
@@ -886,9 +893,11 @@ def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
         causal_backward=dict(
             query=dq, key_value=dkv, address_groups=8, dependencies=dict(query=51, key_value=32),
             erased=32, operand_edits=18, spill_clobbers=2, unrelated_spill_controls=2,
-            requires=("CausalGrad.Inputs for the selected 64/128 row origin, normal arm reached, "
-                      "matching lengths and block origins at comparisons, compiler spill slots, "
-                      "projected ISA, Pack.Sem; excludes zero-fill and grid scheduling"),
+            row_starts=dict(query=[[0], [128]], key_value=[[0, 64], [128, 64]]),
+            schedule_dependencies=20, schedule_edits=36, kv_same_thread_revisit_rows=[64, 127],
+            requires=("CausalGrad.Inputs with length 129 and matching block origins at comparisons, "
+                      "normal visits, compiler spill slots, projected ISA, Pack.Sem and visibility "
+                      "in thread order for overlapping stores; excludes zero-fill and liveness"),
         ),
         wide_packing_requires=(
             "BF16 paths in the 129-row case, straight-line active lanes, "
