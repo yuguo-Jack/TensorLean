@@ -23,9 +23,22 @@ unsigned fields[4][4]{};
 uint64_t statistics[4][2]{};
 unsigned dot_abi{}, dot_width{}, dot_pitch{};
 
-template <typename T> T read_field(const void *arg, unsigned offset) {
+// The 896-byte device-side causal forward segment includes hidden
+// arguments. Only its 640-byte by-value prefix exists at HIP API entry.
+struct Argument {
+    const unsigned char *data;
+    unsigned size;
+};
+bool invalid_field{};
+unsigned forward_flags{};
+
+template <typename T> T read_field(Argument arg, unsigned offset) {
+    if (offset > arg.size || sizeof(T) > arg.size-offset) {
+        invalid_field = true;
+        return T{};
+    }
     T value;
-    std::memcpy(&value, static_cast<const unsigned char *>(arg) + offset, sizeof(T));
+    std::memcpy(&value, arg.data + offset, sizeof(T));
     return value;
 }
 
@@ -38,7 +51,8 @@ void observe(uint32_t domain, uint32_t id, const void *payload, void *) {
     if (!name || !launch.args || !launch.args[0]) return;
     for (unsigned i = 0; i < 4; i++) {
         if (wanted[i] != name) continue;
-        const auto *arg = launch.args[0];
+        const Argument arg{static_cast<const unsigned char *>(launch.args[0]),
+                           i == 0 ? 640u : 816u};
         const auto g = launch.numBlocks;
         const auto b = launch.dimBlocks;
         std::lock_guard<std::mutex> guard(lock);
@@ -81,7 +95,21 @@ void observe(uint32_t domain, uint32_t id, const void *payload, void *) {
                     | ((read_field<uint32_t>(arg,0x228)==0)<<1)
                     | ((read_field<uint32_t>(arg,0x1c4)==0x3f800000u)<<3);
         }
-        if (i == 0) outputs[0] = tensor(0x70, 0x88, 0x90);
+        if (i == 0) {
+            outputs[0] = tensor(0x70, 0x88, 0x90);
+            const auto &o = outputs[0];
+            // Check the grid through numBlocks. Byte 0x288 is supplied by
+            // the runtime in the hidden segment, never by this host struct.
+            forward_flags =
+                (!read_field<uint64_t>(arg,0x128) && !read_field<uint64_t>(arg,0x130))
+                | ((row[9] && row[10] && row[11]) << 1)
+                | ((read_field<uint32_t>(arg,0x1d8)==0) << 2)
+                | ((read_field<uint32_t>(arg,0x20c)&1) << 3)
+                | ((read_field<uint32_t>(arg,0x228)==0) << 4)
+                | ((g.x==2 && g.y==1 && g.z==3) << 5)
+                | ((o.row==256 && o.head==128) << 6)
+                | ((o.ptr && o.ptr%16==0 && o.ptr<=UINT64_MAX-66048) << 7);
+        }
         if (i == 2) {
             outputs[1] = tensor(0x290, 0x2f0, 0x308);
             outputs[2] = tensor(0x298, 0x2f8, 0x310);
@@ -99,7 +127,8 @@ extern "C" int begin_probe(const char *const *symbols) {
         std::memset(inputs, 0, sizeof(inputs));
         std::memset(fields, 0, sizeof(fields));
         std::memset(statistics, 0, sizeof(statistics));
-        count = 0;
+        count = forward_flags = 0;
+        invalid_field = false;
         ordered = shared_stream = true;
         dot_abi = dot_width = dot_pitch = 0;
         for (unsigned i = 0; i < 4; i++) wanted[i] = symbols[i];
@@ -111,6 +140,7 @@ extern "C" int end_probe(unsigned *out) {
     auto status = roctracer_disable_op_callback(ACTIVITY_DOMAIN_HIP_API,
         HIP_API_ID_hipLaunchKernel);
     std::lock_guard<std::mutex> guard(lock);
+    if (invalid_field) return -1;
     std::memcpy(out, observed, sizeof(observed));
     return status;
 }
@@ -187,6 +217,11 @@ static unsigned check_dot(unsigned width, unsigned pitch, unsigned input_bytes) 
             flags |= 1024u << j;
     }
     return flags;
+}
+
+extern "C" unsigned causal_forward_layout() {
+    std::lock_guard<std::mutex> guard(lock);
+    return forward_flags;
 }
 
 extern "C" unsigned dot_layout() { return check_dot(64, 128, 32768); }

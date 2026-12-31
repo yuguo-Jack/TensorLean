@@ -516,6 +516,7 @@ def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
         "import Hcu.Check.Exec",
         "import Hcu.Check.Pack",
         "import Hcu.Check.WidePack",
+        "import Hcu.Check.CausalTail",
         "import Hcu.Check.StoreJoin",
         "import Hcu.Check.LSE",
         "import Hcu.Check.Wide",
@@ -719,7 +720,9 @@ def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
         claims.append(f"QueueAge.Checked {name} {name}Edits")
         terms.append(f"QueueAge.certify (Eq.mpr (Bool.and_eq_true _ _) hq{i})")
         label = f"warps{i}"
-        extra, masks[key] = reconverge.certificate(rows, label, f"code{i}")
+        extra, masks[key] = reconverge.certificate(
+            rows, label, f"code{i}", extra_full=(1637,) if key == fwd else ()
+        )
         lines.extend(extra)
         goals.append(f"(Reconverge.accepts code{i} {label} && {label}Reject)")
         pattern = f"⟨{pattern},hm{i}⟩"
@@ -734,6 +737,14 @@ def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
             claims.extend([f"WidePack.Checked code{i} {name}",
                            f"WidePack.rejects code{i} {name} = true"])
             terms.extend([f"WidePack.certify hp{i}.1", f"hp{i}.2"])
+            if key == fwd:
+                tail = f"code{i} {name}"
+                tail_proof = f"CausalTail.certify ht.1 hm{i}.1 (WidePack.certify hp{i}.1)"
+                goals.append(f"(CausalTail.accepts {tail} {label} && CausalTail.reject {tail} {label})")
+                pattern = f"⟨{pattern},ht⟩"
+                claims.extend([f"CausalTail.Certified {tail}",
+                               f"CausalTail.reject {tail} {label} = true"])
+                terms.extend([tail_proof, "ht.2"])
     require(len(wide_packing) == 3, "missing causal BF16 packing proof")
     ids = [sorted(data).index(key) for key in dense_keys]
     claims.append("LSE.Linked " + " ".join(f"code{i} dense{ix}" for ix, i in enumerate(ids)))
@@ -766,6 +777,8 @@ def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
         pattern = f"⟨{pattern},hWide⟩"
         claims.extend(["Wide.Checked wideCode widePairs", "wideNegatives = true"])
         terms.extend(["Wide.certify hWide.1", "hWide.2"])
+        claims.append(f"CausalTail.Handoff {tail} wideCode")
+        terms.append(f"CausalTail.handoff ({tail_proof}) (Wide.certify hWide.1).1")
         claims.append("DotGrid.Safe true wideCode")
         terms.append("DotGrid.safe (w := true) (c := wideCode) (Wide.certify hWide.1).1")
         if upstream:
@@ -842,6 +855,14 @@ def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
         closed_instance_axioms=closed,
         synchrony=conditions,
         wide_packing=wide_packing,
+        causal_forward=dict(
+            kernel=fwd, rows=129, heads=2, width=128, dependencies=29,
+            output_halfwords=33024, last_threads=[0, 16, 32, 48],
+            erased=27, clobbers=3, dropped_exec_demand=1, dot_handoff=wide_dot,
+            requires=("entry ABI and CausalTail.Live, reaching the normal output arm, "
+                      "projected ISA and Pack.Sem, committed O visible at dot load; "
+                      "no claim for the input arithmetic or the zero arm"),
+        ),
         wide_packing_requires=(
             "BF16 paths in the 129-row case, straight-line active lanes, "
             "Pack.Sem for SDWA and conversion; excludes FP32 statistics, "

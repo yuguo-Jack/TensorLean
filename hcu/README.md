@@ -337,4 +337,4 @@ HIP_VISIBLE_DEVICES=${IDLE_DEVICE:?} python -B examples/attention/abi.py --wide-
 cmp tests/attention_causal_launch.json hygon_tmp/fa1/causal-launch.json
 ```
 
-[设备记录](tests/attention_causal_launch.json) 的网格为 2×1×2，块为 256×1×1。12 项标志覆盖点积比例、参数、地址范围、跨核 O/dO/Δ 对应关系、行跨度 256 和头跨度 128。两个 66,048 字节的输入区间均与 2,048 字节的 Δ 区间分离。O、dQ、dK 和 dV 各 33,024 个元素，本次运行均在脚本的回归阈值内。另加的 `sequence` 检查四个选定符号的提交顺序、流句柄和 Q/K/V、LSE 地址是否相同。旧版回执不含该字段，现将终端复测结果单独保存在[设备观测](tests/gfx938_protocol.json)的 `abi` 中。它不能证明异步执行完成或者中间没有其他写入。
+新回调还在终端报告 `causal forward flags 255`，检查前向 2×1×3 网格和 O 布局。见[尾块写入及跨核读取](STATUS.md#因果前向的最后一行)。[行点积记录](tests/attention_causal_launch.json) 的网格为 2×1×2，块为 256×1×1。12 项标志覆盖点积比例、参数、地址范围、跨核 O/dO/Δ 对应关系、行跨度 256 和头跨度 128。两个 66,048 字节的输入区间均与 2,048 字节的 Δ 区间分离。O、dQ、dK 和 dV 各 33,024 个元素，本次运行均在脚本的回归阈值内。另加的 `sequence` 检查四个选定符号的提交顺序、流句柄和 Q/K/V、LSE 地址是否相同。旧版回执不含该字段，现将终端复测结果单独保存在[设备观测](tests/gfx938_protocol.json)的 `abi` 中。它不能证明异步执行完成或者中间没有其他写入。

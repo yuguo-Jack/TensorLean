@@ -27,3 +27,28 @@ theorem result :
   exact ⟨Pack.payload (by decide +kernel),by decide +kernel⟩
 #print axioms result
 """)
+
+    def test_causal_tail(self):
+        check_lean("""import Hcu.Check.CausalTail
+open Hcu.Attention
+open Hcu.Attention.CausalTail
+def g : Sync.Graph := #[.edge 1 1, .edge 2 2, .edge 1 3, .halt]
+def c : Raw.Code := #[0xbf800000, 0x7e060280, 0xbf800000, 0xbf810000]
+def d : Dep := (0,3,322)
+theorem result :
+    Reaching c g d ∧
+    valid (c.set! 2 0x7e840280) g d = false ∧
+    valid (c.set! 1 (Raw.two 0xffd40040 0)) g d = false ∧
+    valid (c.set! 1 (Raw.two 0xd9fe0000 0x40000000)) g d = false ∧
+    valid (c.set! 1 0xbe800080) g (0,3,0) = false ∧
+    valid c (g.set! 0 (.edge 1 3)) (1,3,322) = false ∧
+    (∀ t, t < 256 → (enabled 0 t = true ↔ t = 0 ∨ t = 16 ∨ t = 32 ∨ t = 48)) ∧
+    address 0xfffffff0 1 0 48 15 1 = 0x1000101ee ∧
+    target 0xfffffff0 1 128 127 = 0x1000101ee ∧
+    enabled 0 49 = false ∧ enabled 2 255 = true ∧
+    halfWord 0x8123ffff 0 = 0xffff ∧ halfWord 0x8123ffff 1 = 0x8123 ∧
+    guards #[] = false ∧ replay #[] = none := by
+  exact ⟨reaching (by decide +kernel),by decide +kernel,by decide +kernel,
+    by decide +kernel,by decide +kernel,by decide +kernel,fun _ => last,by decide +kernel⟩
+#print axioms result
+""")

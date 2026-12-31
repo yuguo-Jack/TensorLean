@@ -32,14 +32,14 @@ def classify(text):
     return None, -1
 
 
-def tag(lines, edges):
+def tag(lines, edges, extra_full=()):
     # -1 means EXEC is full, 2*r means the saved pair is full, and
     # 2*r+1 means the union of EXEC and the pair is full.
     labels = [set() for _ in lines]
     stack = [
         (i, -1)
         for i, line in enumerate(lines)
-        if line.strip().startswith(("v_mmac", "s_barrier"))
+        if i in extra_full or line.strip().startswith(("v_mmac", "s_barrier"))
     ]
     while stack:
         j, need = stack.pop()
@@ -75,9 +75,10 @@ def tag(lines, edges):
     return labels
 
 
-def certificate(lines, name, code):
+def certificate(lines, name, code, extra_full=()):
     parents = m.edges(lines)
-    labels = tag(lines, parents)
+    require(all(0 <= pc < len(lines) for pc in extra_full), "invalid EXEC demand")
+    labels = tag(lines, parents, extra_full)
     tags = [next(iter(v)) + 2 if v else 0 for v in labels]
     runs = [(len(list(group)), value) for value, group in groupby(tags)]
     # At each change of obligation, a NOP would have to preserve

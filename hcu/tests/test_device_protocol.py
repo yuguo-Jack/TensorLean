@@ -38,6 +38,9 @@ class DeviceProtocol(unittest.TestCase):
         for tag, length, width in (("dense", 128, 64), ("causal", 129, 128)):
             data = DATA["abi"][tag]
             self.assertTrue(data["sequence"])
+            if tag == "causal":
+                self.assertEqual(data["forward_flags"], 255)
+                self.assertEqual(data["launches"][0][1:4], [2, 1, 3])
             self.assertEqual(len(data["launches"]), 4)
             for count, x, y, z, *fields in data["launches"]:
                 self.assertEqual(count, 1)
