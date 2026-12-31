@@ -165,7 +165,13 @@ def observe(symbols, lib, wide=False):
         forward = callback.causal_forward_layout()
         if forward != 0xff or rows[0][4:] != [256, 1, 1, 129, 129, 1, 1, 1]:
             raise ValueError(f"unexpected D128 forward flags {forward:02x} or launch {rows[0]}")
+        callback.causal_output_layout.restype = ctypes.c_uint
+        outputs = callback.causal_output_layout()
+        if outputs != 0xffff or rows[2][1:] != [2, 2, 1, 256, 1, 1, 129, 129, 1, 1, 1] or (
+                rows[3][1:] != [1, 2, 1, 256, 1, 1, 129, 129, 1, 1, 1]):
+            raise ValueError(f"unexpected D128 output flags {outputs:04x} or launches {rows[2:]}")
         print("causal forward flags", forward, "grid from HIP, hidden packet unobserved")
+        print("causal output flags", outputs, "O, dK, dV, dQ intervals checked")
         return rows, [flags]
     info = (ctypes.c_uint * 27)()
     callback.input_layout.argtypes = [ctypes.POINTER(ctypes.c_uint)]

@@ -105,7 +105,7 @@ def main():
         ["Hcu.Attention." + name for name in (
             "equivalent", "empty", "backward", "queryKey",
             "Fold.forward", "Fold.keyValue", "Fold.query", "Fold.chain", "Fold.transfer",
-            "Delta.value", "Wide.value", "DotTree.fit", "DotTree.wideFit",
+            "Delta.value", "Wide.value", "Wide.transfer", "DotTree.fit", "DotTree.wideFit",
         )] + ["Hcu.Butterfly.dot", "Hcu.Butterfly.fromLoads"],
         specs,
     )

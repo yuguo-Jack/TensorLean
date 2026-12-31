@@ -86,22 +86,25 @@ def deps : List Dep :=
    (25,190,56),(25,1554,56),(9,1539,58),(9,1541,59),(10,1639,30),
    (10,1646,31),(11,1545,54),(11,1543,55),(222,1538,7),(224,1548,29)]
 
+namespace Path
+variable (defines : Dep → Nat → Bool) (need : Dep → Nat → Bool) (protectedReg : Code → Nat → Nat → Bool)
+
 def edgeOK (c : Code) (d : Dep) (i j : Nat) :=
-  !need d j || i == d.1 || (need d i && protectedReg c i d.2.2)
+  !need d j || defines d i || (need d i && protectedReg c i d.2.2)
 
 def valid (c : Code) (g : Sync.Graph) (d : Dep) :=
   !need d 0 && need d d.2.1 && (List.range g.size).all fun i =>
-    Exec.Targets (edgeOK c d i) g[i]!
+    Exec.Targets (edgeOK defines need protectedReg c d i) g[i]!
 
 
 def Reaching (c : Code) (g : Sync.Graph) (d : Dep) :=
-  ∀ xs, WidePack.Arrive g d.2.1 xs → ∃ newer older,
-    xs = newer ++ d.1 :: older ∧ ∀ i ∈ newer, protectedReg c i d.2.2 = true
+  ∀ xs, WidePack.Arrive g d.2.1 xs → ∃ producer newer older, defines d producer = true ∧
+    xs = newer ++ producer :: older ∧ ∀ i ∈ newer, protectedReg c i d.2.2 = true
 
-theorem reaching {c g d} (h : valid c g d = true) : Reaching c g d := by
+theorem reaching {c g d} (h : valid defines need protectedReg c g d = true) : Reaching defines protectedReg c g d := by
   simp only [valid,Bool.and_eq_true,List.all_eq_true,List.mem_range] at h
   suffices aux : ∀ j xs, WidePack.Arrive g j xs → need d j = true →
-      ∃ newer older, xs = newer ++ d.1 :: older ∧
+      ∃ producer newer older, defines d producer = true ∧ xs = newer ++ producer :: older ∧
         ∀ i ∈ newer, protectedReg c i d.2.2 = true from fun xs p => aux _ xs p h.1.2
   intro j xs path
   induction path with
@@ -111,7 +114,7 @@ theorem reaching {c g d} (h : valid c g d = true) : Reaching c g d := by
     obtain ⟨lt,eq⟩ := getElem?_eq_some_iff.mp node
     have good := h.2 i lt
     rw [getElem!_pos g i lt,eq] at good
-    have step : edgeOK c d i j = true := by
+    have step : edgeOK defines need protectedReg c d i j = true := by
       cases n with
       | halt => contradiction
       | barrier k => change j = k at edge; subst j; exact good
@@ -123,13 +126,22 @@ theorem reaching {c g d} (h : valid c g d = true) : Reaching c g d := by
         · exact good.2
     simp [edgeOK,hj] at step
     rcases step with eq | ⟨needI,safe⟩
-    · exact ⟨[],xs,by simp [eq],by simp⟩
-    obtain ⟨l,r,e,m⟩ := ih needI
-    refine ⟨i::l,r,by simp [e],?_⟩
+    · exact ⟨i,[],xs,eq,rfl,by simp⟩
+    obtain ⟨p,l,r,prod,e,m⟩ := ih needI
+    refine ⟨p,i::l,r,prod,by simp [e],?_⟩
     intro k mem
     rcases List.mem_cons.mp mem with rfl|x
     · exact safe
     · exact m _ x
+
+end Path
+
+def defines (d : Dep) (i : Nat) := i == d.1
+
+abbrev valid := Path.valid defines need protectedReg
+abbrev Reaching := Path.Reaching defines protectedReg
+theorem reaching {c g d} (ok : valid c g d = true) : Reaching c g d :=
+  Path.reaching defines need protectedReg ok
 
 def row (t : Nat) := 16*(t/64) + t%16
 def lane (t : Nat) := (t/16)%4

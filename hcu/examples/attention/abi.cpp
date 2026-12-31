@@ -178,20 +178,20 @@ extern "C" void input_layout(unsigned *out) {
 }
 
 // Return only predicates on addresses, never device addresses. Call after
-// end_probe and only for the pinned non-varlen [128,2,64] BF16 dispatch.
-extern "C" unsigned output_layout() {
+// end_probe on one of the two pinned BF16 dispatches.
+static unsigned check_outputs(unsigned width, unsigned bytes) {
     std::lock_guard<std::mutex> guard(lock);
     unsigned flags = 0;
     for (unsigned i = 0; i < 4; ++i) {
         const auto &t = outputs[i];
-        if (t.row == 128) flags |= 1u << i;
-        if (t.head == 64) flags |= 1u << (4+i);
-        if (!t.ptr || t.ptr % 4 || t.ptr > UINT64_MAX - 32767) continue;
+        if (t.row == 2*width) flags |= 1u << i;
+        if (t.head == width) flags |= 1u << (4+i);
+        if (!t.ptr || t.ptr % 4 || t.ptr > UINT64_MAX - (bytes-1)) continue;
         flags |= 1u << (8+i);
         bool separate = true;
         for (unsigned j = 0; j < i; ++j) {
             auto p = outputs[j].ptr;
-            if ((p < t.ptr ? t.ptr - p : p - t.ptr) < 32768) separate = false;
+            if ((p < t.ptr ? t.ptr - p : p - t.ptr) < bytes) separate = false;
         }
         if (separate) flags |= 1u << (12+i);
     }
@@ -224,6 +224,8 @@ extern "C" unsigned causal_forward_layout() {
     return forward_flags;
 }
 
+extern "C" unsigned output_layout() { return check_outputs(64,32768); }
+extern "C" unsigned causal_output_layout() { return check_outputs(128,66048); }
 extern "C" unsigned dot_layout() { return check_dot(64, 128, 32768); }
 extern "C" unsigned causal_dot_layout() { return check_dot(128, 256, 66048); }
 

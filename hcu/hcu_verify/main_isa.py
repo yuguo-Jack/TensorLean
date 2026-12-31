@@ -493,8 +493,9 @@ def chain_source():
     tree = (root / "DotTree.lean").read_text(encoding="utf8")
     transfer = (root / "Transfer.lean").read_text(encoding="utf8")
     wide = (root / "WideDot.lean").read_text(encoding="utf8")
-    return ("import Hcu.Check.Wide\n" + fold_source() + "\n"
-            + re.sub(r"^import .*?$", "", dot, flags=re.M) + "\n" + chain + "\n" + transfer + "\n" + wide + "\n" + tree)
+    handoff = (root / "WideTransfer.lean").read_text(encoding="utf8")
+    return ("import Hcu.Check.CausalTail\n" + fold_source() + "\n"
+            + re.sub(r"^import .*?$", "", dot, flags=re.M) + "\n" + chain + "\n" + transfer + "\n" + wide + "\n" + tree + "\n" + handoff)
 
 
 def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
@@ -517,6 +518,7 @@ def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
         "import Hcu.Check.Pack",
         "import Hcu.Check.WidePack",
         "import Hcu.Check.CausalTail",
+        "import Hcu.Check.CausalGrad",
         "import Hcu.Check.StoreJoin",
         "import Hcu.Check.LSE",
         "import Hcu.Check.Wide",
@@ -544,6 +546,12 @@ def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
     masks = {}
     wide_packing = {}
     fwd, _, dkv, dq = fixture["calls"][1]
+    full_at = {
+        fwd: (1637,),
+        dkv: (425, 429, 433, 437, 745, 750, 1798, 2377, 2389, 2393, 2401, 2653, 2658, 3687),
+        dq: (2, 400, 404, 408, 497, 530, 542, 558, 1610, 1639, 1640, 1751,
+             2319, 2323, 2327, 2410, 2421, 2445, 2450, 3493, 3507, 3508, 3615),
+    }
     queue_stats = {}
     pattern = "h0"
     for i, key in enumerate(sorted(data)):
@@ -721,7 +729,7 @@ def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
         terms.append(f"QueueAge.certify (Eq.mpr (Bool.and_eq_true _ _) hq{i})")
         label = f"warps{i}"
         extra, masks[key] = reconverge.certificate(
-            rows, label, f"code{i}", extra_full=(1637,) if key == fwd else ()
+            rows, label, f"code{i}", extra_full=full_at.get(key, ())
         )
         lines.extend(extra)
         goals.append(f"(Reconverge.accepts code{i} {label} && {label}Reject)")
@@ -745,6 +753,14 @@ def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
                 claims.extend([f"CausalTail.Certified {tail}",
                                f"CausalTail.reject {tail} {label} = true"])
                 terms.extend([tail_proof, "ht.2"])
+            else:
+                grad = f"code{i} {'true' if key == dq else 'false'}"
+                goals.append(f"(CausalGrad.accepts {grad} {name} {label} && CausalGrad.rejects {grad})")
+                pattern = f"⟨{pattern},hg{i}⟩"
+                claims.extend([f"CausalGrad.Certified {grad} {name}",
+                               f"CausalGrad.rejects {grad} = true"])
+                terms.extend([f"CausalGrad.certify hg{i}.1 hm{i}.1 (WidePack.certify hp{i}.1)",
+                              f"hg{i}.2"])
     require(len(wide_packing) == 3, "missing causal BF16 packing proof")
     ids = [sorted(data).index(key) for key in dense_keys]
     claims.append("LSE.Linked " + " ".join(f"code{i} dense{ix}" for ix, i in enumerate(ids)))
@@ -806,7 +822,11 @@ def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
                 terms.append(f"DotTree.fit h{prefix}Tree")
                 if prefix == "wide":
                     claims.append("DotTree.WideFit wideCode wideTrees")
-                    terms.append("DotTree.wideFit (Wide.certify hWide.1) (DotTree.fit hwideTree)")
+                    fit = "DotTree.wideFit (Wide.certify hWide.1) (DotTree.fit hwideTree)"
+                    terms.append(fit)
+                    claims.append(f"Wide.Transfer {tail} wideCode wideTrees")
+                    terms.append(f"Wide.transfer (CausalTail.handoff ({tail_proof}) "
+                                 f"(Wide.certify hWide.1).1) ({fit})")
     if upstream:
         for ix, name in enumerate(("Forward", "KeyValue", "Query")):
             i = sorted(data).index(dense_keys[ix])
@@ -862,6 +882,13 @@ def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
             requires=("entry ABI and CausalTail.Live, reaching the normal output arm, "
                       "projected ISA and Pack.Sem, committed O visible at dot load; "
                       "no claim for the input arithmetic or the zero arm"),
+        ),
+        causal_backward=dict(
+            query=dq, key_value=dkv, address_groups=8, dependencies=dict(query=51, key_value=32),
+            erased=32, operand_edits=18, spill_clobbers=2, unrelated_spill_controls=2,
+            requires=("CausalGrad.Inputs for the selected 64/128 row origin, normal arm reached, "
+                      "matching lengths and block origins at comparisons, compiler spill slots, "
+                      "projected ISA, Pack.Sem; excludes zero-fill and grid scheduling"),
         ),
         wide_packing_requires=(
             "BF16 paths in the 129-row case, straight-line active lanes, "

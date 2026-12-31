@@ -52,3 +52,28 @@ theorem result :
     by decide +kernel,by decide +kernel,by decide +kernel,fun _ => last,by decide +kernel⟩
 #print axioms result
 """)
+
+    def test_gradient_slot_and_branch(self):
+        check_lean("""import Hcu.Check.CausalGrad
+open Hcu.Attention
+open Hcu.Attention.CausalGrad
+def fromSlot (dst v i : Nat) := (step v
+    {file := (Array.range 576).map Address.Expr.reg}
+    (0xd2890000+dst) (256+v+512*(128+i))).map (fun s => Address.src s dst)
+def dq := site true 1
+def dk := site false 2
+def dv := site false 3
+def prog : Raw.Code := #[saveSlot 238 49 12,saveSlot 238 50 13,saveSlot 213 49 8]
+theorem result :
+    fromSlot 4 238 53 = some (slot 53) ∧ fromSlot 4 238 64 = none ∧
+    safe true prog 0 561 = false ∧ safe true prog 1 561 = true ∧
+    safe true prog 2 561 = true ∧ safe false prog 2 561 = false ∧
+    defines true (2,3504,90) 1589 = true ∧ defines true (2,3504,90) 783 = false ∧
+    stride dk = 48 ∧ stride dv = 50 ∧ first dk + 1 = first dv ∧
+    localRow dq 255 = 127 ∧ localRow dv 255 = 63 ∧
+    slotAddress dq 0 1 0 255 15 1 = 65534 ∧
+    slotAddress dk 0 1 128 48 15 1 = 66046 ∧
+    slotAddress dv 0xfffffff0 1 128 48 15 1 = 0x1000101ee ∧
+    guards #[] true = false ∧ guards #[] false = false := by decide +kernel
+#print axioms result
+""")

@@ -145,7 +145,7 @@ def evidence(kernel):
     if kernel == "flash_bwd_dq_dk_dv_loop_seqk_parallel_kernel":
         return (
             "Chain",
-            "密集 dQ、dK/dV 两轮累加、写回、Δ 和 LSE 生产者",
+            "密集两轮累加和统计量，因果 D128 另有八组梯度写回地址和掩码投影",
             "其余特化、指令语义完备性和局部误差界",
         )
     if kernel == "flash_fwd_kernel":
@@ -297,7 +297,7 @@ def obligation(record, name):
             "DLF": ("Hcu/Check/DotGrid.lean", "safe", "投影路径有限且不发生组内阻塞"),
             "Concrete": ("Hcu/Check/DotGrid.lean", "frame", "任意访存事件排列的最终字节与保留区"),
             "Functional": ("integration/WideDot.lean", "value", "有效行公式与唯一写者"),
-            "Numerics": ("integration/DotTree.lean", "wideFit", "逐 PC 舍入传至实数点积的条件界"),
+            "Numerics": ("integration/WideTransfer.lean", "transfer", "BF16 写回和逐 PC 舍入传至实数点积的条件界"),
         }
         path, theorem, note = evidence[role]
         if f"theorem {theorem} " not in (HCU / path).read_text(encoding="utf8"):
@@ -418,6 +418,7 @@ def cases(records):
     lines += ["", "FA2 54 个 Goal 均为 BF16、头维 128。按 Structural 实际引用的符号核对，"
               "表中 M×N 来自对应 kernel_traits。8 个行点积入口按是否清零 dQ 累加区分为 4+4。"
               "头维 128 的 [gfx938 行点积](integration/WideDot.lean) 对照长度 129 的有效行数学值和填充写范围，"
+              "[前向](Hcu/Check/CausalTail.lean)写回逐半字接到 Δ 的读取，[反向](Hcu/Check/CausalGrad.lean)在给定块起点下覆盖八组地址和掩码。"
               "正向列链接到对应的 HCU 部分证据，均不替代任意长度或清零义务。头维 64 的[联合证明](integration/Chain.lean)独立列示。"]
     for kind in ("BugDisproof", "Goal"):
         lines += ["", "## " + kind, "", "| 上游特化 | 正向导出 | 反例、范围及证据 |",
