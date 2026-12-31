@@ -22,6 +22,7 @@ import Hcu.Gfx.Correct
 import Hcu.Gfx.Spill
 import Hcu.Check.Flow
 import Hcu.Check.Raw
+import Hcu.Check.Preflight
 import Hcu.Check.Synchrony
 import Hcu.Check.Dense
 import Hcu.Check.Placement

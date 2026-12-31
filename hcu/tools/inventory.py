@@ -73,6 +73,7 @@ def inventory():
             }
             if submodule:
                 record.update(goals(REPO / path))
+                classify(record)
             yield record
 
 
@@ -113,15 +114,15 @@ def evidence(kernel):
     if kernel in {"sm90_bf16_gemm_impl", "sm100_bf16_gemm_impl"}:
         return (
             "Masked",
-            "双目标 9 次机器字执行、逐元素规格比较与尾行反例",
-            "其他模式、任意浮点误差和通用调度",
+            "9 次掩码执行和 2 次四专家反例形状整核执行",
+            "6 个普通或连续分组特化、任意浮点输入",
         )
     if kernel in {
         "pack_fp32_into_ue8m0",
         "transpose_and_pack_fp32_into_ue8m0",
         "transpose_fp32",
     }:
-        return "Layout", "布局定理和独立 HIP 参考实现", "真实分派、地址宽度与向量对齐"
+        return "Layout", "布局定理、64 位索引、标量指令、对齐探针", "目标库分派与机器地址等价"
     if kernel == "flash_bwd_dot_do_o_kernel":
         return (
             "Dot",
@@ -144,11 +145,11 @@ def evidence(kernel):
     if kernel == "flash_bwd_dq_dk_dv_loop_seqk_parallel_kernel":
         return (
             "Backward",
-            "dQ、dK/dV 累加链、dS 切片与分片重组",
+            "dQ、dK/dV 两轮累加和写回、dS 切片",
             "实际寻址、竞争与精度",
         )
     if kernel == "flash_fwd_kernel":
-        return "Combine", "主核累加链、指数切片、在线前向与空行 LSE", "全路径寻址、掩码、同步与容差"
+        return "Combine", "两轮累加、在线最大值、分母、写回和空行 LSE", "全路径寻址、掩码、同步与容差"
     if kernel == "flash_fwd_splitkv_combine_kernel":
         return "Combine", "FA2 分片还原、合并与 LSE", "分片归属、缓存和机器读写"
     if "paged" in kernel:
@@ -206,6 +207,140 @@ def evidence(kernel):
     return None, "", "尚未分类，需单独核对上游规格"
 
 
+# Apply exclusions to individual claims. Some PTX-specific disproofs
+# share their entry point with a portable bounds or numeric claim.
+PTX_ONLY = {
+    "uncommitted_tcCp_smem_war_race_issue528": "tcgen05.cp 提交",
+    "ptx_unfenced_cross_proxy_war_issue547": "PTX 跨代理 WAR",
+    "refill_value_execution_valid_issue547": "PTX 跨代理重填执行",
+    "unfenced_not_drf_cond_issue547": "PTX 跨代理 fence 条件",
+}
+NEEDS = {
+    "DRF": "并发读写互斥",
+    "DLF": "所有工作组完成",
+    "Concrete": "真实访存范围及未写区",
+    "Numerics": "写回误差规格",
+    "Functional": "最终值等价",
+    "Structural": "结构前提与地址约束",
+}
+BF16 = {"sm90_bf16_gemm_impl", "sm100_bf16_gemm_impl"}
+
+
+PREFLIGHT = {
+    "masked_flips_posInf_neg_scale_issue3191": ("safeScale", "负无穷掩码的缩放反例及实机指令探针"),
+    "not_null_safe_zero_headdim_bwd_crash": ("emptyInputs", "头维为零时拒绝空地址"),
+    "not_launch_fits_zero_seqlen_k_bwd": ("launch", "零键长拒绝启动与正网格边界"),
+    "not_one_writer_issue3104": ("issue3104", "LSE 批间步长与写者冲突"),
+    "not_context_lens_reads_in_bounds_zero_context_oob": ("zeroContext", "零工作量末项拒绝读取"),
+    "not_reads_land_paged_kv_seqlen_k_int32_overflow": ("pagedOverflow", "分页有符号溢出与末页界"),
+    "not_accumulating_einsum_spec_issue476": ("issue476", "累加和覆盖的等价条件"),
+}
+
+
+def obligation(record, name):
+    role, key = name.split(".")[-2:]
+    negative = record["kind"] == "BugDisproof" or key.startswith("not_")
+    status = "open"
+    target = NEEDS.get(role, key)
+    path = ""
+    if key in PTX_ONLY:
+        status = "ptx-specific"
+        target = PTX_ONLY[key] + " 仅排除原机制，保留 LDS 复用检查"
+    elif key in {"not_distinct_cta_writers_issue492",
+                 "not_distinct_cta_writers_issue514"} and record["kernel"] in BF16:
+        status = "checked-instance"
+        target = "四专家掩码，两种启动的写互斥与空组保留"
+        path = "Hcu/Gfx/Spill.lean"
+    elif key.endswith(("issue490", "issue518")):
+        status = "reference"
+        target = ("64 位索引与 32 位截断反例" if key.endswith("490")
+                  else "标量访问和 4 字节对齐反例")
+        path = "Hcu/Check/LayoutGrid.lean"
+    elif negative and key in PREFLIGHT:
+        status = "reference"
+        theorem, target = PREFLIGHT[key]
+        path = "Hcu/Check/Preflight.lean"
+        if f"theorem {theorem} " not in (HCU / path).read_text(encoding="utf8"):
+            raise ValueError(theorem)
+    elif negative:
+        target = key
+    elif record.get("mode"):
+        target = record["mode"] + " " + target
+    if path and not (HCU / path).is_file():
+        raise ValueError(path)
+    return dict(name=name, role=role, negative=negative, status=status,
+                target=target, witness=path)
+
+
+def classify(record):
+    root = (REPO / record["path"]).parent
+    if record["kernel"] in BF16 and record["kind"] == "Goal":
+        text = (root / "Internal/Structural/Structural.lean").read_text(encoding="utf8")
+        (record["mode"],) = set(re.findall(r"\.(normal|mGrouped\w+)\b", text))
+    record["has_ptx"] = (root / "kernel.ptx").is_file()
+    record["obligations"] = [obligation(record, name) for name in record["exports"]]
+    if len(set(record["exports"])) != len(record["exports"]):
+        raise ValueError(record["path"])
+
+
+def cases(records):
+    entries = [r for r in records if "obligations" in r]
+    claims = [o for r in entries for o in r["obligations"]]
+    counts = collections.Counter(o["status"] for o in claims)
+    mixed = sum(0 < sum(o["status"] == "ptx-specific" for o in r["obligations"])
+                < len(r["exports"]) for r in entries)
+    if (len(entries), len(claims), mixed) != (202, 925, 2):
+        raise ValueError("review changed exports or mixed exclusions")
+    lines = [
+        "# 按特化核对上游声明",
+        "",
+        "从 [总表](PARITY.md) 进入具体文件。链接指向固定 proofs 子仓。"
+        "命令 `python tools/inventory.py` 逐声明校验，并在本地生成含全限定名、状态、见证和待证命题的 JSON。",
+        "",
+        "169 个 Goal 中 58 个含结构反例。33 个 BugDisproof 有 50 项导出。"
+        "正向声明按原文件列出，列名中的 DRF、DLF、Concrete、Numerics、Functional 分别涉及"
+        "数据竞争、终止、访存范围、数值和最终值。反例保留原命题名。"
+        "未勾销的义务都保留，不能从同族数学定理推出某个特化通过。",
+        "",
+        f"925 项声明中，{counts['checked-instance']} 项有对应 gfx938 整核实例，"
+        f"{counts['reference']} 项有参考实现证据，{counts['ptx-specific']} 项只排除原 PTX 机制，"
+        f"{counts['open']} 项待对应。两份混合文件仍保留独立的越界或数值问题。",
+        "",
+        "上游六个 BF16 Goal 属于 normal 或 mGroupedContiguous。"
+        "本仓 masked 整核执行只能直接对照两个 BF16 反例入口。"
+        "FP8、FP4、TF32 及其他库没有仅凭名称被排除。",
+    ]
+    for kind in ("BugDisproof", "Goal"):
+        lines += ["", "## " + kind, "", "| 上游特化 | 正向导出 | 反例、范围及证据 |",
+                  "|---|---|---|"]
+        for r in entries:
+            if r["kind"] != kind:
+                continue
+            label = f"{r['family']} / {r['kernel']} / {r['variant']}"
+            link = f"[{label}](../{r['path']})"
+            positive, notes = [], []
+            if r.get("mode"):
+                notes.append("待补 " + r["mode"])
+            if not r["has_ptx"]:
+                notes.append("上游无 kernel.ptx，保留声明")
+            for o in r["obligations"]:
+                name = o["name"].split(".")[-1]
+                if not o["negative"]:
+                    positive.append(o["role"] + "." + name)
+                    continue
+                detail = f"`{name}`"
+                if o["status"] == "ptx-specific":
+                    detail += " " + o["target"]
+                elif o["witness"]:
+                    detail += f" [{o['target']}]({o['witness']})"
+                else:
+                    detail += " 待核"
+                notes.append(detail)
+            lines.append(f"| {link} | {' · '.join(positive) or '—'} | "
+                         f"{'<br>'.join(notes) or '待对应'} |")
+    return "\n".join(lines) + "\n"
+
+
 def markdown(records):
     rows = collections.defaultdict(list)
     for r in records:
@@ -215,6 +350,8 @@ def markdown(records):
         raise ValueError("kernel family count")
     lines = [
         "# 按 NV 证明入口对齐 gfx938",
+        "",
+        "[逐特化核对 202 个文件与 925 项导出](CASES.md)",
         "",
         "运行 `python tools/inventory.py` 校验本文与固定版本，生成 `hygon_tmp/nv-inventory.json`。"
         "逐入口记录含 Git 对象、特化、声明名、证据路径和待补项。"
@@ -254,14 +391,13 @@ if __name__ == "__main__":
     print(dict(counts), dict(roles))
     if counts != {"lean": 140, "specs": 36, "Goal": 169, "BugDisproof": 33}:
         raise SystemExit("unexpected NV inventory")
-    dest = HCU / "PARITY.md"
-    content = markdown(records)
-    if args.write:
-        dest.write_bytes(content.encode())
-    elif content != dest.read_text(encoding="utf8"):
-        raise SystemExit(
-            "stale parity matrix; inspect changes before regenerating with --write"
-        )
+    for filename, make in (("PARITY.md", markdown), ("CASES.md", cases)):
+        content = make(records)
+        dest = HCU / filename
+        if args.write:
+            dest.write_bytes(content.encode())
+        elif content != dest.read_text(encoding="utf8"):
+            raise SystemExit(f"stale {filename}; inspect before regenerating with --write")
     out = HCU / "hygon_tmp" / "nv-inventory.json"
     out.parent.mkdir(exist_ok=True)
     out.write_text(

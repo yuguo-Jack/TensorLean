@@ -96,12 +96,23 @@ def stripe (code : Code) (q : Chain) : Bool := Id.run do
     part := part+1
   return true
 
+-- The gfx938 mask-scale experiment found lane-dependent results for an
+-- e32 MUL immediately feeding EXP. Exclude precisely this pair of words,
+-- without inferring the latency of other instructions or encodings.
+def adjacent (mul ex : Nat) : Bool :=
+  mul / 2^25 == 5 && ex / 2^25 == 63 && ex / 512 % 256 == 32 &&
+  ex % 512 == 256 + mul / 2^17 % 256
+
+def separated (code : Code) : Bool :=
+  (List.range code.size).all fun i => !adjacent (fst code i) (fst code (i+1))
+
 def bound (code : Code) (bf : Bool) (qs : List Chain) (fs : List Flow) : Bool :=
-  boundaries code && allSites code qs &&
+  separated code && boundaries code && allSites code qs &&
   qs.all valid && supplied fs qs &&
   (qs.all fun q => stripe code q && q.steps.all (checkStep code bf q.transposed)) && fs.all (checkFlow code bf)
 
 def Checked (code : Code) (bf : Bool) (qs : List Chain) (fs : List Flow) : Prop :=
+  (∀ i, i < code.size → adjacent (fst code i) (fst code (i+1)) = false) ∧
   boundaries code = true ∧ allSites code qs = true ∧
   (∀ q ∈ qs, Contracts q ∧ stripe code q = true ∧
     (Axis.axes q.transposed q.depth).Perm (List.range (16*q.depth)) ∧ ∀ s ∈ q.steps, checkStep code bf q.transposed s = true) ∧
@@ -109,8 +120,9 @@ def Checked (code : Code) (bf : Bool) (qs : List Chain) (fs : List Flow) : Prop 
 
 theorem certify {code bf qs fs} (ok : bound code bf qs fs = true) : Checked code bf qs fs := by
   simp only [bound,Bool.and_eq_true] at ok
-  obtain ⟨⟨⟨⟨⟨b,sites⟩,val⟩,links⟩,steps⟩,flows⟩ := ok
-  refine ⟨b,sites,?_,connect links,List.all_eq_true.mp flows⟩
+  obtain ⟨⟨⟨⟨⟨⟨sep,b⟩,sites⟩,val⟩,links⟩,steps⟩,flows⟩ := ok
+  simp only [separated,List.all_eq_true,List.mem_range,Bool.not_eq_true'] at sep
+  refine ⟨sep,b,sites,?_,connect links,List.all_eq_true.mp flows⟩
   intro q mem
   have checked := List.all_eq_true.mp val q mem
   have route : q.depth = 4 ∨ q.depth = 8 ∧ q.transposed = false := by
