@@ -1,4 +1,4 @@
-"""Verify the interior control slice of the pinned public gfx938 W16A16 CO."""
+"""Verify projected launch, routing and stores of the pinned public gfx938 W16A16 CO."""
 import argparse
 import os
 import re
@@ -24,6 +24,11 @@ EDITS = [(145, 1), (474, 256), (479, 1), (482, 1 << 32), (498, 256),
          (719, 1), (752, 1 << 32), (812, 1 << 41), (900, 1 << 50),
          (1063, 1), (1245, 1), (1426, 1), (1444, 1), (1538, 1),
          (2374, 1 << 40), (2633, 1)]
+
+ENTRY_EDITS = [5, 40, 74, 137, 138, 139, 140, 301, 303, 306, 307, 308, 351, 355,
+               364, 365, 370, 371, 373, 374, 376, 377, 378, 380, 382, 383, 385,
+               386, 388, 395, 408, 410, 412, 416, 417, 425, 428, 435, 437, 442,
+               443, 444, 451, 457, 458, 472, 473]
 
 GRID_EDITS = [0, 7, 19, 34, 49, 53, 64, 73, 78, 91, 102, 105, 114, 121, 127,
               131, 135, 186, 189, 192, 200, 202, 204, 208, 211, 216, 217, 227, 230]
@@ -84,7 +89,8 @@ def source(rows, upstream=False):
         checks.append(f"!Feed.check (code.set! {pc} (code[{pc}]! ^^^ 1))")
     for pc in GRID_EDITS:
         checks.append(f"!Dispatch.guards (code.set! {pc} (code[{pc}]! ^^^ 1))")
-    header = "import Hcu.Check.Dispatch"
+    checks.append(f"({ENTRY_EDITS} : List Nat).all (Entry.lost code)")
+    header = "import Hcu.Check.GridEntry"
     proof = "theorem sound (ok : verify = true) : Claims"
     close = "theorem result : Claims := sound (by native_decide)"
     if upstream:
@@ -92,10 +98,10 @@ def source(rows, upstream=False):
         header = re.sub(r"^#print axioms .*?$", "", adapter, flags=re.M)
         proof = "theorem proveTile (ok : verify = true) : Claims"
         close = "theorem result : ComparedTile := sound (by native_decide)"
-    bind = """def ComparedTile := Claims ∧ NV.Contract code
+    bind = """def ComparedTile := Claims ∧ NV.ComparedGrid code
 theorem sound (yes : verify = true) : ComparedTile :=
   let h := proveTile yes
-  ⟨h,NV.checked (h.2.1 64 (by decide) (by decide)).2.1⟩
+  ⟨h,NV.joined h.2.2.1⟩
 """ if upstream else ""
     return f"""{header}
 open Hcu.Contiguous
@@ -103,15 +109,15 @@ set_option maxRecDepth 32768
 set_option maxHeartbeats 8000000
 def code : Hcu.Attention.Raw.Code := #{rows}
 def negatives := {" && ".join(checks)}
-def verify := Dispatch.guards code && Feed.check code && Interior.check code && ((List.range 64).all fun j => accepted code (j+1)) && negatives
-def Claims := Interior.Stores code ∧ (∀ n, 0 < n → n ≤ 64 → Dispatch.Grid code n) ∧ negatives = true
+def verify := Dispatch.guards code && Feed.check code && Interior.check code && ((List.range 64).all fun j => accepted code (j+1)) && (Entry.check code && negatives)
+def Claims := Interior.Stores code ∧ (∀ n, 0 < n → n ≤ 64 → Dispatch.Grid code n) ∧ Entry.Whole code ∧ negatives = true
 {proof} := by
   simp only [verify,Bool.and_eq_true,List.all_eq_true,List.mem_range] at ok
-  refine ⟨Interior.stores ok.1.1.2,?_,ok.2⟩
-  intro n lo hi
-  obtain ⟨k,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (by omega : n ≠ 0)
-  exact Dispatch.grid ok.1.1.1.1
-    (Feed.refineTile ok.1.1.1.2 (certify (ok.1.2 k (by omega))) (Interior.stores ok.1.1.2))
+  have grid (n : Nat) (lo : 0 < n) (hi : n ≤ 64) : Dispatch.Grid code n := by
+    obtain ⟨k,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (by omega : n ≠ 0)
+    exact Dispatch.grid ok.1.1.1.1
+      (Feed.refineTile ok.1.1.1.2 (certify (ok.1.2 k (by omega))) (Interior.stores ok.1.1.2))
+  exact ⟨Interior.stores ok.1.1.2,grid,Entry.certify ok.2.1 (grid 64 (by decide) (by decide)),ok.2.2⟩
 {bind}#print axioms sound
 {close}
 #print axioms result
@@ -130,8 +136,10 @@ def verify(image, asm=None, upstream=False):
     clean, closed = machine.dependencies(proc.stdout)
     return dict(nv_bf16_contract=upstream, image=IMAGE, widths=WIDTHS, source=sha256(proof.encode()).hexdigest(),
                 soundness_axioms=clean, closed_instance_axioms=closed,
-                tile=[256, 256, 64], waves=12, depths=64, negative_edits=len(EDITS) + len(TAIL_EDITS) + len(FEED_EDITS) + len(GRID_EDITS),
-                scope="PC 474-2633 with dispatch and input setup slices, K=64..4096 step 64, interior, alpha=1, beta=0, "
+                tile=[256, 256, 64], waves=12, depths=64, negative_edits=len(EDITS) + len(TAIL_EDITS) + len(FEED_EDITS) + len(GRID_EDITS) + len(ENTRY_EDITS),
+                entry=dict(m=[256, 2048, 2816], n=4096, k=4096, modes=2, experts=4, wave_runs=30720,
+                           scalar_nop_rejections=len(ENTRY_EDITS), fixed_virtual_bases=True),
+                scope="PC 0-2633 for the three entry shapes; core 474-2633 with setup slices, K=64..4096 step 64, interior, alpha=1, beta=0, "
                       "projected branches, operand order, phase progress, DS and B routing, 256x256 stores, BF16 pack, "
                       "exact integer per-channel expression, K permutation, grid writers N=4096 M=256*m",
                 requires="DTK row split and live-ins, phase barriers with retirement; "

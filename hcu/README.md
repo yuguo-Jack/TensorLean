@@ -319,7 +319,7 @@ python -m hcu_verify.contiguous --image contiguous.co --asm contiguous.asm
 python tools/accept.py --deepgemm --contiguous contiguous.co
 ```
 
-省略 `--asm` 时使用[行宽位图](tests/contiguous.widths)，位 1 表示第 i 行占两个 DWORD，最低位在前。CO、位图均校验 SHA-256。统一验收对这份 CO 独立重放两次，范围见[验证状态](STATUS.md#连续分组的内块控制流)和[逐项取数示例](STATUS.md#连续分组的输入与缩放)。
+省略 `--asm` 时使用[行宽位图](tests/contiguous.widths)，位 1 表示第 i 行占两个 DWORD，最低位在前。CO、位图均校验 SHA-256。统一验收对这份 CO 独立重放两次，范围见[验证状态](STATUS.md#连续分组的内块控制流)、[逐项取数示例](STATUS.md#连续分组的输入与缩放)和[三种真实机器字入口回放](STATUS.md#连续分组从入口到退出)。
 
 先按上游集成步骤准备依赖。用 `python -m hcu_verify.contiguous --image contiguous.co --upstream` 把同一 CO 的整块网格证明接到四个普通和两个连续分组 BF16 入口的数学规格。也可执行 `python tools/accept.py --upstream --contiguous contiguous.co`。回执的 `nv_bf16_contract` 指明已实例化[条件比较及填充差异](STATUS.md#连续分组的工作组分派及上游对照)。它不改变 [CASES.md](CASES.md) 里尚未闭合的声明。
 

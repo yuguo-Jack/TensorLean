@@ -94,3 +94,33 @@ theorem result :
     guards #[] = false := by decide +kernel
 #print axioms _root_.result
 """)
+
+    def test_entry(self):
+        self.assertEqual(len(set(contiguous.ENTRY_EDITS)), 47)
+        self.assertIn("Entry.Whole code", contiguous.source([]))
+        self.assertIn("NV.joined", contiguous.source([], True))
+        check_lean("""import Hcu.Check.GridEntry
+open Hcu.Contiguous.Entry
+open Hcu.Attention.Raw
+def start : File := both {} 0 args
+def init := scalar start false 11 (two 0xc00206c0 0)
+def extInit := scalar start true 11 (two 0xc0060180 4)
+def read (f : Option File) (r : Nat) := f.bind fun g => rd g r
+def waitFor (f : Option File) := f.bind fun g => scalar g false 11 0xbf8cc07f
+def dec := scalar (both {} 28 weight) false 1 0x809c901c
+def decHi := dec.bind fun g => scalar g false 1 0x829d801d
+def advance := scalar (put (both {} 44 (weight-16)) 101 128) true 1 0x802c652c
+def advanced := advance.bind fun g => scalar g true 1 0x822d802d
+theorem result :
+    read init 27 = none ∧ read (waitFor init) 27 = some 1 ∧
+    read extInit 6 = none ∧ read (waitFor extInit) 6 = some table ∧
+    read (waitFor (scalar start true 11 (two 0xc0060180 3))) 6 = none ∧
+    (decHi.bind fun f => pair f 28) = some (weight-16) ∧
+    (advanced.bind fun f => pair f 44) = some (weight+112) ∧
+    (dec.bind fun f => pair f 28) ≠ some (weight-16) ∧
+    (advance.bind fun f => pair f 44) ≠ some (weight+112) ∧
+    split24 45 3 14 = (15,0) ∧ split24 47 3 15 = (15,2) ∧
+    split24 45 3 13 ≠ (15,0) ∧ split24 45 3 16 ≠ (15,0) ∧
+    check #[] = false := by decide +kernel
+#print axioms _root_.result
+""")

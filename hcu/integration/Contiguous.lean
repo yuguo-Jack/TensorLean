@@ -1,4 +1,4 @@
-import Hcu.Check.Dispatch
+import Hcu.Check.GridEntry
 import CUDA.deepgemm.src.deep_gemm.include.deep_gemm.impls.sm90_bf16_gemm
 import CUDA.deepgemm.src.deep_gemm.include.deep_gemm.impls.sm100_bf16_gemm
 
@@ -227,6 +227,27 @@ def Contract (c : Attention.Raw.Code) :=
 theorem checked {c : Attention.Raw.Code} (ok : Tile c 64) : Contract c :=
   ⟨fun i j => grouped i j ok,fun i j z old => ordinary i j z old ok,preconditions,padding ok,ok⟩
 
+
+-- In these concrete launches the layout lookup uses the byte address
+-- for the same block start as the HCU expression in the comparison.
+def ComparedGrid (c : Attention.Raw.Code) :=
+  Contract c ∧ ∃ g, Entry.graph c = some g ∧ Entry.Complete c g ∧
+    ∀ m, m ∈ [1,8,11] → ∀ (ext : Bool) (i : Fin (256*m)) (j : Fin 4096)
+      (a : Input 4) (e : Fin 4), a.layout (base i) = e.val →
+      a.layout (i.val/a.alignment*a.alignment) = a.layout (base i) →
+      Entry.Cell c g ext m (a.layout (base i)) i j ∧
+      ((value a e 64 i j = nv90 a 64 (256*m) 0 i j ∧
+        value a e 64 i j = nv100 a 64 (256*m) 0 i j) ↔
+        (a.layout i = 0xffffffff → ideal a e 64 i j = 0))
+
+theorem joined {c : Attention.Raw.Code} (ok : Entry.Whole c) : ComparedGrid c := by
+  obtain ⟨grid,_,g,hg,steps,cells⟩ := ok
+  refine ⟨checked grid.2.1,g,hg,steps,?_⟩
+  intro m hm ext i j a e first align
+  exact ⟨cells m hm ext _ i j (first ▸ e.isLt : a.layout (base i) < 4) i.isLt j.isLt,
+    grouped i j grid.2.1 a e first align⟩
+
+#print axioms joined
 #print axioms checked
 #print axioms preconditions
 #print axioms padding
