@@ -494,8 +494,12 @@ def chain_source():
     transfer = (root / "Transfer.lean").read_text(encoding="utf8")
     wide = (root / "WideDot.lean").read_text(encoding="utf8")
     handoff = (root / "WideTransfer.lean").read_text(encoding="utf8")
-    return ("import Hcu.Check.CausalTail\n" + fold_source() + "\n"
-            + re.sub(r"^import .*?$", "", dot, flags=re.M) + "\n" + chain + "\n" + transfer + "\n" + wide + "\n" + tree + "\n" + handoff)
+    word = (root / "Word.lean").read_text(encoding="utf8")
+    scheduled = (root / "ScheduledDot.lean").read_text(encoding="utf8")
+    return ("import Hcu.Check.OutputGrid\nimport Reconstruct.Numerics.StandardModel\n"
+            "import Spec.Numerics.FloatFormat\nimport Hcu.Check.CausalTail\n" + fold_source() + "\n"
+            + re.sub(r"^import .*?$", "", dot, flags=re.M) + "\n" + chain + "\n" + transfer + "\n" + wide + "\n" + tree + "\n" + handoff
+            + "\n" + word + "\n" + scheduled)
 
 
 def loading(rows, record):
@@ -559,6 +563,7 @@ def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
         "import Hcu.Check.StoreValue",
         "import Hcu.Check.MaskTrace",
         "import Hcu.Check.BarrierFault",
+        "import Hcu.Check.OutputGrid",
         "import Hcu.Check.StoreJoin",
         "import Hcu.Check.LSE",
         "import Hcu.Check.Wide",
@@ -946,17 +951,26 @@ def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
                 claims.append(f"StoreMask.Precise {mask}")
                 terms.append(precise)
                 if key == fwd:
-                    claims.append(f"StoreMask.Output {cell}")
+                    claims.append(f"StoreMask.Output {cell} {name}")
                     cell_proof = (f"StoreMask.output {exact_gate} hspan{i}.1 (CausalPath.certify hpath{i}.1) "
                                   f"({tail_proof}) ({payload_proof})")
                     terms.append(cell_proof)
+                    grid_fwd = f"OutputGrid.forward ({workgroup}) ({cell_proof})"
+                    output_group, output_code = name, f"code{i}"
+                    claims.extend([f"OutputGrid.Forward {cell} {name}", f"OutputGrid.FullO code{i} {name}"])
+                    terms.extend([grid_fwd, f"OutputGrid.fullO ({grid_fwd})"])
                 else:
                     arms = f"CausalGrad.certify hg{i}.1 hm{i}.1 (WidePack.certify hp{i}.1)"
                     grid = f"CausalGrid.certify hj{i}.1 ({arms})"
                     final = (f"FinalCell.certify (q := {is_q}) (CausalPath.certify hpath{i}.1) "
                              f"({loop}) ({arms}) ({grid}) ({payload_proof}) (by simp) (by simp)")
                     claims.append(f"StoreMask.Gradients {cell} {name} {is_q}")
-                    terms.append(f"StoreMask.gradients (q := {is_q}) {precise} ({final})")
+                    grad = f"StoreMask.gradients (q := {is_q}) {precise} ({final})"
+                    terms.append(grad)
+                    grid_back = f"OutputGrid.gradients ({workgroup}) ({grad})"
+                    claims.extend([f"OutputGrid.Gradients code{i} {label} program{i} paths{i} {name} {is_q}",
+                                   f"OutputGrid.FullG code{i} {name} {is_q}"])
+                    terms.extend([grid_back, f"OutputGrid.fullG ({grid_back})"])
             cells[key] = (cell, cell_proof)
     require(len(wide_packing) == 3, "missing causal BF16 packing proof")
     ids = [sorted(data).index(key) for key in dense_keys]
@@ -998,6 +1012,9 @@ def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
         claims.append("DotGrid.Safe true wideCode")
         terms.append("DotGrid.safe (w := true) (c := wideCode) (Wide.certify hWide.1).1")
         cell, cell_proof = cells[fwd]
+        grid_link = f"OutputGrid.handoff ({grid_fwd}) (Wide.certify hWide.1).1"
+        claims.append(f"OutputGrid.Handoff {cell} {output_group} wideCode")
+        terms.append(grid_link)
         claims.append(f"StoreMask.ToWide {cell} wideCode")
         terms.append(f"StoreMask.wide ({cell_proof}) (Wide.certify hWide.1).1")
         if upstream:
@@ -1027,6 +1044,10 @@ def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
                     claims.append("DotTree.WideFit wideCode wideTrees")
                     fit = "DotTree.wideFit (Wide.certify hWide.1) (DotTree.fit hwideTree)"
                     terms.append(fit)
+                    claims.append(f"ScheduledDot.Schedule {output_code} {output_group} wideCode wideTrees")
+                    terms.append(f"ScheduledDot.schedule ({grid_link}) (Wide.certify hWide.1) hwideTree")
+                    claims.append("ScheduledDot.Fault wideCode wideTrees")
+                    terms.append("ScheduledDot.fault (Wide.certify hWide.1) hwideTree")
                     claims.append(f"Wide.Transfer {tail} wideCode wideTrees")
                     terms.append(f"Wide.transfer (CausalTail.handoff ({tail_proof}) "
                                  f"(Wide.certify hWide.1).1) ({fit})")
@@ -1131,6 +1152,11 @@ def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
                                                 status="deadlock_in_four_wave_model",
                                                 other_waves_halted=True,
                                                 completion_if_last_wave_can_release_alone=True)),
+            shared_images=dict(outputs=["O", "dQ", "dK", "dV"], bytes_per_image=66048,
+                               halfwords_per_image=33024, schedules=["O", "dQ", "dK+dV"],
+                               last_issue=True, dot_reads_same_O=wide_dot,
+                               upstream_row_error=("FA2 signed propagation + per-node RNE FP32 budget "
+                                                   "or exponent 255 witness" if wide_dot and upstream else None)),
             causal_gradient_last_issues=3*129*2*128, causal_double_issues=2*64*2*128,
             dense_dot_reads=128*2*64 if dot_root is not None else 0,
             causal_dot_reads=129*2*128 if wide_dot else 0,
@@ -1139,7 +1165,8 @@ def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
                       "and local ISA semantics. Last issued "
                       "causal gradient store follows from the completed history. Device "
                       "visibility still requires per-thread order. Dot handoff assumes the two stored halves "
-                      "are visible. No conclusion on numerical accuracy of the recurrence."),
+                      "are visible. Row error uses exact dO, no FP32 overflow or FTZ. "
+                      "No conclusion on numerical accuracy of the softmax recurrence."),
         ),
         stored_accumulators=dict(
             dense_pairs=sum(map(len, pairs.values())),

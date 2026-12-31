@@ -163,14 +163,14 @@ theorem gradients (checkedMasks : Precise c (CausalPath.grad q) bs) (done : Fina
 -- Forward has a single compare, PC 291, and one saved-EXEC gate,
 -- PCs 1637..1638. Active rows are determined by z and the thread.
 def Output (c : Code) (l : Reconverge.Labels) (mode : View)
-    (qs : List Chain) (fs : List Flow) :=
+    (qs : List Chain) (fs : List Flow) (bs : List Group) :=
   ∃ g, Sync.graph c = some g ∧
     ∀ base h i j, base+66048 ≤ 2^64 → h < 2 → i < 129 → j < 128 →
       let z := 2-i/64
       let tid := Placement.owner (i%64) j
       CausalTail.enabled z tid = true ∧
       CausalTail.address base h z tid (j/8) (j%2) = CausalTail.target base h i j ∧
-      ∃ r, Pack.Payload c r ∧
+      ∃ r, (∃ b : Group, bs = [b] ∧ b.routes[j/8]? = some r) ∧ Pack.Payload c r ∧
         c[r.store]? = some (two (0xdc708000+16*(j/8)) (0x7f0001+256*r.data)) ∧
         ∀ t stop xs, CausalK.Trace g .out z (tid/64) t stop xs → g[stop]? = some .halt →
           xs.count r.store = 1 ∧ ∃ gap x, xs = gap ++ r.store::x ∧
@@ -185,7 +185,7 @@ theorem output {s j e}
     (path : CausalPath.Certified c .out bs)
     (tail : CausalTail.Certified c bs)
     (checked : StoreValue.Certified c l (.norm s j e) qs fs (allRoutes bs)) :
-    Output c l (.norm s j e) qs fs := by
+    Output c l (.norm s j e) qs fs bs := by
   obtain ⟨_,g,u,_,hg,rfl,_,_,_,_,one⟩ := tail
   refine ⟨g,hg,?_⟩
   intro base h i col mem hh hi hj z tid
@@ -198,7 +198,7 @@ theorem output {s j e}
     exact CausalPath.output path act (b:=u) rfl rp hg (CausalK.base tr) done
   have seen := StoreCell.issue checked hg (StoreCell.member (by simp) rp)
     (by omega : col%2 < 2) (by simp) once
-  refine ⟨enabled,eq,r,pay,word,?_⟩
+  refine ⟨enabled,eq,r,⟨_,rfl,rp⟩,pay,word,?_⟩
   intro t stop xs tr done
   obtain ⟨ct,gap,x,cut,visit⟩ := seen _ _ _ tr done
   obtain ⟨_,atPC⟩ := past tr cut
@@ -239,12 +239,12 @@ def ToWide (c : Code) (l : Reconverge.Labels) (mode : View) (qs : List Chain)
               buffer (base+u+2*(j%8)) =
                 conv (readValue c values a o mac zero (tid%64) r.store x (port r (j%2)) es))
 
-theorem wide {dot} (actual : Output c l mode qs fs) (replayed : Wide.Replayed dot) :
+theorem wide {dot} (actual : Output c l mode qs fs bs) (replayed : Wide.Replayed dot) :
     ToWide c l mode qs fs dot := by
   obtain ⟨g,hg,all⟩ := actual
   refine ⟨g,hg,?_⟩
   intro base h i j mem hh hi hj z tid p dst
-  obtain ⟨_,eq,r,_,word,issued⟩ := all base h i j mem hh hi hj
+  obtain ⟨_,eq,r,_,_,word,issued⟩ := all base h i j mem hh hi hj
   obtain ⟨log,u,run,dout,out,off,lim⟩ := Wide.pairAt replayed hh hi hj
   have addr : dst+2*(j%2) = base+u+2*(j%8) := by
     have same : CausalTail.target base h i j = base+u+2*(j%8) := by

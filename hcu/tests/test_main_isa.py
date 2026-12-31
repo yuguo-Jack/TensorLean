@@ -14,7 +14,9 @@ class MainTests(unittest.TestCase):
         dense = json.loads(DATA.with_name("attention_launch.json").read_bytes())
         wide = json.loads(DATA.with_name("attention_causal_launch.json").read_bytes())
         launches(calls, dense, wide)
-        for key, value in [("flags", 0xffe), ("grid", [1, 1, 2]), ("lengths", [128, 129]),
+        for key, value in [("flags", 0xffe), ("lse", 0xeff), ("lse", 0xff7),
+                           ("forward", 0xfe), ("outputs", 0x7fff), ("window", 9), ("sequence", 15),
+                           ("grid", [1, 1, 2]), ("lengths", [128, 129]),
                            ("block", [128, 1, 1]), ("key", calls[0][1])]:
             with self.assertRaises(Unsupported):
                 launches(calls, dense, {**wide, key: value})

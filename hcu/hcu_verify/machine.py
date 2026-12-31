@@ -17,6 +17,12 @@ from .capture import require, symbol
 from .pipeline import ALLOWED, ROOT, Invalid
 
 
+def cast_source():
+    """Share finite-word semantics across Attention and GEMM."""
+    root = ROOT / "integration"
+    return "\n".join((root / name).read_text(encoding="utf8") for name in ("Word.lean", "Cast.lean"))
+
+
 def backend():
     """Use only a freshly built project library, never an evidence directory."""
     subprocess.run(

@@ -220,6 +220,32 @@ static unsigned check_dot(unsigned width, unsigned pitch, unsigned input_bytes) 
     return flags;
 }
 
+// The causal forward kernel stores one FP32 LSE for each (head,row).
+// Check that this exact byte interval survives the selected launches.
+// These are host-side predicates, not a device pointer or allocation dump.
+extern "C" unsigned causal_lse_layout() {
+    std::lock_guard<std::mutex> guard(lock);
+    if (invalid_field || count != 4) return 0;
+    constexpr uint64_t size = 2*129*4;
+    uint64_t a = statistics[0][0];
+    if (!a || a%4 || a > UINT64_MAX-size) return 0;
+    auto away = [a](uint64_t p, uint64_t bytes) {
+        return p && p%4==0 && p<=UINT64_MAX-bytes &&
+               (a < p ? p-a >= size : a-p >= bytes);
+    };
+    unsigned flags = 1;
+    if (a == statistics[2][0] && a == statistics[3][0]) flags |= 2;
+    if (fields[0][1] == 0 && observed[0][7] == 129) flags |= 4;
+    if (away(statistics[1][1], 2*256*4) &&
+        statistics[1][1] == statistics[2][1] && statistics[1][1] == statistics[3][1]) flags |= 8;
+    for (unsigned i=0; i<4; ++i) {
+        if (away(outputs[i].ptr, 66048)) flags |= 16u << i;
+        const auto &v = i == 3 ? inputs[1][0] : inputs[0][i];
+        if (v.row == 256 && v.head == 128 && away(v.ptr, 66048)) flags |= 256u << i;
+    }
+    return flags;
+}
+
 extern "C" unsigned causal_zero_window() {
     std::lock_guard<std::mutex> guard(lock);
     return invalid_field ? 0 : zero_window;

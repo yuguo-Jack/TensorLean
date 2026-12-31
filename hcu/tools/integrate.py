@@ -40,6 +40,7 @@ def main():
     env["LEAN_PATH"] = str(HCU / ".lake/build/lib/lean")
     sys.path.insert(0, str(HCU))
     from hcu_verify.pipeline import ALLOWED
+    from hcu_verify import machine
 
     specs = HCU.parent / "specs"
     if (specs / "lean-toolchain").read_text().strip() != versions[0]:
@@ -106,6 +107,7 @@ def main():
             "equivalent", "empty", "backward", "queryKey",
             "Fold.forward", "Fold.keyValue", "Fold.query", "Fold.chain", "Fold.transfer",
             "Delta.value", "Wide.value", "Wide.transfer", "DotTree.fit", "DotTree.wideFit",
+            "ScheduledDot.accumulate", "ScheduledDot.compare", "ScheduledDot.schedule", "ScheduledDot.signFlip", "ScheduledDot.fault",
         )] + ["Hcu.Butterfly.dot", "Hcu.Butterfly.fromLoads"],
         specs,
     )
@@ -206,7 +208,7 @@ def main():
     if packet.count(marker) != 1:
         raise RuntimeError("missing packet integration marker")
     elaborate(
-        packet.replace(marker, numeric + "\n" + (HCU / "integration/Cast.lean").read_text(encoding="utf8")),
+        packet.replace(marker, numeric + "\n" + machine.cast_source()),
         [
             "Hcu.Accumulation." + n
             for n in ("rounded", "groupedError", "traceError", "lostBit", "distinguish", "Alignment.witness", "Alignment.trace")

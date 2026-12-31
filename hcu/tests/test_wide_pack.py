@@ -28,6 +28,34 @@ theorem result :
 #print axioms result
 """)
 
+    def test_shared_output_images(self):
+        check_lean("""import Hcu.Check.OutputGrid
+open Hcu.Attention OutputGrid
+def atCell := flat 4096 fun h i j => some (BitVec.ofNat 16 (i*256+h*128+j))
+def c : Raw.Code := #[Raw.two 0xdc708000 0x7f0c02]
+def regs : DynamicChain.Wave StoreValue.Word :=
+  fun lane pre reg _ => if lane = 5 ∧ reg = 12 then
+    (if pre = [7,0] then 0x12345678 else 0x00020001) else 0
+def hit (p : Nat) := p = 0
+theorem result :
+    atCell 4095 = none ∧ atCell 4096 = some 0 ∧ atCell 4097 = none ∧
+    atCell (4096+254) = some 127 ∧ atCell (4096+256) = some 128 ∧
+    atCell (4096+512) = some 256 ∧ atCell (4096+66046) = some 33023 ∧
+    atCell (4096+66047) = none ∧ atCell (4096+66048) = none ∧
+    FinalCell.read c hit regs 5 1 [9,0,7,0] = some 0x1234 ∧
+    FinalCell.read c hit regs 5 0 [9,0,7,0] = some 0x5678 ∧
+    FinalCell.read c hit regs 5 0 [7,0] = some 1 ∧
+    FinalCell.read c hit regs 5 0 [9,7] = none := by
+  have later : FinalCell.latest hit [9,0,7,0] = some (0,[7,0]) :=
+    FinalCell.select (gap := [9]) rfl (by simp [hit])
+  have early : FinalCell.latest hit [7,0] = some (0,[]) :=
+    FinalCell.select (gap := [7]) rfl (by simp [hit])
+  have absent : FinalCell.latest hit [9,7] = none := by simp [FinalCell.latest,hit]
+  simp only [FinalCell.read,later,early,absent]
+  decide +kernel
+#print axioms result
+""")
+
     def test_causal_tail(self):
         check_lean("""import Hcu.Check.CausalTail
 open Hcu.Attention

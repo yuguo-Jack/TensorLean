@@ -123,8 +123,9 @@ def launches(calls, dense_rows, causal):
             row["inputs"] = flags
         expected[key] = row
     require(dense_rows == expected, "D64 launch mismatch")
-    require(causal == dict(key=calls[1][1], flags=0xfff, grid=[2, 1, 2],
-                           block=[256, 1, 1], lengths=[129, 129]), "D128 dot launch mismatch")
+    require(causal == dict(key=calls[1][1], flags=0xfff, lse=0xfff, forward=0xff,
+                           outputs=0xffff, window=13, sequence=31, grid=[2, 1, 2],
+                           block=[256, 1, 1], lengths=[129, 129]), "D128 launch or interval mismatch")
     return dict(dense=sha256(encode(dense_rows)).hexdigest(),
                 causal_dot=sha256(encode(causal)).hexdigest())
 

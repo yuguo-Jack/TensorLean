@@ -170,6 +170,11 @@ def observe(symbols, lib, wide=False):
         if outputs != 0xffff or rows[2][1:] != [2, 2, 1, 256, 1, 1, 129, 129, 1, 1, 1] or (
                 rows[3][1:] != [1, 2, 1, 256, 1, 1, 129, 129, 1, 1, 1]):
             raise ValueError(f"unexpected D128 output flags {outputs:04x} or launches {rows[2:]}")
+        callback.causal_lse_layout.restype = ctypes.c_uint
+        lse = callback.causal_lse_layout()
+        if lse != 0xfff:
+            raise ValueError(f"unexpected D128 LSE flags {lse:03x}")
+        print("causal LSE flags", lse, "1032 bytes, O and gradients, Q/K/V/dO and dot intervals checked")
         callback.causal_zero_window.restype = ctypes.c_uint
         window = callback.causal_zero_window()
         if window != 0b1101:
@@ -177,7 +182,7 @@ def observe(symbols, lib, wide=False):
         print("zero window flags", window, "checked at 0x1d8 in O, dK/dV and dQ")
         print("causal forward flags", forward, "grid from HIP, hidden packet unobserved")
         print("causal output flags", outputs, "O, dK, dV, dQ intervals checked")
-        return rows, [flags]
+        return rows, [flags, lse, forward, outputs, window, seq]
     info = (ctypes.c_uint * 27)()
     callback.input_layout.argtypes = [ctypes.POINTER(ctypes.c_uint)]
     callback.input_layout.restype = None
@@ -242,7 +247,9 @@ if __name__ == "__main__":
         rows, info = observe(names, args.library, args.wide_dot)
         print("launch observations", rows)
         if args.wide_dot:
-            records = dict(key=fixture["calls"][1][1], flags=info[0], grid=rows[1][1:4],
+            records = dict(key=fixture["calls"][1][1], flags=info[0],
+                           lse=info[1], forward=info[2], outputs=info[3], window=info[4], sequence=info[5],
+                           grid=rows[1][1:4],
                            block=rows[1][4:7], lengths=rows[1][7:9])
         else:
             records = validate(rows, fixture["calls"][0])

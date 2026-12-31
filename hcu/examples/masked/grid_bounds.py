@@ -60,7 +60,7 @@ def source():
     packet = (root / "Packet.lean").read_text(encoding="utf8")
     marker = "-- Insert the checked Accumulation.lean definitions here."
     require(packet.count(marker) == 1, "numeric integration marker")
-    cast = (root / "Cast.lean").read_text(encoding="utf8")
+    cast = machine.cast_source()
     src = packet.replace(marker, num + "\n" + cast) + BRIDGE
     for name, obj, entry, launches, small in instances():
         n = len(launches)

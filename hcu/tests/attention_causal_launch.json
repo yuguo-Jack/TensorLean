@@ -1,6 +1,11 @@
 {
   "key": "35a8f28c1065008eabd42d50c5b8923fd392c593144f8b33c2afce7cfa9d606b",
   "flags": 4095,
+  "lse": 4095,
+  "forward": 255,
+  "outputs": 65535,
+  "window": 13,
+  "sequence": 31,
   "grid": [
     2,
     1,

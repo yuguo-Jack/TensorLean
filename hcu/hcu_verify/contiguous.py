@@ -90,7 +90,7 @@ def bridge():
     require(numeric.count(marker) == 1 and grid.count("noncomputable section") == 1,
             "missing contiguous integration marker")
     model = re.sub(r"^#print axioms .*?$", "", model, flags=re.M)
-    shared = (root / "Cast.lean").read_text(encoding="utf8")
+    shared = machine.cast_source()
     output = (root / "GridBytes.lean").read_text(encoding="utf8")
     checked = numeric.replace(marker, grid.replace("noncomputable section", model + "\nnoncomputable section"))
     return "\n".join((checked, shared, output))
