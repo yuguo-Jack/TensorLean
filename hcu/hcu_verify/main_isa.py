@@ -499,7 +499,7 @@ def chain_source():
 
 def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
     """Check the private code in memory only. No vendor words in the archive."""
-    from . import control_archive, delta, dense, machine, payload, synchrony
+    from . import control_archive, delta, dense, machine, payload, queue_age, synchrony
     import os
     import subprocess
 
@@ -520,6 +520,7 @@ def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
         "import Hcu.Check.Wide",
         "import Hcu.Check.DotGrid",
         "import Hcu.Check.DotWait",
+        "import Hcu.Check.QueueAge",
         "open Hcu.Attention.Dense",
         "open Hcu.Attention",
         "set_option maxRecDepth 65536",
@@ -537,6 +538,7 @@ def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
     terms = []
     controls = control_archive.archive()
     conditions = {}
+    queue_stats = {}
     pattern = "h0"
     for i, key in enumerate(sorted(data)):
         size = fixture["functions"][key]["instructions"]
@@ -704,6 +706,13 @@ def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
             terms.append(f"⟨Raw.certify h{i}.1,Sync.certify h{i}.2⟩")
         if i:
             pattern = f"⟨{pattern},h{i}⟩"
+        name = f"asyncRegs{i}"
+        extra, queue_stats[key] = queue_age.certificate(rows, name, key)
+        lines.extend(extra)
+        goals.append(f"(QueueAge.check {name} && {name}Edits.all (QueueAge.violates {name}))")
+        pattern = f"⟨{pattern},hq{i}⟩"
+        claims.append(f"QueueAge.Checked {name} {name}Edits")
+        terms.append(f"QueueAge.certify (Eq.mpr (Bool.and_eq_true _ _) hq{i})")
     ids = [sorted(data).index(key) for key in dense_keys]
     claims.append("LSE.Linked " + " ".join(f"code{i} dense{ix}" for ix, i in enumerate(ids)))
     terms.append("LSE.link " + " ".join(f"(StoreJoin.combined h{i}.2.2.2.2.1)" for i in ids))
@@ -810,6 +819,11 @@ def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
         soundness_axioms=clean,
         closed_instance_axioms=closed,
         synchrony=conditions,
+        register_waits=queue_stats,
+        register_wait_assumptions=(
+            "DTK explicit register and CFG projection; younger same-class issues count, "
+            "FIFO within each global, DS and scalar class; no LDS alias or cache claim"
+        ),
         dense_liveness=list(dense_keys),
         causal_dot=(dict(code=delta.WIDE, instances=1024, instructions=832,
                          negative_edits=len(delta.WIDE_EDITS), equivalent_edits=1,
