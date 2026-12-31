@@ -378,13 +378,34 @@ theorem result :
 #print axioms result
 """)
 
+    def test_dense_global_panels(self):
+        check_lean("""import Hcu.Check.Fetch
+open Hcu.Attention.Fetch
+def pair := expected 0 0
+def start : State := {file := (Array.replicate 512 Word.lost).set! 257 pair.low
+                       |>.set! 258 pair.high}
+def wrong : State := {start with file := start.file.set! 258 (.hi .k (panel 0 0))}
+theorem result :
+    (accept start 0 0xdc5c8000 0x047f0001).isSome = true ∧
+    (accept wrong 0 0xdc5c8000 0x047f0001).isNone = true ∧
+    (accept start 0 0xdc5c8040 0x047f0001).isNone = true ∧
+    (accept start 0 0xdc5c8000 0x047f0002).isNone = true ∧
+    address (fun _ => 4294967280) (expected 2 7) 1 0 255 =
+      some (4294967280+32752) ∧
+    row 1 7 0 255 = 127 ∧ col 7 255 = 56 ∧
+    adc (.hi .q {}) (lit 0) (.carry .k {} (panel 0 0)) = .lost ∧
+    adc (.hi .q {}) (lit 0) (.carry .q {} (panel 0 0)) = pair.high := by
+  decide +kernel
+#print axioms result
+""")
+
     def test_dense_operands(self):
         check_lean("""import Hcu.Check.Operands
 open Hcu.Attention.Operands
 def a : Cell := ⟨0,1,0,2⟩
 def b : Cell := ⟨0,1,1,2⟩
 def facts : Facts := ⟨fun _ => true, fun _ => false, fun _ _ => false,
-                       fun _ => false, fun _ => false, false, fun _ _ => false, fun _ _ => false⟩
+                       fun _ => false, fun _ => false, false, fun _ _ => false, fun _ _ => false, none⟩
 def input : State := { file := #[.left false 0 0 0, .left false 0 0 1,
   .right false 0 0 0 0, .right false 0 0 0 1, .lost, .lost, .lost, .lost] }
 def once := issue input facts 0 33 0xffd40004 (256+512*258+2^18*260) 0

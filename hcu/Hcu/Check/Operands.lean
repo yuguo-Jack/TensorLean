@@ -51,6 +51,7 @@ structure Facts where
   writesVcc : Bool
   m0 : Nat → Nat → Bool
   address : Nat → Nat → Bool
+  panel : Option Nat
 
 def count (k : Nat) := if k == 0 then 32 else if k == 1 then 128 else 96
 
@@ -64,13 +65,8 @@ instance (k s) : Decidable (Complete k s) := by unfold Complete; infer_instance
 def row (k : Nat) (x : Cell) :=
   if k == 1 then 16*x.visit + 4*x.slot + x.stripe else x.half
 
-def globalRead (k pc w y visit i : Nat) : Value := Id.run do
-  let pairs := match k with
-    | 0 => [(138,1),(139,1)]
-    | 1 => [(285,1),(286,1),(292,1),(293,1),(295,3),(296,3),(297,5),(298,5)]
-    | _ => [(278,3),(279,3),(285,17),(287,17),(289,25),(291,25),(294,3),(295,3)]
-  let n := pairs.idxOf (pc,y%256)
-  if n < pairs.length && w == 0xdc5c8000+64*(n%2) && y/256%65536 == 0x7f00 then
+def globalRead (k pc w y visit i : Nat) (panel : Option Nat := none) : Value := Id.run do
+  if let some n := panel then
     return .left (n >= 4) (n/2%2) (n%2*2+i/2) (i%2)
   let a := y%2^24
   if k == 1 then
@@ -140,7 +136,7 @@ def wide (s : State) (f : Facts) (k pc w y visit i : Nat) : Value := Id.run do
         if f.offset (c+i) (t.visit == 1) then return .affine t
       else if s.get (c+i) = .bias (row k t) then return .affine t
   if w/256 == 0xd21300 && y < 2^18 then return pack (s.get a) (s.get b)
-  if w/65536 == 0xdc5c || w/65536 == 0xdc50 then return globalRead k pc w y visit i
+  if w/65536 == 0xdc5c || w/65536 == 0xdc50 then return globalRead k pc w y visit i f.panel
   return lds k pc w y visit i
 
 -- Assign an independent bit to every 16x16x16 issue in every pass.

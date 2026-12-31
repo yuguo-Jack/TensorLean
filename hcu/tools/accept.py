@@ -100,6 +100,7 @@ def main():
         print("grouped rounding", numeric["mismatches"])
     if args.attention:
         from examples.attention.exchange import archived as exchange
+        from examples.protocol.dense_check import archive as dense_stream
         from hcu_verify.attention_archive import verify as attention
 
         observations = exchange()
@@ -107,6 +108,7 @@ def main():
         if results["attention"] != attention(target / "attention", replay=True):
             raise SystemExit("attention replay mismatch")
         results["attention"]["exchange"] = observations
+        results["attention"]["dense_stream_words"] = dense_stream(ROOT / "tests/dense-stream")
         if args.attention_isa is not None:
             from hcu_verify import attention_archive, main_isa
 
@@ -138,6 +140,11 @@ def main():
             for path in (ROOT / folder).rglob("*")
             if path.suffix in (".lean", ".py")
         )
+    if args.attention:
+        sources.extend(ROOT / "examples/protocol" / name
+                       for name in ("check.py", "dense_check.py", "dense.hip", "dense.sh"))
+        sources.extend(ROOT / "tests/dense-stream" / name
+                       for name in ("hip.asm", "gfx938.hex", "run.txt"))
     if args.deepgemm:
         sources.extend(ROOT / "examples/masked" / name for name in ("run.cpp", "run.sh"))
         sources.append(ROOT / "examples/layout/layout.hip")

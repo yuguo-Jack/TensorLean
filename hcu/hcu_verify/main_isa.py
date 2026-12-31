@@ -608,6 +608,13 @@ def with_words(root, fixture):
             ][ix]
             edits += [(m0, 256), (lane, 16 << 32), (buf, 1 << 32),
                       (vm, 4 if ix == 2 else 2), (lg, 1024), (barrier, 10 << 16)]
+            # Change the direct-panel pointer origin, lane/head selection,
+            # high carry word, and tile displacement independently.
+            edits += [
+                [(0, 8 << 32), (103, 16), (130, 1), (119, 1)],
+                [(22, 8 << 32), (117, 1), (265, 1), (273, 256)],
+                [(20, 8 << 32), (255, 16), (253, 1), (270, 256)],
+            ][ix]
             for pos, flip in edits:
                 code = f"(code{i}.set! {pos} (code{i}[{pos}]! ^^^ {flip}))"
                 bad.append(f"!Entry.accepts {code} dense{ix} {ix}")
@@ -674,11 +681,13 @@ def with_words(root, fixture):
         denominator_negative_checks=5,
         operand_negative_checks=22,
         pipeline_negative_checks=18,
+        panel_negative_checks=12,
+        dense_direct_panels=[2, 8, 8],
         dense_buffer_per_active_wave=[12, 24, 16],
         accumulator_halves=2 * sum(map(len, pairs.values())),
         dense_entry_cuts=[779, 1071, 822],
         dense_mmac_per_active_wave=[64, 256, 192],
-        scope="private row boundaries, branch targets, all MMAC sites and projected LDS waits, FMA, EXP2, SUB, MUL and packing words, dense scalar registers, liveness masks, EXEC restoration, entry-to-epilogue symbolic scalar and vector addresses with carry, tile index operations and operand provenance from the selected global and LDS reads through QK, dP, P, dS and BF16 packing, both 64-wide MMAC passes from zero with forward max support, exchange waits, exp2 rescaling, multiplicity-checked row sums, optional sink arithmetic and guarded normalization or backward scaling, BF16 conversion and store operands",
+        scope="private row boundaries, branch targets, all MMAC sites and projected LDS waits, FMA, EXP2, SUB, MUL and packing words, dense scalar registers, liveness masks, EXEC restoration, entry-to-epilogue symbolic scalar and vector addresses with carry, tile index operations and affine direct A-panel addresses including ADDC and operand provenance from the selected global and LDS reads through QK, dP, P, dS and BF16 packing, both 64-wide MMAC passes from zero with forward max support, exchange waits, exp2 rescaling, multiplicity-checked row sums, optional sink arithmetic and guarded normalization or backward scaling, BF16 conversion and store operands",
         requires="finite paths sharing selected branch decisions for barrier agreement, DTK row split, projected CFG dataflow, dense kernarg fields and initial work-item IDs, ISA transfer rules, global contents, class FIFO completion bounds, barrier visibility and LDS layout, preserved LSE interval; native evaluation trusts compiler and runtime",
     )
 

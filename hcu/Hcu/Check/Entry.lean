@@ -2,6 +2,7 @@ import Hcu.Check.Address
 import Hcu.Check.Exec
 import Hcu.Check.RowMax
 import Hcu.Check.Operands
+import Hcu.Check.Fetch
 
 /-!
 Replay the address slice from instruction zero. Scalar branching uses the
@@ -350,12 +351,23 @@ structure State where
   saved : Option File
   log : List (Nat × Tag)
   sources : Operands.State
+  fetch : Fetch.State
 
-def start (k x : Nat) : State := ⟨0, Dense.initial x, initial k, none, [], {}⟩
+def start (k x : Nat) : State := ⟨0, Dense.initial x, initial k, none, [], {}, {}⟩
 
 inductive Move
   | step (t : State)
   | fork (a b : State)
+
+def known (f : File) (i : Nat) : Fetch.Word :=
+  match reg f i with
+  | .zero => Fetch.lit 0
+  | .head => .val {head := 1}
+  | .group => .val {group := 1}
+  | .tile => .val {group := 64}
+  | .lo => .val {low := 1}
+  | .hi => .val {high := 1}
+  | _ => .lost
 
 def advance (k : Nat) (c : Raw.Code) (p : Dense.Program) (g : Sync.Graph) (s : State) : Option Move := do
   let node ← g[s.pc]?
@@ -369,25 +381,31 @@ def advance (k : Nat) (c : Raw.Code) (p : Dense.Program) (g : Sync.Graph) (s : S
   let f ← update s.file (Raw.fst c s.pc) (Raw.snd c s.pc) s.pc
   let w := Raw.fst c s.pc
   let mask := (Dense.clobber w).getD 0
+  let (seen,panel) ← Fetch.accept s.fetch k w (Raw.snd c s.pc)
   let facts : Operands.Facts :=
     ⟨fun i => decide (reg s.file i = .zero), fun i => decide (reg s.file i = .logScale),
      fun i b => decide (reg s.file i = .offset b), fun i => decide (reg s.file i = .negInf),
      fun i => decide (reg s.file i = .negativeZero), mask.testBit 106 || mask.testBit 107,
      fun stride base => decide (reg s.file 124 = .waveBytes stride base),
-     fun i base => decide (reg s.file i = .ldsAddr base)⟩
+     fun i base => decide (reg s.file i = .ldsAddr base),panel⟩
+  let ctx : Fetch.Context :=
+    ⟨known s.file, fun i => match reg s.file i with | .pending off => some off | _ => none,
+      fun i => decide (reg s.file i = .tid), mask⟩
+  let fetch := if seen.events.length < Fetch.count k then
+      Fetch.step seen ctx w (Raw.snd c s.pc) else seen
   let sources ← Operands.step s.sources facts k s.pc w (Raw.snd c s.pc)
   let row ← p[s.control.ip]?
   guard (s.pc ≤ row.pc)
   if s.pc < row.pc then
     guard (i == j && i == s.pc+1)
-    return .step ⟨i,s.control,f,saved,log,sources⟩
+    return .step ⟨i,s.control,f,saved,log,sources,fetch⟩
   match Dense.next p s.control with
   | .ok (.step t) =>
     let taken ← match row.action with
       | .test mode _ => (Dense.condition s.control.wave mode).toOption
       | _ => some false
-    return .step ⟨if taken then j else i,t,f,saved,log,sources⟩
-  | .ok (.fork a b) => return .fork ⟨i,a,f,saved,log,sources⟩ ⟨j,b,f,saved,log,sources⟩
+    return .step ⟨if taken then j else i,t,f,saved,log,sources,fetch⟩
+  | .ok (.fork a b) => return .fork ⟨i,a,f,saved,log,sources,fetch⟩ ⟨j,b,f,saved,log,sources,fetch⟩
   | _ => none
 
 def Found (f : File) : Port → Prop
@@ -445,7 +463,7 @@ def seen (k : Nat) (c : Raw.Code) (s : State) (hit : Address.Hit) : Bool :=
 def verify (k : Nat) (c : Raw.Code) (o : Port) (hs : List Address.Hit) (s : State) :=
   match s.saved with
   | none => false
-  | some f => decide (Found f o) && hs.all (seen k c s) && decide (Operands.Complete k s.sources)
+  | some f => decide (Found f o) && hs.all (seen k c s) && decide (Operands.Complete k s.sources ∧ Fetch.Complete k s.fetch)
 
 def run (c : Raw.Code) (p : Dense.Program) (g : Sync.Graph) (k : Nat)
     (choices : Nat → Bool) : Nat → State → Option State
@@ -536,7 +554,7 @@ def Reached (c : Raw.Code) (p : Dense.Program) (k : Nat) (g : Sync.Graph)
     (o : Port) (s : Site) (choices : Nat → Bool) (f : File) (hit : Address.Hit) : Prop :=
   ∃ t, run c p g k choices fuel (start k s.x) = some t ∧ t.saved = some f ∧ Found f o ∧
     (hit.pc,expected o s.ver (Raw.fst c hit.pc % 4096 / 16)) ∈ t.log ∧
-    t.log.countP (fun z => z.1 == hit.pc) = 1 ∧ Operands.Complete k t.sources
+    t.log.countP (fun z => z.1 == hit.pc) = 1 ∧ Operands.Complete k t.sources ∧ Fetch.Complete k t.fetch
 
 def Bound (c : Raw.Code) (p : Dense.Program) (k : Nat) :=
   ∃ g hs, Sync.graph c = some g ∧ Dense.linked c p = true ∧
