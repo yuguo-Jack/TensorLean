@@ -1,4 +1,4 @@
-import Hcu.Check.FinalCell
+import Hcu.Check.MaskGate
 
 namespace Hcu.Attention.StoreMask
 open Raw CausalSource CausalFlow Accumulator WidePack DynamicChain StoreValue StoreCell
@@ -20,8 +20,13 @@ def check (c : Code) (kind : Kind) (bs : List Group) :=
 def erase (c : Code) (kind : Kind) (bs : List Group) :=
   (List.range (groups kind)).all fun i =>
     let lo := gate kind i
-    let changed := c.setIfInBounds (lo+1) 0xbefe0106
-    !check changed kind bs
+    -- K and V share an EXEC gate. Use different one-DWORD sites.
+    -- A failed graph construction must never count as mask detection.
+    let pc := lo + (if kind == .kv then 6+i%2 else 2)
+    let changed := c.setIfInBounds pc 0xbefe0106
+    (c[pc]?.any fun row => decide (row < radix)) && sameExec c pc &&
+      !sameExec changed pc && (Sync.graph changed).isSome &&
+      decide (Sync.graph changed = Sync.graph c) && !check changed kind bs
 
 variable {c : Code} {g : Sync.Graph} {k : Kind} {bs : List Group}
   {r : Pack.Route} {lo hi i j base head lane : Nat} {x : Hist}
@@ -71,27 +76,42 @@ theorem stable (safe : span c g lo hi = true) (path : Arrive g hi x)
 
 #print axioms stable
 
--- Local masking transfer at the branch: the incoming EXEC bit is the
--- result of comparing this lane's row with the live row count. The
--- predicate and its register expression come from the checked image.
-def Compare (c : Code) (q : Bool) (base : Nat) (w : CausalGrid.Write)
+-- Check register inputs at the actual compare. The path to the EXEC
+-- bit is derived by MaskGate, including the two DWORD spills.
+def Compare (c : Code) (g : Sync.Graph) (q : Bool) (base : Nat) (w : CausalGrid.Write)
     (active : Hist → Bool) (store : Nat) (x : Hist) :=
   let s := CausalGrid.visit q w
   let m := CausalGrid.origin q w.alt w.x
   ∃ e cmp, CausalGrad.Inputs e s base w.y m w.tid ∧ CausalGrad.maskRow c s = some cmp ∧
-    active (history store x (CausalGrad.gate s)) = CausalGrad.laneEnabled e cmp m
+    MaskGate.Inputs c g (CausalPath.grad q) (CausalGrid.groupIndex w) (w.tid%64)
+      (history store x (CausalGrad.gate s)) active ((129+radix-m)%radix) (Address.eval e cmp)
 
-theorem gradientLive (ok : check c (CausalPath.grad q) bs = true)
+def OutputCompare (c : Code) (g : Sync.Graph) (z t : Nat) (x : Hist) (active : Hist → Bool) :=
+  MaskGate.Inputs c g .out 0 (t%64) x active
+    ((129+radix-(((3+(radix-1-z))%radix) <<< 6)%radix)%radix) (CausalTail.row t)
+
+theorem gradientLive (gates : MaskGate.Certified c l (CausalPath.grad q))
+    (ok : check c (CausalPath.grad q) bs = true)
     (hg : Sync.graph c = some g) (grid : CausalGrid.Binding c bs q)
     (written : Stores bs w hi) (path : Arrive g hi x) (mem : base+66048 ≤ 2^64)
     (test : CausalGrid.Active q v w)
-    (sem : Live c g values a o lane active) (cmp : Compare c q base w active hi x) :
+    (sem : Live c g values a o lane active) (cmp : Compare c g q base w active hi x) :
     active x = true := by
-  obtain ⟨_,eq⟩ := stable (gradient ok hg written) path sem
+  obtain ⟨atGate,same⟩ := stable (gradient ok hg written) path sem
   obtain ⟨_,_,_,_,_,cmpRow,_,_,_,expr,_,_,_,_,both⟩ := grid v w base test mem
   obtain ⟨env,cmp',inp,eq',bit⟩ := cmp
   obtain rfl := Option.some.inj (expr.symm.trans eq')
-  exact eq.trans (bit.trans (both env inp).1)
+  have idx : CausalGrid.groupIndex w < groups (CausalPath.grad q) := by
+    unfold CausalGrid.groupIndex CausalPath.grad
+    cases q <;> cases w.alt <;> cases w.second <;> decide
+  have eq : gate (CausalPath.grad q) (CausalGrid.groupIndex w) =
+      CausalGrad.gate (CausalGrid.visit q w) := by
+    unfold CausalGrid.groupIndex CausalPath.grad CausalGrid.visit
+    cases q <;> cases w.alt <;> cases w.second <;> rfl
+  have path' := atGate
+  rw [← eq] at path' bit same
+  have input := (gates.2 g hg _ _ _ _ _ _ idx (by omega : w.tid%64 < 64) path' bit).2
+  exact same.trans (input.trans (both env inp).1)
 
 def Gradients (c : Code) (l : Reconverge.Labels) (mode : View)
     (qs : List Chain) (fs : List Flow) (bs : List Group) (q : Bool) :=
@@ -107,13 +127,14 @@ def Gradients (c : Code) (l : Reconverge.Labels) (mode : View)
           ∃ x es, FinalCell.latest hit xs = some (r.store,x) ∧
             Formula c true g l qs fs r.store x (port r (j%2)) es ∧
             ∀ values a o mac z active conv, Local c true g l values a o mac z →
-              Live c g values a o lane active → Compare c q base w active r.store x →
+              Live c g values a o lane active → Compare c g q base w active r.store x →
               Pack.Sem c (regs values lane r.store x) conv r →
               active x = true ∧
               FinalCell.read c hit values lane (j%2) xs =
                 some (conv (readValue c values a o mac z lane r.store x (port r (j%2)) es))
 
-theorem gradients (ok : check c (CausalPath.grad q) bs = true)
+theorem gradients (gates : MaskGate.Certified c l (CausalPath.grad q))
+    (ok : check c (CausalPath.grad q) bs = true)
     (grid : CausalGrid.Certified c q bs) (done : FinalCell.Final c l mode qs fs bs q) :
     Gradients c l mode qs fs bs q := by
   refine ⟨done,?_⟩
@@ -128,7 +149,7 @@ theorem gradients (ok : check c (CausalPath.grad q) bs = true)
   have arr := CausalPath.arrive (CausalK.base atPC)
   refine ⟨x,es,which,formula,?_⟩
   intro values a o mac z active conv sem live cmp cast
-  have on := gradientLive ok hg grid.2.2.1 store arr mem valid.1 live cmp
+  have on := gradientLive gates ok hg grid.2.2.1 store arr mem valid.1 live cmp
   exact ⟨on,out _ _ _ _ _ _ _ sem live on cast⟩
 
 #print axioms gradients
@@ -150,9 +171,10 @@ def Output (c : Code) (l : Reconverge.Labels) (mode : View)
             (flags c g (stop::xs) mode → AtVisit c g l qs fs r (tid%64) (j%2) x) ∧
             ∀ values a o active, Live c g values a o (tid%64) active →
               Arrive g 1638 (history r.store x 1638) ∧
-              (active (history r.store x 1638) = CausalTail.enabled z tid → active x = true)
+              (OutputCompare c g z tid (history r.store x 1638) active → active x = true)
 
 theorem output {s j e}
+    (gates : MaskGate.Certified c l .out)
     (ok : check c .out bs = true)
     (path : CausalPath.Certified c .out bs)
     (tail : CausalTail.Certified c bs)
@@ -178,7 +200,10 @@ theorem output {s j e}
   refine ⟨ct,gap,x,cut,visit,?_⟩
   intro values a o active live
   obtain ⟨atGate,unchanged⟩ := stable safe arr live
-  exact ⟨atGate,fun gateBit => unchanged.trans (gateBit.trans enabled)⟩
+  refine ⟨atGate,?_⟩
+  intro cmp
+  have input := (gates.2 g hg 0 (tid%64) _ _ _ _ (by decide) (by omega) atGate cmp).2
+  exact unchanged.trans (input.trans enabled)
 
 #print axioms output
 
@@ -200,7 +225,7 @@ def ToWide (c : Code) (l : Reconverge.Labels) (mode : View) (qs : List Chain)
             ∃ es, Formula c true g l qs fs r.store x (port r (j%2)) es ∧
             ∀ values a o mac zero active conv (buffer : Nat → BitVec 16),
               Local c true g l values a o mac zero → Live c g values a o (tid%64) active →
-              active (history r.store x 1638) = CausalTail.enabled z tid →
+              OutputCompare c g z tid (history r.store x 1638) active →
               Pack.Sem c (regs values (tid%64) r.store x) conv r →
               (∀ b, b < 2 → buffer (dst+2*b) = CausalTail.halfWord (values (tid%64) x r.data 2) b) →
               buffer (base+u+2*(j%8)) =

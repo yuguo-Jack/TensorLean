@@ -123,6 +123,33 @@ theorem result :
 #print axioms result
 """)
 
+    def test_mask_gate_reaching_definitions(self):
+        check_lean("""import Hcu.Check.MaskGate
+open Hcu.Attention
+open Hcu.Attention.MaskGate
+def seq : Sync.Graph := #[.edge 1 1,.edge 2 2,.edge 3 3,.edge 4 4,.halt]
+def c : Raw.Code := #[CausalGrad.cmp 0 37 66,0xbf800000,0xbe810080,0xbe822000,0xbf810000]
+def l : Reconverge.Labels := #[.full,.free,.free,.full,.free]
+def d : Site := ⟨0,37,66,2,4,.direct 0⟩
+def file : Raw.Code := #[CausalGrad.saveSlot 238 49 12,CausalGrad.saveSlot 238 50 13,
+  CausalGrad.loadSlot 238 49 6,0xbf800000,0xbf810000]
+theorem result :
+    check l .out c seq d 0 = true ∧ check l .out c seq d 1 = false ∧
+    check l .out (c.set! 2 0xbe800080) seq d 0 = false ∧
+    check l .out (c.set! 2 0xbe800080) seq d 1 = true ∧
+    check (l.set! 3 .free) .out c seq d 0 = false ∧
+    check (l.set! 0 .free) .out c seq d 0 = false ∧
+    check l .out c (seq.set! 1 (.edge 2 4)) d 0 = false ∧
+    link .dq file seq (0,2,561) = true ∧
+    link .dq (file.set! 1 (CausalGrad.saveSlot 238 49 13)) seq (0,2,561) = false ∧
+    link .dq (file.set! 1 (CausalGrad.saveSlot 237 49 13)) seq (0,2,561) = true ∧
+    compare (fun _ _ => 0) (fun _ _ => 0xffffffff) 0 [] 0 0 = true ∧
+    compare (fun _ _ => 0x80000000) (fun _ _ => 0) 0 [] 0 0 = false ∧
+    compare (fun _ _ => 129) (fun _ _ => 129) 0 [] 0 0 = false := by
+  decide +kernel
+#print axioms result
+""")
+
     def test_store_exec_window(self):
         check_lean("""import Hcu.Check.StoreMask
 open Hcu.Attention

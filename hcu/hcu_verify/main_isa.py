@@ -905,6 +905,12 @@ def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
                          f"(WidePack.certify hp{i}.1))) ({payload_proof}) (by simp)")
             terms.append(cell_proof)
             if key in (fwd, dq, dkv):
+                gate_args = f"code{i} {label} {kind}"
+                gate_term = f"(MaskGate.certify hgate{i}.1 hm{i}.1)"
+                goals.append(f"(MaskGate.accepts {gate_args} && MaskGate.edits code{i} {kind})")
+                pattern = f"⟨{pattern},hgate{i}⟩"
+                claims.extend([f"MaskGate.Certified {gate_args}", f"MaskGate.edits code{i} {kind} = true"])
+                terms.extend([gate_term, f"hgate{i}.2"])
                 mask = f"code{i} {kind} {name}"
                 goals.append(f"(StoreMask.check {mask} && StoreMask.erase {mask})")
                 pattern = f"⟨{pattern},hspan{i}⟩"
@@ -912,7 +918,7 @@ def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
                 terms.append(f"hspan{i}.2")
                 if key == fwd:
                     claims.append(f"StoreMask.Output {cell}")
-                    cell_proof = (f"StoreMask.output hspan{i}.1 (CausalPath.certify hpath{i}.1) "
+                    cell_proof = (f"StoreMask.output {gate_term} hspan{i}.1 (CausalPath.certify hpath{i}.1) "
                                   f"({tail_proof}) ({payload_proof})")
                     terms.append(cell_proof)
                 else:
@@ -921,7 +927,7 @@ def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
                     final = (f"FinalCell.certify (q := {is_q}) (CausalPath.certify hpath{i}.1) "
                              f"({loop}) ({arms}) ({grid}) ({payload_proof}) (by simp) (by simp)")
                     claims.append(f"StoreMask.Gradients {cell} {name} {is_q}")
-                    terms.append(f"StoreMask.gradients (q := {is_q}) hspan{i}.1 ({grid}) ({final})")
+                    terms.append(f"StoreMask.gradients (q := {is_q}) {gate_term} hspan{i}.1 ({grid}) ({final})")
             cells[key] = (cell, cell_proof)
     require(len(wide_packing) == 3, "missing causal BF16 packing proof")
     ids = [sorted(data).index(key) for key in dense_keys]
@@ -1081,11 +1087,15 @@ def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
         store_cells=dict(
             functions=len(cells), dense_coordinates=4*128*2*64, causal_coordinates=4*129*2*128,
             causal_mask_paths=16+64+64, causal_exec_edits=1+4+4,
+            compare_to_exec=dict(arms=9, unique_sites=7, direct=4, spilled=3,
+                                 halves_per_site=2, overlapping_edits=7, neighboring_controls=7,
+                                 fixed_graph=True, cmp_inputs="remaining rows and lane row"),
             causal_gradient_last_issues=3*129*2*128, causal_double_issues=2*64*2*128,
             dense_dot_reads=128*2*64 if dot_root is not None else 0,
             causal_dot_reads=129*2*128 if wide_dot else 0,
             requires=("Dense raw Entry choices, causal completed counter traces, SCC/EXEC "
-                      "for normalization, dense enabled lane, causal row mask at gate and local ISA semantics. Last issued "
+                      "for normalization, dense enabled lane, operand words at causal row compares "
+                      "and local ISA semantics. Last issued "
                       "causal gradient store follows from the completed history. Device "
                       "visibility still requires per-thread order. Dot handoff assumes the two stored halves "
                       "are visible. No conclusion on numerical accuracy of the recurrence."),
