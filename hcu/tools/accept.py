@@ -133,6 +133,15 @@ def main():
             if (counts["failing_elements"], counts["active_elements"], counts["padded_elements"]) != (
                     128*4096, 256*4096, 0):
                 raise SystemExit("incorrect conditional diagnostic footprint")
+            scaled = counts["nonunit_scales"]
+            tag = results["contiguous_device_archive"]["scale_switch"]
+            first = scaled["first"]
+            if not (scaled["exists_for_every_initial_memory"] and scaled["padded_exact_zero"]
+                    and scaled["outside_row_band"] == tag["wrong_row"] == 128*4096
+                    and [first["row"], first["column"]] == tag["first"]
+                    and first["selected"] == dict(center=tag["first_value"], radius=3800)
+                    and first["reference"] == dict(center=tag["first_expected"], radius=125400)):
+                raise SystemExit("scale-only diagnostic missing or inconsistent with gfx938 archive")
             byte_run = counts["finite_queue"]
             if not (byte_run["requests"] == 256*4096 and byte_run["exists_for_every_initial_memory"]
                     and byte_run["padded_exact_zero"] and results["contiguous"]["write_queue"]["byte_refinement"]):

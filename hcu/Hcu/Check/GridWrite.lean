@@ -95,7 +95,7 @@ def vector (c : Code) (x t : Nat) : Option (Array Store) := do
   return stores
 
 def check (c : Code) :=
-  ([1,8,11].all fun m => (List.range m).all fun y =>
+  (Entry.heights.all fun m => (List.range m).all fun y =>
     scalarPart c m y == some (model y 0,model y 1)) &&
   (List.range 16).all fun x => (List.range 512).all fun t =>
     (vector c x t).any fun stores => stores.size == 128 &&
@@ -116,7 +116,7 @@ def issued (c : Code) (graph : Sync.Graph) (ext : Bool) (m b : Nat) (rows : Nat 
 
 variable {c : Code} {m b w t r e : Nat} {f : Entry.File}
 
-theorem fields (ok : check c = true) (hm : m ∈ [1,8,11]) (hb : b < 16*m)
+theorem fields (ok : check c = true) (hm : m ∈ Entry.heights) (hb : b < 16*m)
     (entry : Entry.inspect f m b w e = true) :
     let y := Dispatch.y m b
     buffers c f = some (model y 0,model y 1) ∧ rd f 2 = some (Dispatch.x m b) := by
@@ -136,7 +136,7 @@ theorem fields (ok : check c = true) (hm : m ∈ [1,8,11]) (hb : b < 16*m)
   simp [buffers,p,q,a,z,u,v,n,y,zero,Nat.mul_div_cancel_left _ (by decide : 0 < 256),
     guard,scalar m hm _ (Dispatch.valid hb).2.1]
 
-theorem executed (ok : check c = true) (hm : m ∈ [1,8,11]) (hb : b < 16*m)
+theorem executed (ok : check c = true) (hm : m ∈ Entry.heights) (hb : b < 16*m)
     (entry : Entry.inspect f m b w e = true) (ht : t < 512) (hr : r < 128) :
     store c f t r = some (pc r,r,Dispatch.addr output 4096 m b t r) := by
   obtain ⟨buf,x⟩ := fields ok hm hb entry
@@ -145,7 +145,7 @@ theorem executed (ok : check c = true) (hm : m ∈ [1,8,11]) (hb : b < 16*m)
   simp only [List.all_eq_true,List.mem_range,Option.any_eq_true,Bool.and_eq_true,beq_iff_eq] at all
   obtain ⟨stores,run,_,lookup⟩ := all _ hx _ ht
   have limit := Interior.limits (Dispatch.x m b) 4096 t r (by omega) (by decide) ht hr
-  have small : m ≤ 11 := by simp at hm; omega
+  have small := (Entry.bounds hm).2
   have cut : pc r < 2505 ↔ r < 64 := by unfold pc; omega
   simp only [store,buf,x,run,lookup r hr,Option.bind_eq_bind,Option.bind_some,cut]
   unfold Dispatch.addr Interior.location desc
@@ -183,7 +183,7 @@ def Total (c : Code) (graph : Sync.Graph) (ext : Bool) (m : Nat) (rows : Nat →
     p < q+2 → q < p+2 → b = z ∧ t = u ∧ r = v
 
 def Certified (c : Code) :=
-  ∃ graph, Entry.graph c = some graph ∧ ∀ m, m ∈ [1,8,11] → ∀ ext rows,
+  ∃ graph, Entry.graph c = some graph ∧ ∀ m, m ∈ Entry.heights → ∀ ext rows,
     (∀ i j, i < 256*m → j < 4096 → (rows : Nat → Nat) (i/256*256) < 4 →
       Cell c graph ext m rows i j) ∧
     ((∀ y, y < m → rows (y*256) < 4) → Total c graph ext m rows)

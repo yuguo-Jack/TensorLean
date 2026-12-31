@@ -336,7 +336,7 @@ python -m hcu_verify.contiguous --fetch --layout examples/contiguous/aligned.jso
 
 第一条预期退出 1，`routing.first` 给出零起始坐标、两个专家号和可区分两者的点积，`routing.conflicting_rows` 为 128 到 255。第二条预期退出 0，只说明有效行的专家路由一致。固定反例 `active_switch` 与用户传入的 `routing` 分开报告。统一验收的 PASS 表示成功复现所列结论，包括明确显示的 REFUTED。详见[反例和实测](STATUS.md#连续分组在第-128-行切换专家)。
 
-输入文件为一维 JSON 整数数组，长度 M 取 256、2048 或 2816，N=K=4096。有效专家为 0 到 3，填充为 -1。每 256 行的首行必须有效。超出当前模型的输入以退出码 2 报告，不能算通过。冲突表示存在能区分专家的输入。相同权重可能掩盖现象。
+输入文件为一维 JSON 整数数组，长度 M 取 256 至 2816 之间的 256 的整数倍，N=K=4096。有效专家为 0 到 3，填充为 -1。每 256 行的首行必须有效。超出当前模型的输入以退出码 2 报告，不能算通过。冲突表示存在能区分专家的输入。相同权重可能掩盖现象。另看 `layout_tolerance.nonunit_scales`，它固定所有专家的权重和 token 为 1，独立检查尺度选择是否出错。详见[两次乘法和舍入区间](STATUS.md#非单位尺度能否区分选错专家)。
 
 要复测设备，使用装有 gfx938 DTK、匹配的 PyTorch 和 ninja 的 Linux 环境。从 `hcu/` 开始。准备阶段从固定提交获取六个文件并逐个检查 SHA-256。若运行环境不能联网，可先用 `python /path/to/dispatch_probe.py fetch` 在可联网机器的空目录取齐，按原文件名放入工作目录。
 

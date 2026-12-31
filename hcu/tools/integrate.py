@@ -180,7 +180,9 @@ def main():
          ("joined", "checked", "comparison", "ordinary", "grouped", "preconditions", "padding", "switchCase", "routing", "audited")]
         + ["Hcu.Contiguous.Budget." + n for n in ("scaled", "within", "certify", "disagree", "readResult", "padding", "quantizedZero", "gridResult", "audited")]
         + ["Hcu.Masked.Packet.storedBound"]
-        + ["Hcu.Contiguous.GridBytes." + n for n in ("completed", "supplied", "exactZero", "certify", "audited")],
+        + ["Hcu.Contiguous.GridBytes." + n for n in ("completed", "supplied", "exactZero", "certify", "audited")]
+        + ["Hcu.Contiguous.Scaled." + n for n in
+           ("completed", "supplied", "tagError", "disjoint", "certify", "audited")],
         specs,
     )
     masked = (HCU / "integration/Masked.lean").read_text(encoding="utf8")

@@ -52,7 +52,7 @@ def replay (c : Code) (cohort : Nat) (f : Entry.File) : Nat → Option State
   | g+1 => (replay c cohort f g).bind (advance c cohort g)
 
 def check (c : Code) :=
-  [1,8,11].all fun m => (List.range m).all fun y =>
+  Entry.heights.all fun m => (List.range m).all fun y =>
     (List.range 2).all fun cohort => (List.range 65).all fun g =>
       advance c cohort g (model m y g) == some (model m y (g+1))
 
@@ -68,7 +68,7 @@ theorem first (ok : Entry.inspect f m b w e = true) :
   have step : rd f 100 = some 128 := by grind
   simp [initial,model,base,count,bound,fmt,step]
 
-theorem replayed (ok : check c = true) (hm : m ∈ [1,8,11]) (hy : y < m)
+theorem replayed (ok : check c = true) (hm : m ∈ Entry.heights) (hy : y < m)
     (hw : w < 8) (entry : initial f = some (model m y 0)) (hg : g ≤ 65) :
     replay c (w/4) f g = some (model m y g) := by
   simp only [check,List.all_eq_true,List.mem_range,beq_iff_eq] at ok
@@ -149,7 +149,7 @@ theorem computed (ok : Feed.Aligned c)
   exact ⟨v,run,vec s hs⟩
 
 def Core (c : Code) :=
-  ∃ g, Entry.graph c = some g ∧ ∀ m, m ∈ [1,8,11] → ∀ ext i j (rows : Nat → Nat),
+  ∃ g, Entry.graph c = some g ∧ ∀ m, m ∈ Entry.heights → ∀ ext i j (rows : Nat → Nat),
     i < 256*m → j < 4096 → rows (i/256*256) < 4 →
     let (b,t,r) := Dispatch.writer m i j
     (∀ u, u < 4096 → Actual c g ext m b rows t r u = some (sourceB i (logical u))) ∧
@@ -166,7 +166,7 @@ theorem full (ok : check c = true) (alu : Aligned c) (entry : Entry.Reading c) :
   dsimp only [Dispatch.writer]
   let t := Interior.owner (i%256) (j%256)
   let r := Interior.source (i%256) (j%256)
-  have small : m ≤ 11 := by simp at hm; omega
+  have small := (Entry.bounds hm).2
   have idx : i/256 < m := by omega
   obtain ⟨_,_,hy⟩ := Dispatch.onto (m:=m) (i:=i/256) (j:=j/256) idx (by omega)
   obtain ⟨ht,hr,ix,_⟩ := Interior.onto (i%256) (j%256) (by omega) (by omega)
@@ -295,7 +295,7 @@ def operands {α} (c : Code) (g : Sync.Graph) (ext : Bool) (d : GridMemory.Input
   return (dst,← GridMemory.read d p,← GridMemory.read d a)
 
 def Supplied (c : Code) :=
-  ∃ g, Entry.graph c = some g ∧ ∀ m, m ∈ [1,8,11] → ∀ (ext : Bool) (rows : Nat → Nat)
+  ∃ g, Entry.graph c = some g ∧ ∀ m, m ∈ Entry.heights → ∀ (ext : Bool) (rows : Nat → Nat)
     (i : Fin (256*m)) (j : Fin 4096) (e : Fin 4), rows (i.val/256*256) = e.val →
     Entry.FromTable c g ext m i j rows ∧
     ∀ (α : Type) (d : GridMemory.Inputs α m) u, u < 4096 →

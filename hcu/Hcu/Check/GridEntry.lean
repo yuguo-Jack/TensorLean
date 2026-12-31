@@ -2,6 +2,14 @@ import Hcu.Check.Dispatch
 import Hcu.Check.Synchrony
 
 namespace Hcu.Contiguous.Entry
+
+-- Count full 256-row tiles. The same finite set drives every executable
+-- check, the statement of the resulting theorems and the layout adapter.
+def heights := List.range' 1 11
+
+theorem bounds {m : Nat} (h : m ∈ heights) : 1 ≤ m ∧ m ≤ 11 := by
+  simp only [heights,List.mem_range'_1] at h
+  omega
 open Attention Raw
 
 -- One problem, batch=split=1. Internal table has a 4-byte prefix.
@@ -400,7 +408,7 @@ def graph (c : Code) := Sync.graph (c.extract 0 474)
 def check (c : Code) : Bool := macros c &&
   match graph c with
   | none => false
-  | some g => [1,8,11].all fun m => [false,true].all fun ext =>
+  | some g => Entry.heights.all fun m => [false,true].all fun ext =>
     (List.range (16*m)).all fun b => (List.range 12).all fun w =>
       (List.range 4).all (valid c g ext m b w)
 
@@ -408,7 +416,7 @@ def Prepared (c : Code) (g : Sync.Graph) (ext : Bool) (m b w e : Nat) (f : File)
   run c g ext m b w e = .ok f ∧ inspect f m b w e = true
 
 def Launch (c : Code) (g : Sync.Graph) :=
-  ∀ m, m ∈ [1,8,11] → ∀ (ext : Bool) b w e, b < 16*m → w < 12 → e < 4 →
+  ∀ m, m ∈ Entry.heights → ∀ (ext : Bool) b w e, b < 16*m → w < 12 → e < 4 →
     ∃ f, Prepared c g ext m b w e f
 
 theorem launched {c : Code} (h : check c = true) :
@@ -493,9 +501,9 @@ theorem loaded {m b e a z} (ha : post a m b e = true) (hz : post z m b e = true)
   omega
 
 theorem cell {c g m e i j} (h : Launch c g) (grid : Grid c 64)
-    (hm : m ∈ [1,8,11]) (ext : Bool) (he : e < 4) (hi : i < 256*m) (hj : j < 4096) :
+    (hm : m ∈ Entry.heights) (ext : Bool) (he : e < 4) (hi : i < 256*m) (hj : j < 4096) :
     Cell c g ext m e i j := by
-  have small : m ≤ 11 := by simp at hm; omega
+  have small := (Entry.bounds hm).2
   let b := block m (i/256) (j/256)
   let t := Interior.owner (i%256) (j%256)
   let r := Interior.source (i%256) (j%256)
@@ -542,7 +550,7 @@ def finish (c : Code) (f : File) : Option Trace := do
   return {tr with barriers := #[229] ++ tr.barriers}
 
 def Complete (c : Code) (g : Sync.Graph) :=
-  ∀ m, m ∈ [1,8,11] → ∀ (ext : Bool) b w e, b < 16*m → w < 12 → e < 4 →
+  ∀ m, m ∈ Entry.heights → ∀ (ext : Bool) b w e, b < 16*m → w < 12 → e < 4 →
     ∃ f, Prepared c g ext m b w e f ∧ finish c f =
       some {expected w 64 with barriers := #[229] ++ (expected w 64).barriers}
 
@@ -560,7 +568,7 @@ theorem complete {c g} (h : Launch c g) (grid : Grid c 64) : Complete c g := by
 
 def Whole (c : Code) :=
   Grid c 64 ∧ macros c = true ∧ ∃ g, graph c = some g ∧ Complete c g ∧
-    ∀ m, m ∈ [1,8,11] → ∀ ext e i j, e < 4 → i < 256*m → j < 4096 →
+    ∀ m, m ∈ Entry.heights → ∀ ext e i j, e < 4 → i < 256*m → j < 4096 →
       Cell c g ext m e i j
 
 theorem certify {c} (ok : check c = true) (grid : Grid c 64) : Whole c := by
@@ -581,7 +589,7 @@ def FromTable (c : Code) (g : Sync.Graph) (ext : Bool)
     memory m rows p = rd f 96 ∧ rd f 96 = some e ∧
     finish c f = some {expected w 64 with barriers := #[229] ++ (expected w 64).barriers}
 
-theorem fromTable {c g m i j} (ok : Complete c g) (hm : m ∈ [1,8,11]) (ext : Bool)
+theorem fromTable {c g m i j} (ok : Complete c g) (hm : m ∈ Entry.heights) (ext : Bool)
     (rows : Nat → Nat) (hi : i < 256*m) (hj : j < 4096) (he : rows (i/256*256) < 4) :
     FromTable c g ext m i j rows := by
   intro w hw
@@ -604,7 +612,7 @@ theorem unique {c g ext m b w e f z}
 #print axioms unique
 
 def Reading (c : Code) :=
-  ∃ g, graph c = some g ∧ ∀ m, m ∈ [1,8,11] → ∀ ext i j rows,
+  ∃ g, graph c = some g ∧ ∀ m, m ∈ Entry.heights → ∀ ext i j rows,
     i < 256*m → j < 4096 → (rows : Nat → Nat) (i/256*256) < 4 →
     FromTable c g ext m i j rows ∧ Cell c g ext m (rows (i/256*256)) i j
 

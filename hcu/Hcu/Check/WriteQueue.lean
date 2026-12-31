@@ -365,7 +365,7 @@ theorem equal (ok : l.checked) (run : Run l supply a n s) {n' : Nat}
   rw [h]; exact congrArg Prod.snd eq
 
 def Certified (c : Attention.Raw.Code) :=
-  ∃ g, Entry.graph c = some g ∧ ∀ m, m ∈ [1,8,11] → ∀ ext rows,
+  ∃ g, Entry.graph c = some g ∧ ∀ m, m ∈ Entry.heights → ∀ ext rows,
     (∀ y, y < m → rows (y*256) < 4) →
     let l : Launch m := ⟨c,g,ext,rows⟩
     l.checked ∧ Frame l ∧

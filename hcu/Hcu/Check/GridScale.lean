@@ -72,7 +72,7 @@ def mzero (c : Code) (w : Nat) :=
     f[256+252]! == some (ALU.val (256*w))
 
 def check (c : Code) := fixes c && (List.range 8).all (mzero c) &&
-  (graph c).any fun g => [1,8,11].all fun m => [false,true].all fun ext =>
+  (graph c).any fun g => Entry.heights.all fun m => [false,true].all fun ext =>
     (List.range (16*m)).all fun b => (List.range 8).all fun w =>
       (List.range 4).all (inspectWave c g ext m b w)
 
@@ -162,7 +162,7 @@ def factors {α : Type} (c : Code) (g : Sync.Graph) (ext : Bool) (m i j : Nat)
   return (sa (a/4096) (a%4096),b)
 
 def Ready (c : Code) (g : Sync.Graph) :=
-  ∀ m, m ∈ [1,8,11] → ∀ ext b w e, b < 16*m → w < 8 → e < 4 → inspectWave c g ext m b w e = true
+  ∀ m, m ∈ Entry.heights → ∀ ext b w e, b < 16*m → w < 8 → e < 4 → inspectWave c g ext m b w e = true
 
 theorem ready (ok : check c = true) (eq : graph c = some g) :
     fixes c = true ∧ (∀ w, w < 8 → mzero c w = true) ∧ Ready c g := by
@@ -196,7 +196,7 @@ theorem leader {w} (ok : mzero c w = true) : leaders c w := by
   exact ⟨f,h,x,fun v hv => by rw [first,hv]⟩
 
 -- Tie every producer lane to the same table read as the dot operands.
-theorem packet (ok : Ready c g) (aligned : Feed.Aligned c) (hm : m ∈ [1,8,11])
+theorem packet (ok : Ready c g) (aligned : Feed.Aligned c) (hm : m ∈ Entry.heights)
     (tbl : FromTable c g ext m i j rows) (hi : i < 256*m) (hj : j < 4096)
     (he : rows (i/256*256) < 4) (t : Nat) (ht : t < 512) :
     let b := block m (i/256) (j/256)
@@ -209,7 +209,7 @@ theorem packet (ok : Ready c g) (aligned : Feed.Aligned c) (hm : m ∈ [1,8,11])
   have test := ok m hm ext b (t/64) _ hb (by omega) he
   simp only [inspectWave,b,pre.1,Except.toOption,Option.any_some,Option.any_eq_true] at test
   obtain ⟨z,desc,hz⟩ := test
-  have small : m ≤ 11 := by simp at hm; omega
+  have small := (Entry.bounds hm).2
   have addr := loaded (i:=256*(i/256)+t%256) (j:=256*(j/256)+t%256)
     hz (by omega) (by omega) small he (by omega) (by omega)
   rw [show (256*(j/256)+t%256)%256 = t%256 by omega,
@@ -235,7 +235,7 @@ def Cell (c : Code) (g : Sync.Graph) (ext : Bool) (m i j : Nat) (rows : Nat → 
     factors c g ext m i j rows sa sb zero =
       some (sa e j,if rows i = 0xffffffff then zero else sb i)
 
-theorem cell (ok : Ready c g) (tile : Feed.Tile c 64) (hm : m ∈ [1,8,11])
+theorem cell (ok : Ready c g) (tile : Feed.Tile c 64) (hm : m ∈ Entry.heights)
     (tbl : FromTable c g ext m i j rows) (hi : i < 256*m) (hj : j < 4096)
     (he : rows (i/256*256) < 4) : Cell c g ext m i j rows := by
   let b := block m (i/256) (j/256)
@@ -275,7 +275,7 @@ theorem cell (ok : Ready c g) (tile : Feed.Tile c 64) (hm : m ∈ [1,8,11])
 
 def Certified (c : Code) :=
   fixes c = true ∧ (∀ w, w < 8 → leaders c w) ∧
-  ∃ g, graph c = some g ∧ ∀ m, m ∈ [1,8,11] → ∀ ext i j (rows : Nat → Nat),
+  ∃ g, graph c = some g ∧ ∀ m, m ∈ Entry.heights → ∀ ext i j (rows : Nat → Nat),
     i < 256*m → j < 4096 → rows (i/256*256) < 4 →
       FromTable c g ext m i j rows ∧
       Entry.Cell c g ext m (rows (i/256*256)) i j ∧ Cell c g ext m i j rows
@@ -341,7 +341,7 @@ def ones (m : Nat) : GridMemory.Inputs Nat m :=
   ⟨fun _ _ => 1,fun _ _ _ => 1⟩
 
 def Observed (c : Code) :=
-  ∃ g, graph c = some g ∧ ∀ m, m ∈ [1,8,11] → ∀ ext i j (rows : Nat → Nat),
+  ∃ g, graph c = some g ∧ ∀ m, m ∈ Entry.heights → ∀ ext i j (rows : Nat → Nat),
     i < 256*m → j < 4096 → rows (i/256*256) < 4 → rows i < 4 →
       (∀ u, u < 4096 → GridMemory.operands c g ext (ones m) rows i j u =
          some (atCell output 4096 i j,1,1)) ∧

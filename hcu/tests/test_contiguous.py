@@ -300,6 +300,10 @@ theorem result :
         self.assertIn("Budget.Audit code groups conflicts blocks", src)
         self.assertIn("GridBytes.AuditBytes code groups conflicts blocks", src)
         self.assertIn("GridBytes.audited bytes", src)
+        self.assertIn("Scaled.Audit code groups conflicts blocks", src)
+        self.assertIn("Scaled.audited scaled yes.2", src)
+        self.assertIn("Scaled.Certified code", contiguous.source([], True))
+        self.assertNotIn("Scaled.Audit code groups", contiguous.source([], True))
         self.assertIn("RunsToEnd l a", src)
         self.assertIn("CastReplay.Emits c r w z", src)
         self.assertIn("Budget.audited reads written yes.2", src)
@@ -397,7 +401,7 @@ theorem result :
         ids[513] = -1
         ids[577] = 2
         self.assertEqual(contiguous.routing(ids)["conflicting_rows"], [577])
-        for unsupported in ([0]*255, [0]*512, [-1]*256, [4]*256, [True]*256,
+        for unsupported in ([], [0]*255, [0]*513, [0]*3072, [-1]*256, [4]*256, [True]*256,
                             [0]*255+["0"], [0]*255+[-2], [0]*255+[1.5]):
             with self.assertRaises(Unsupported):
                 contiguous.routing(unsupported)
@@ -446,6 +450,38 @@ theorem result :
     scaledWord (ws 3 0) (xs 255) = 0x48c2 := by decide +kernel
 #print axioms result
 """)
+
+    def test_scale_bands(self):
+        import json
+        from pathlib import Path
+        folder = Path(__file__).resolve().parents[1] / "examples" / "contiguous"
+        archive = json.loads((folder / "scales.json").read_bytes())["cases"]
+        cases = dict(uniform3=[3]*256, aligned256=[2]*256+[1]*256,
+                     switch128=[0]*128+[1]*128, reverse128=[1]*128+[0]*128,
+                     last=[0]*255+[3], padding1=[2,-1]+[2]*254)
+        self.assertEqual(set(archive), set(cases))
+        for name, labels in cases.items():
+            r = contiguous.scale_diagnostic(contiguous.routing(labels))
+            obs = archive[name]
+            self.assertEqual(r["outside_row_band"], obs["wrong_row"])
+            first = r["first"]
+            if not obs["first"]:
+                self.assertIsNone(first)
+                continue
+            self.assertEqual([first["row"], first["column"]], obs["first"])
+            a, b = first["selected"], first["reference"]
+            self.assertEqual(a["center"], obs["first_value"])
+            self.assertEqual(b["center"], obs["first_expected"])
+            self.assertGreater(abs(a["center"]-b["center"]), a["radius"]+b["radius"])
+        for m in range(1,12):
+            for e in range(4):
+                rows = [e]*(256*m)
+                rows[-2] = -1
+                self.assertIsNone(contiguous.scale_diagnostic(contiguous.routing(rows))["first"])
+                rows[-1] = (e+1)%4
+                r = contiguous.scale_diagnostic(contiguous.routing(rows))
+                self.assertEqual(r["outside_row_band"], 4096)
+                self.assertEqual(r["first"]["row"], 256*m-1)
 
     def test_dispatch_archive(self):
         from copy import deepcopy

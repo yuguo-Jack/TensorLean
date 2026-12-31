@@ -195,7 +195,7 @@ theorem burst {p : GridLDS.Byte} (ok : check c = true) (alu : Feed.Aligned c)
   simp [got,a,GridLDS.globalByte,base,ld,model]
 
 def Mapped (c : Code) :=
-  ∃ graph, Entry.graph c = some graph ∧ ∀ m, m ∈ [1,8,11] → ∀ ext i j (rows : Nat → Nat),
+  ∃ graph, Entry.graph c = some graph ∧ ∀ m, m ∈ Entry.heights → ∀ ext i j (rows : Nat → Nat),
     i < 256*m → j < 4096 → rows (i/256*256) < 4 →
     let (b,t,r) := Dispatch.writer m i j
     ∀ u byte, u < 4096 → byte < 2 →
@@ -255,7 +255,7 @@ def operands {α} (c : Code) (graph : Sync.Graph) (ext : Bool) (d : GridMemory.I
   return (dst,← GridMemory.read d v,← GridMemory.read d w)
 
 def Supplied (c : Code) :=
-  ∃ g, Entry.graph c = some g ∧ ∀ m, m ∈ [1,8,11] → ∀ (ext : Bool) (rows : Nat → Nat)
+  ∃ g, Entry.graph c = some g ∧ ∀ m, m ∈ Entry.heights → ∀ (ext : Bool) (rows : Nat → Nat)
     (i : Fin (256*m)) (j : Fin 4096) (e : Fin 4), rows (i.val/256*256) = e.val →
     Entry.FromTable c g ext m i j rows ∧
     ∀ (α : Type) (d : GridMemory.Inputs α m) u, u < 4096 →

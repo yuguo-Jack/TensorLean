@@ -93,14 +93,19 @@ def bridge():
     shared = machine.cast_source()
     output = (root / "GridBytes.lean").read_text(encoding="utf8")
     checked = numeric.replace(marker, grid.replace("noncomputable section", model + "\nnoncomputable section"))
-    return "\n".join((checked, shared, output))
+    scaled = (root / "ScaledGrid.lean").read_text(encoding="utf8")
+    return "\n".join((checked, shared, output, scaled))
+
+
+HEIGHTS = tuple(range(1, 12))
+BLOCK_ROWS = sum(HEIGHTS)
 
 
 def routing(layout):
     """Build row witnesses from m_indices. The generated Lean theorem also
     checks completeness of this list against the supplied signed labels."""
-    require(type(layout) is list and len(layout) in (256, 2048, 2816),
-            "expected M=256, 2048 or 2816")
+    require(type(layout) is list and len(layout) in {256*m for m in HEIGHTS},
+            "expected a multiple of 256 from 256 to 2816")
     require(all(type(g) is int and -1 <= g < 4 for g in layout),
             "m_indices must contain only -1 or an expert in [0,4)")
     require(all(g >= 0 for g in layout[::256]),
@@ -116,6 +121,26 @@ def routing(layout):
                 first=first, conflicting_rows=bad, padding_rows=layout.count(-1),
                 witness="token and scales 1, weight[e]=1+e, overwrite, N=K=4096",
                 scope="exact integer routing of active rows in the external table model")
+
+
+def scale_diagnostic(audit):
+    """Interval centers and radii in Scaled.AtTag. Centers are pre-rounding."""
+    example = None
+    if audit["first"]:
+        x = audit["first"]
+        i, j = x["row"], x["column"]
+
+        def band(e):
+            d = (1 + j % 31 + 32*e)*(1 + i % 17)
+            return dict(center=4096*d, radius=380*d)
+
+        example = dict(row=i, column=j, selected=band(x["block_expert"]),
+                       reference=band(x["row_expert"]))
+    return dict(first=example, outside_row_band=len(audit["conflicting_rows"])*4096,
+                witness="X=W=1, scaleA[e,j]=1+j%31+32*e, scaleB[i]=1+i%17",
+                band="|y-4096*d| <= 380*d for d=scaleA*scaleB on active rows",
+                padded_exact_zero=True, exists_for_every_initial_memory=True,
+                requires="8+8 MMAC relation, two RNE FP32 multiplies without overflow or FTZ, finite BF16")
 
 
 def source(rows, upstream=False, layout=None):
@@ -152,17 +177,18 @@ def source(rows, upstream=False, layout=None):
                  f"def blocks : Nat := {len(layout)//256}\n")
         test = " && NV.audit groups conflicts blocks"
         claim = " ∧ NV.Audited code groups conflicts blocks ∧ Budget.Audit code groups conflicts blocks"
-        claim += " ∧ GridBytes.AuditBytes code groups conflicts blocks"
+        claim += " ∧ GridBytes.AuditBytes code groups conflicts blocks ∧ Scaled.Audit code groups conflicts blocks"
         term = ",NV.audited (NV.routing h.2.2.1) yes.2,Budget.audited reads written yes.2"
-        term += ",GridBytes.audited bytes (Budget.audited reads written yes.2) yes.2"
-    bind = f"""def ComparedTile := Claims ∧ Budget.Tolerated code ∧ Budget.Disagreement code ∧ Budget.ReadResult code ∧ Budget.GridResult code ∧ GridBytes.Certified code ∧ NV.Routing code{claim}
+        term += ",GridBytes.audited bytes (Budget.audited reads written yes.2) yes.2,Scaled.audited scaled yes.2"
+    bind = f"""def ComparedTile := Claims ∧ Budget.Tolerated code ∧ Budget.Disagreement code ∧ Budget.ReadResult code ∧ Budget.GridResult code ∧ GridBytes.Certified code ∧ Scaled.Certified code ∧ NV.Routing code{claim}
 theorem sound (yes : verify = true) : ComparedTile := by
   {"rw [verify,Bool.and_eq_true] at yes" if layout is not None else ""}
   let h := proveTile {"yes.1" if layout is not None else "yes"}
   have reads := Budget.readResult h.2.2.1 h.2.2.2.2.2.1 h.2.2.2.2.2.2.1
   have written := Budget.gridResult reads h.2.2.2.2.2.2.2.1 h.2.2.2.2.2.1
   have bytes := GridBytes.certify reads written h.2.2.2.2.2.1 h.2.2.2.2.2.2.2.2.1
-  exact ⟨h,Budget.certify h.2.2.1,Budget.disagree h.2.2.1,reads,written,bytes,NV.routing h.2.2.1{term}⟩
+  have scaled := Scaled.certify reads written h.2.2.2.2.2.1 h.2.2.2.2.2.2.2.2.1
+  exact ⟨h,Budget.certify h.2.2.1,Budget.disagree h.2.2.1,reads,written,bytes,scaled,NV.routing h.2.2.1{term}⟩
 """ if upstream else ""
     return f"""{header}
 open Hcu.Contiguous
@@ -232,6 +258,7 @@ def verify(image, asm=None, upstream=False, layout=None):
                     relative="88/1000", absolute="2^-126", local_u_max="2^-18",
                     padded_abs_max="2^-134", padded_zero_if_bf16=True,
                     reference="per-row tag 4096*(1+expert), not an NV Pre check",
+                    nonunit_scales=scale_diagnostic(audit),
                     finite_queue=dict(exists_for_every_initial_memory=True, padded_exact_zero=True,
                                       requests=len(layout)*4096, diagnostic_only=True,
                                       requires="8+8 MMAC error relation, finite representable scaled FP32 and finite BF16"),
@@ -251,16 +278,16 @@ def verify(image, asm=None, upstream=False, layout=None):
                                   if upstream else None),
                 soundness_axioms=clean, closed_instance_axioms=closed,
                 tile=[256, 256, 64], waves=12, depths=64, negative_edits=len(EDITS) + len(TAIL_EDITS) + len(FEED_EDITS) + len(GRID_EDITS) + len(ENTRY_EDITS) + 7 + 7 + 9 + 11 + 11 + 8 + 2,
-                output_descriptor=dict(lane_runs=16*512, scalar_runs=20,
+                output_descriptor=dict(lane_runs=16*512, scalar_runs=BLOCK_ROWS,
                                        stores_per_run=128, offset_edits=[2378,2506],
                                        exact_writer_per_half=True,
-                                       numeric_image="one real per halfword address, active block heads, unit scales"
+                                       numeric_image="per-cell and final BF16 byte bounds for active block heads, including nonunit scales"
                                        if upstream else None),
                 a_descriptor=dict(states=4*16*4*64, panels_per_wave=8, counter_exit=64,
                                   edits=8, dead_borrow_control=502, same_lds_after_edit=483,
                                   missed_carry=500, wrong_page=505, address_65536=[506, 508],
                                   assumption="offen byte limit and M0 rotation"),
-                b_descriptor=dict(states=20*2*65, scalar_events=5+6*64, disabled_prefetch=64,
+                b_descriptor=dict(states=BLOCK_ROWS*2*65, scalar_events=5+6*64, disabled_prefetch=64,
                                   edits=11, changed_requests=[dict(pc=809, wave=3, row=128),
                                                               dict(pc=1172, wave=7, row=256)],
                                   assumption="gfx938 idxen offen, 48-bit base, stride bits 61:48, index < bound"),
@@ -270,7 +297,7 @@ def verify(image, asm=None, upstream=False, layout=None):
                                      unused_b_prefetch=1),
                 lds=dict(pages=2, bytes_per_page=32768, drain_nops=9, unique_last_writer=True,
                          source="producer entry registers", depths=64),
-                entry=dict(m=[256, 2048, 2816], n=4096, k=4096, modes=2, experts=4, wave_runs=30720,
+                entry=dict(m=[256*m for m in HEIGHTS], n=4096, k=4096, modes=2, experts=4, wave_runs=16*BLOCK_ROWS*2*12*4,
                            scalar_nop_rejections=len(ENTRY_EDITS), fixed_virtual_bases=True,
                            scale_loads=dict(pcs=[1498, 1500, 1502], flag_pc=1539, waves=8,
                                             scale_tag_pairs=4*4*17*31, unit_dot=4096,

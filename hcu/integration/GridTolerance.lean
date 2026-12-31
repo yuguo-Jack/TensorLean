@@ -151,7 +151,7 @@ theorem within (head : a.blockGroup i = e.val) (c : ℕ → ℝ) (u y : ℝ)
 
 def Tolerated (code : Attention.Raw.Code) :=
   NV.ComparedGrid code ∧ ∃ g, Entry.graph code = some g ∧
-    ∀ m, m ∈ [1,8,11] → ∀ (ext : Bool) (a : MGroupedContiguousIn ℝ (256*m) 4096 4096 4)
+    ∀ m, m ∈ Entry.heights → ∀ (ext : Bool) (a : MGroupedContiguousIn ℝ (256*m) 4096 4096 4)
       (i : Fin (256*m)) (j : Fin 4096) (e : Fin 4), a.blockGroup i = e.val →
       a.grouped_layout ⟨NV.base i,by unfold NV.base; omega⟩ = e.val →
       a.grouped_layout i = e.val →
@@ -240,7 +240,7 @@ def Reads (code : Attention.Raw.Code) (g : Attention.Sync.Graph) (ext : Bool)
   else f u = 0
 
 def Source (code : Attention.Raw.Code) (g : Attention.Sync.Graph) :=
-  ∀ m, m ∈ [1,8,11] → ∀ ext (rows : Nat → Nat) (a : TensorIn m) (i : Fin (256*m))
+  ∀ m, m ∈ Entry.heights → ∀ ext (rows : Nat → Nat) (a : TensorIn m) (i : Fin (256*m))
     (j : Fin 4096) (e : Fin 4), rows (i.val/256*256) = e.val →
     ∀ f, Reads code g ext a rows i j f ↔ f = physical (terms a i j e)
 
@@ -297,7 +297,7 @@ def Stored (code : Attention.Raw.Code) (g : Attention.Sync.Graph) (ext : Bool)
      |y-v| ≤ rel16 * |v| + floor16)
 
 def UnitScales (code : Attention.Raw.Code) (g : Attention.Sync.Graph) :=
-  ∀ m, m ∈ [1,8,11] → ∀ ext i j (rows : Nat → Nat), i < 256*m → j < 4096 →
+  ∀ m, m ∈ Entry.heights → ∀ ext i j (rows : Nat → Nat), i < 256*m → j < 4096 →
     rows (i/256*256) < 4 → rows i ≠ 0xffffffff →
     ∀ f y, Stored code g ext m i j rows f y ↔ Arithmetic f y
 
@@ -327,7 +327,7 @@ theorem unitScales {code g} (ok : GridScale.Certified code) (hg : Entry.graph co
       by simpa only [one_mul] using cast⟩
 
 def AcceptedReads (code : Attention.Raw.Code) (g : Attention.Sync.Graph) :=
-  ∀ m, m ∈ [1,8,11] → ∀ ext (rows : Nat → Nat) (a : TensorIn m) (i : Fin (256*m))
+  ∀ m, m ∈ Entry.heights → ∀ ext (rows : Nat → Nat) (a : TensorIn m) (i : Fin (256*m))
     (j : Fin 4096) (e : Fin 4), rows (i.val/256*256) = e.val →
       rows i = e.val → a.blockGroup i = e.val → a.grouped_layout i = e.val →
       ∀ f y, Reads code g ext a rows i j f → Stored code g ext m i j rows f y →
@@ -359,8 +359,8 @@ theorem refutes {code g} (src : Source code g) (unit : UnitScales code g)
   intro i j hi
   obtain ⟨_,_,_,_,cells⟩ := bad.1
   obtain ⟨lane,first,_,_,val,_⟩ := cells i j hi
-  have lift := src 1 (by simp) true NV.switched.layout active i j 0 first
-  have relation := unit 1 (by simp) true i j NV.switched.layout i.isLt j.isLt
+  have lift := src 1 (by decide) true NV.switched.layout active i j 0 first
+  have relation := unit 1 (by decide) true i j NV.switched.layout i.isLt j.isLt
     (by change NV.switched.layout (NV.base i) < 4; rw [first]; decide)
     (by rw [lane]; decide)
   refine ⟨⟨_,_,(lift _).mpr rfl,(relation _ _).mpr (inhabitedRun _)⟩,?_⟩
@@ -415,7 +415,7 @@ def Written (code : Attention.Raw.Code) (g : Attention.Sync.Graph) (ext : Bool)
 -- replaced with zero. The error-only cast relation allows a tiny
 -- nonzero residual until the BF16 representability condition is used.
 def Padding (code : Attention.Raw.Code) (g : Attention.Sync.Graph) :=
-  ∀ m, m ∈ [1,8,11] → ∀ ext i j (rows : Nat → Nat), i < 256*m → j < 4096 →
+  ∀ m, m ∈ Entry.heights → ∀ ext i j (rows : Nat → Nat), i < 256*m → j < 4096 →
     rows (i/256*256) < 4 → rows i = 0xffffffff →
     ∀ f y, Stored code g ext m i j rows f y ↔ |y| ≤ floor16
 
@@ -476,7 +476,7 @@ def Recovered (code : Attention.Raw.Code) (g : Attention.Sync.Graph) (ext : Bool
     Stored code g ext m i j rows f (image (Dispatch.atCell Entry.output 4096 i j))
 
 def Realized (code : Attention.Raw.Code) (g : Attention.Sync.Graph) :=
-  ∀ m, m ∈ [1,8,11] → ∀ ext (rows : Nat → Nat) (a : TensorIn m),
+  ∀ m, m ∈ Entry.heights → ∀ ext (rows : Nat → Nat) (a : TensorIn m),
     Headed m rows →
     GridWrite.Total code g ext m rows ∧
     (∃ image, Written code g ext a rows image) ∧
@@ -519,7 +519,7 @@ theorem realize {code g} (writes : GridWrite.Certified code) (hg : Entry.graph c
 
 def GridResult (code : Attention.Raw.Code) :=
   ∃ g, Entry.graph code = some g ∧ Realized code g ∧ Padding code g ∧
-    (∀ m, m ∈ [1,8,11] → ∀ ext (rows : Nat → Nat) (a : TensorIn m) image,
+    (∀ m, m ∈ Entry.heights → ∀ ext (rows : Nat → Nat) (a : TensorIn m) image,
       Headed m rows → Written code g ext a rows image →
       ∀ (i : Fin (256*m)) (j : Fin 4096) (e : Fin 4),
         rows (i.val/256*256) = e.val → rows i = e.val →
@@ -544,7 +544,7 @@ theorem gridResult {code} (reads : ReadResult code) (writes : GridWrite.Certifie
     intro i hi
     change i*256/128 < 4
     omega
-  have bad := realizeAll 1 (by simp) true NV.switched.layout active good
+  have bad := realizeAll 1 (by decide) true NV.switched.layout active good
   refine ⟨g,hg,realizeAll,pads,?_,bad.2.1,?_⟩
   · intro m hm ext rows a image valid post i j e head lane align label
     obtain ⟨f,data,out⟩ := (realizeAll m hm ext rows a valid).2.2 image post i j

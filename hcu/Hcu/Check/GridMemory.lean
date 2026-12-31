@@ -91,7 +91,7 @@ theorem route {c g ext i j rows}
     Except.toOption,Option.bind_eq_bind,Option.bind_some,fetching,dst,Option.pure_def]
 
 def Supplied (c : Code) :=
-  ∃ g, graph c = some g ∧ ∀ m, m ∈ [1,8,11] → ∀ (ext : Bool) (rows : Nat → Nat)
+  ∃ g, graph c = some g ∧ ∀ m, m ∈ Entry.heights → ∀ (ext : Bool) (rows : Nat → Nat)
     (i : Fin (256*m)) (j : Fin 4096) (e : Fin 4), rows (i.val/256*256) = e.val →
     FromTable c g ext m i j rows ∧
     ∀ (α : Type) (d : Inputs α m) u, u < 4096 →

@@ -233,7 +233,7 @@ theorem checked {c : Attention.Raw.Code} (ok : Tile c 64) : Contract c :=
 -- for the same block start as the HCU expression in the comparison.
 def ComparedGrid (c : Attention.Raw.Code) :=
   Contract c ∧ ∃ g, Entry.graph c = some g ∧ Entry.Complete c g ∧
-    ∀ m, m ∈ [1,8,11] → ∀ (ext : Bool) (i : Fin (256*m)) (j : Fin 4096)
+    ∀ m, m ∈ Entry.heights → ∀ (ext : Bool) (i : Fin (256*m)) (j : Fin 4096)
       (a : Input 4) (e : Fin 4), a.layout (base i) = e.val →
       a.layout (i.val/a.alignment*a.alignment) = a.layout (base i) →
       Entry.Cell c g ext m (a.layout (base i)) i j ∧
@@ -322,9 +322,9 @@ theorem switchCase {c : Attention.Raw.Code} (ok : Entry.Whole c) : Switch c := b
     change i.val/128*128/128 = 1; omega
   have first : switched.layout (base i) = 0 := by change i.val/256*256/128 = 0; omega
   obtain ⟨a,b⟩ := upstream switched 1 64 i j head (by decide)
-  have run := Entry.fromTable (i:=i) (j:=j) (m:=1) steps (by simp) true switched.layout
+  have run := Entry.fromTable (i:=i) (j:=j) (m:=1) steps (by decide) true switched.layout
     i.isLt j.isLt (by change switched.layout (base i) < 4; rw [first]; decide)
-  refine ⟨idx,first,run,cells 1 (by simp) true 0 i j (by decide) i.isLt j.isLt,?_⟩
+  refine ⟨idx,first,run,cells 1 (by decide) true 0 i j (by decide) i.isLt j.isLt,?_⟩
   rw [projected switched 0 64 i j grid.2.1,idx,a,b,switchDot,switchDot]
   norm_num
 
@@ -332,7 +332,7 @@ theorem switchCase {c : Attention.Raw.Code} (ok : Entry.Whole c) : Switch c := b
 -- row-wise expert selection holds for every integer tensor. An unequal
 -- expert label can be observed using the same small separating weights.
 def Routing (code : Attention.Raw.Code) :=
-  ∃ g, Entry.graph code = some g ∧ ∀ m, m ∈ [1,8,11] →
+  ∃ g, Entry.graph code = some g ∧ ∀ m, m ∈ Entry.heights →
     ∀ (i : Fin (256*m)) (j : Fin 4096) (l : ℕ → ℕ) (e r : Fin 4),
       l (base i) = e.val → l i = r.val →
       Entry.FromTable code g true m i j l ∧
@@ -367,7 +367,7 @@ theorem routing {code : Attention.Raw.Code} (ok : Entry.Whole code) : Routing co
 def lookup (a : Array Nat) (i : ℕ) := a[i]?.getD 0xffffffff
 
 def audit (a : Array Nat) (bad : List Nat) (m : Nat) :=
-  decide (a.size = 256*m ∧ m ∈ [1,8,11]) &&
+  decide (a.size = 256*m ∧ m ∈ Entry.heights) &&
   ((List.range a.size).all fun i =>
     (lookup a i == 0xffffffff || lookup a i < 4) && lookup a (base i) < 4) &&
   decide (((List.range a.size).filter fun i =>

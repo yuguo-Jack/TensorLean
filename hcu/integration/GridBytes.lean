@@ -151,7 +151,7 @@ theorem represented (e : Fin 4) : SafeCast (tagWord e) ∧ word32 (tagWord e) = 
 theorem zeroWord : SafeCast 0 ∧ word32 0 = 0 := by
   norm_num [SafeCast,word32,mant32,exp32]
 
-theorem supplied (hm : m ∈ [1,8,11]) (ok : l.checked) (heads : Headed m l.rows)
+theorem supplied (hm : m ∈ Entry.heights) (ok : l.checked) (heads : Headed m l.rows)
     (hg : Entry.graph l.code = some l.graph) (src : Budget.Source l.code l.graph)
     (scale : GridScale.Certified l.code) (inst : CastReplay.Trace l.code) :
     Supplied (Produces l (diagnostic m l.rows)) := by
@@ -194,7 +194,7 @@ theorem exactZero {w} (safe : SafeCast w) (zero : word32 w = 0) :
 #print axioms supplied
 #print axioms exactZero
 
-theorem inactive (trace : CastReplay.Trace l.code) (ok : l.checked) (hm : m ∈ [1,8,11]) (heads : Headed m l.rows)
+theorem inactive (trace : CastReplay.Trace l.code) (ok : l.checked) (hm : m ∈ Entry.heights) (heads : Headed m l.rows)
     (hg : Entry.graph l.code = some l.graph) (scale : GridScale.Certified l.code)
     (run : Run l (Produces l a) pre n s) (done : Finished s)
     (i : Fin (256*m)) (j : Fin 4096) (pad : l.rows i = 0xffffffff) :
@@ -227,7 +227,7 @@ def Refines (l : Launch m) :=
 
 def Certified (c : Attention.Raw.Code) :=
   ∃ g, Entry.graph c = some g ∧
-    ∀ m, m ∈ [1,8,11] → ∀ ext rows, Headed m rows →
+    ∀ m, m ∈ Entry.heights → ∀ ext rows, Headed m rows →
       Refines (m:=m) ⟨c,g,ext,rows⟩
 
 theorem certify {c} (reads : ReadResult c) (written : GridResult c)

@@ -326,7 +326,7 @@ def Pair (c : Code) (g : Sync.Graph) (ext : Bool) (m b : Nat) (rows : Nat → Na
         fromVM f x (event j)) = some pb
 
 def Delivered (c : Code) :=
-  ∃ g, Entry.graph c = some g ∧ ∀ m, m ∈ [1,8,11] → ∀ ext i j (rows : Nat → Nat),
+  ∃ g, Entry.graph c = some g ∧ ∀ m, m ∈ Entry.heights → ∀ ext i j (rows : Nat → Nat),
     i < 256*m → j < 4096 → rows (i/256*256) < 4 →
     ∀ u byte, u < 4096 → byte < 2 →
       let (b,t,r) := Dispatch.writer m i j
