@@ -102,6 +102,34 @@ theorem result :
 #print axioms result
 """)
 
+    def test_output_half_trace_edges_and_store_log(self):
+        check_lean("""import Hcu.Check.StoreCell
+open Hcu.Attention
+open Hcu.Attention.StoreCell
+def g : Sync.Graph := #[.edge 1 3, .barrier 2, .edge 1 3, .halt]
+def code : Raw.Code := #[0xdc708000,0xbf8a0000,0xdc708010,0xbf810000]
+def start := Entry.start 0 0
+def sent : Entry.State := {start with pc := 1, log := [(0,.lost)]}
+def moved : Entry.State := {sent with pc := 2}
+def repeated : Entry.State := {moved with pc := 1, log := [(2,.lost),(0,.lost)]}
+def w := CausalGrid.last false false 1 64 127
+theorem result :
+    Entry.validStep code g start sent = true ∧
+    Entry.validStep code g start {sent with pc := 2} = false ∧
+    Entry.validStep code g start {sent with log := []} = false ∧
+    Entry.validStep code g sent moved = true ∧
+    Entry.validStep code g sent {moved with pc := 3} = false ∧
+    Entry.validStep code g moved repeated = true ∧
+    Entry.validStep code g moved {repeated with log := repeated.log.reverse} = false ∧
+    Entry.validStep code g moved {repeated with log := (2,.lost)::repeated.log} = false ∧
+    CausalGrid.loc false 0 w = 33278 ∧ w.alt = true ∧ w.half = 1 ∧
+    halfword (if w.alt then 0xabcd1234 else 0x1234abcd) w.half = 0xabcd ∧
+    halfword 0xabcd1234 0 ≠ halfword 0xabcd1234 w.half ∧
+    halfword 0x1234abcd w.half ≠ halfword 0xabcd1234 w.half := by
+  decide +kernel
+#print axioms result
+""")
+
     def test_visit_observation(self):
         from pathlib import Path
         fields = Path(__file__).with_name("kv_visit.txt").read_text().split()

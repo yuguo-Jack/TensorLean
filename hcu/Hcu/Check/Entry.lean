@@ -494,7 +494,7 @@ def statBranch (f : File) (w : Nat) : Option Bool := do
     if decide (reg f 254 = .one) then return mode == 0xbf85
   none
 
-def advance (k : Nat) (c : Raw.Code) (p : Dense.Program) (g : Sync.Graph) (s : State) : Option Move := do
+def propose (k : Nat) (c : Raw.Code) (p : Dense.Program) (g : Sync.Graph) (s : State) : Option Move := do
   let node ← g[s.pc]?
   let (i,j) ← match node with
     | .halt => none
@@ -547,6 +547,25 @@ def advance (k : Nat) (c : Raw.Code) (p : Dense.Program) (g : Sync.Graph) (s : S
       return .step ⟨if take then j else i,if take then b else a,f,saved,log,sources,fetch⟩
     return .fork ⟨i,a,f,saved,log,sources,fetch⟩ ⟨j,b,f,saved,log,sources,fetch⟩
   | _ => none
+
+-- Independently validate the raw edge and the exact store trace before
+-- accepting the symbolic update. A branch with one invalid arm fails.
+def logs (c : Raw.Code) (i : Nat) := Raw.fst c i / 4096 == 0xdc708
+
+def validStep (c : Raw.Code) (g : Sync.Graph) (s t : State) :=
+  let pcs := s.log.map Prod.fst
+  (g[s.pc]?.any fun node => match node with
+    | .halt => false
+    | .edge i j => t.pc == i || t.pc == j
+    | .barrier i => t.pc == i) &&
+  decide (t.log.map Prod.fst = if logs c s.pc then s.pc::pcs else pcs)
+
+def advance (k : Nat) (c : Raw.Code) (p : Dense.Program) (g : Sync.Graph) (s : State) : Option Move :=
+  match propose k c p g s with
+  | none => none
+  | some (.step t) => if validStep c g s t then some (.step t) else none
+  | some (.fork a b) =>
+    if validStep c g s a && validStep c g s b then some (.fork a b) else none
 
 def Found (f : File) : Port → Prop
   | .out => reg f 48 = .ptrLo .out ∧ reg f 49 = .ptrHi .out ∧

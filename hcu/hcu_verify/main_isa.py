@@ -557,6 +557,7 @@ def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
         "import Hcu.Check.DynamicChain",
         "import Hcu.Check.Accumulator",
         "import Hcu.Check.StoreValue",
+        "import Hcu.Check.StoreCell",
         "import Hcu.Check.StoreJoin",
         "import Hcu.Check.LSE",
         "import Hcu.Check.Wide",
@@ -583,6 +584,7 @@ def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
     conditions = {}
     masks = {}
     wide_packing = {}
+    cells = {}
     sources = {}
     fwd, _, dkv, dq = fixture["calls"][1]
     # Normalize with either a scalar-vector or a packed multiply. Both
@@ -883,7 +885,26 @@ def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
             pattern = f"⟨{pattern},hout{i}⟩"
             claims.extend([f"StoreValue.Certified code{i} {label} {view} program{i} paths{i} {routes}",
                            f"StoreValue.rejects {out_args} = true"])
-            terms.extend([f"StoreValue.certify hout{i}.1 hm{i}.1 ({dynamic})", f"hout{i}.2"])
+            payload_proof = f"StoreValue.certify hout{i}.1 hm{i}.1 ({dynamic})"
+            terms.extend([payload_proof, f"hout{i}.2"])
+            cell = f"code{i} {label} {view} program{i} paths{i}"
+            if key in dense_keys:
+                ix = dense_keys.index(key)
+                claims.append(f"StoreCell.Narrow {cell} dense{ix} {ix} events{ix}")
+                cell_proof = (f"StoreCell.narrow (StoreJoin.combined h{i}.2.2.2.2.1) "
+                         f"({payload_proof}) (by decide)")
+            elif key == fwd:
+                claims.append(f"StoreCell.Forward {cell}")
+                cell_proof = (f"StoreCell.forward (CausalPath.certify hpath{i}.1) "
+                         f"({tail_proof}) ({payload_proof})")
+            else:
+                is_q = "true" if key == dq else "false"
+                claims.append(f"StoreCell.Backward {cell} {is_q}")
+                cell_proof = (f"StoreCell.backward (q := {is_q}) (CausalPath.certify hpath{i}.1) "
+                         f"(CausalGrid.certify hj{i}.1 (CausalGrad.certify hg{i}.1 hm{i}.1 "
+                         f"(WidePack.certify hp{i}.1))) ({payload_proof}) (by simp)")
+            terms.append(cell_proof)
+            cells[key] = (cell, cell_proof)
     require(len(wide_packing) == 3, "missing causal BF16 packing proof")
     ids = [sorted(data).index(key) for key in dense_keys]
     claims.append("LSE.Linked " + " ".join(f"code{i} dense{ix}" for ix, i in enumerate(ids)))
@@ -896,6 +917,9 @@ def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
         terms.extend(["Delta.certify hDot.1", "hDot.2"])
         claims.append("DotGrid.Safe false dotCode")
         terms.append("DotGrid.safe (w := false) (c := dotCode) (Delta.certify hDot.1).1")
+        cell, cell_proof = cells[dense_keys[0]]
+        claims.append(f"StoreCell.ToDense {cell} dense0 dotCode")
+        terms.append(f"StoreCell.dense ({cell_proof}) (Delta.certify hDot.1).1")
         for ix in (1, 2):
             i = ids[ix]
             claims.append(f"Delta.Uses dotCode code{i} dense{ix} {ix}")
@@ -920,6 +944,9 @@ def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
         terms.append(f"CausalTail.handoff ({tail_proof}) (Wide.certify hWide.1).1")
         claims.append("DotGrid.Safe true wideCode")
         terms.append("DotGrid.safe (w := true) (c := wideCode) (Wide.certify hWide.1).1")
+        cell, cell_proof = cells[fwd]
+        claims.append(f"StoreCell.ToWide {cell} wideCode")
+        terms.append(f"StoreCell.wide ({cell_proof}) (Wide.certify hWide.1).1")
         if upstream:
             claims.append("Wide.Value wideCode widePairs")
             terms.append("Wide.value (Wide.certify hWide.1)")
@@ -1032,6 +1059,15 @@ def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
                       "Local move, packed multiply, frame and wave64 arithmetic semantics. "
                       "Reconstructs the seed from zero, prior chain visits and scale operands. "
                       "Scale factors and tile correspondence to tensors remain separate."),
+        ),
+        store_cells=dict(
+            functions=len(cells), dense_coordinates=4*128*2*64, causal_coordinates=4*129*2*128,
+            dense_dot_reads=128*2*64 if dot_root is not None else 0,
+            causal_dot_reads=129*2*128 if wide_dot else 0,
+            requires=("Dense raw Entry choices, causal completed counter traces, SCC/EXEC "
+                      "for normalization, enabled lane and local ISA semantics. Last writer "
+                      "under per-thread order. Dot handoff assumes the two stored halves "
+                      "are visible. No conclusion on numerical accuracy of the recurrence."),
         ),
         stored_accumulators=dict(
             dense_pairs=sum(map(len, pairs.values())),
