@@ -166,6 +166,10 @@ def main():
             private = main_isa.with_words(args.attention_isa, fixture, **opts)
             if private != main_isa.with_words(args.attention_isa, fixture, **opts):
                 raise SystemExit("private word replay mismatch")
+            direct = private["store_cells"]["direct_gradient"]
+            if not (direct["issues"] == 8 and direct["products"] == 128 and direct["register_stream"]
+                    and direct["nv_error_terms"] == bool(args.upstream and args.dot_root is not None)):
+                raise SystemExit("missing dP product stream or gradient error terms")
             gain = private["store_cells"]["backward_gain"]
             if not (gain["offset"] == 0xdc and gain["edited_offset"] == 0xd8 and gain["same_graph"]
                     and gain["nv_score_bound"] == bool(args.upstream and args.dot_root is not None)

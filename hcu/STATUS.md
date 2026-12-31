@@ -1340,3 +1340,16 @@ $$|\ln(2)k-s|\le 2.4\times10^{-9},\qquad
 这是上文概率误差界中分数项的上界。$|S-D|$ 仍需从实际 QK 路径和掩码推导。定理不会把该项设为零。把加载改到 0xd8 并保持控制流不变，检查器拒绝原字段结论，再对新字段证明一遍。给两个程序相同的局部分数 1 和偏置 0，FP32 FMA 原值比修改值大超过 1/64。
 
 公开回归可在 `hcu` 下运行 `python -m unittest discover -s tests -p test_wide_pack.py -k gain_provenance`。启动归档还要通过 `test_main_isa.py` 的 `abi_evidence`。两类检查各自独立，归档验证样本，Lean 定理对满足字段及指令语义条件的轨迹成立。
+
+## dP 的八次 MMAC 如何进入 dS 的误差界
+
+在反向计算 $dS=P(dP-\Delta)$ 时，$dP$ 的参考值为 $dO_i\cdot V_j$。以 dQ 的 PC 1212 为例，减法读 v13 和 v215。[Direct](Hcu/Check/Direct.lean) 从 v13 的生产者 PC 1199 反查该分量属于哪条 MMAC 链，要求恰有八条指令，追到第一条的 C 操作数从零开始。检查对象是相应历史中的执行实例，同一个 PC 在不同轮出现时，输入快照可以不同。
+
+每条指令使用 16 对半字，合计 128 对。设第 $t$ 次指令的实际输入为 $A_t$，指令前后的累加值为 $c_t,c_{t+1}$。把八段输入按执行顺序展开为 $(x_k,y_k)$，再按任选的合法 K 维排列对照独立参考的 $(u_k,v_k)$。令
+
+$$E_{\rm mac}=\sum_{t=0}^7\left|c_{t+1}-\left(c_t+\sum_{(x,y)\in A_t}xy\right)\right|,\qquad
+E_{\rm pair}=\sum_{k=0}^{127}|x_ky_k-u_kv_k|.$$
+
+[DirectCost.certify](integration/DirectCost.lean) 证明 $|c_8-dO_i\cdot V_j|\le E_{\rm mac}+E_{\rm pair}$，并将这个量代入 dS 的误差界。两项都用真实轨迹上的寄存器读数定义，不能据此宣称它们小于某个预设容差。证明输入地址和 K 维排列正确可消去取数项，硬件误差界可进一步限制累加项。只有乘积相等也可能得到零取数项，所以这条定理本身不证明地址相等。
+
+公开测试在 `hcu` 下运行 `python -m unittest discover -s tests -p test_wide_pack.py -k direct_gradient`，覆盖少一条指令、转置链、提前取值和两个越界分量。完整重放查看 `store_cells.direct_gradient`。

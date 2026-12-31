@@ -397,3 +397,5 @@ cmp tests/attention_causal_launch.json hygon_tmp/fa1/causal-launch.json
 [dK 和 dV 的跨轮概率证明](STATUS.md#dk-和-dv-如何在同一轮取到概率)说明反向预取、Δ 的访问次数和两个半字如何关联，以及同时改动两条指令后为什么会读错一行。
 
 [反向指数换底和加载偏移反例](STATUS.md#反向换底系数来自哪个字段)给出 D128 两次反向启动的四个实测字、等待与广播路径、独立 NV 分数和 FP32 系数差异。
+
+[dP 的八次 MMAC](STATUS.md#dp-的八次-mmac-如何进入-ds-的误差界)从减法操作数回到 128 对输入，分别统计乘积差与各次累加误差。

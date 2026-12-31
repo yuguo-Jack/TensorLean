@@ -4,6 +4,22 @@ from hcu_verify.pipeline import check_lean
 
 
 class WidePackTest(unittest.TestCase):
+    def test_direct_gradient_source(self):
+        check_lean("""import Hcu.Check.Direct
+open Hcu.Attention
+def f : Flow := { (default : Flow) with dpPC := 1199, dp := 16, mul := 1245 }
+def step (i : Nat) : Step := { (default : Step) with pc := 1192+i, dst := 13 }
+def chain : Chain := ⟨8,false,0,(List.range 8).map step⟩
+theorem result :
+    Direct.accepts [chain] [f] = true ∧
+    Direct.accepts [{ chain with transposed := true }] [f] = false ∧
+    Direct.accepts [{ chain with steps := chain.steps.tail }] [f] = false ∧
+    Direct.accepts [chain] [{ f with dpPC := 1198 }] = false ∧
+    Direct.accepts [chain] [{ f with dp := 17 }] = false ∧
+    Direct.accepts [chain] [{ f with dp := 12 }] = false := by decide +kernel
+#print axioms result
+""")
+
     def test_gain_provenance(self):
         check_lean("""import Hcu.Check.Gain
 open Hcu.Attention Hcu.Attention.Gain

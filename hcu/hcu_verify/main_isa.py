@@ -500,13 +500,15 @@ def chain_source():
     gradient = (root / "ScheduledGradient.lean").read_text(encoding="utf8")
     probability = (root / "QueryProbability.lean").read_text(encoding="utf8")
     kv_probability = (root / "KVProbability.lean").read_text(encoding="utf8")
+    direct = (root / "DirectCost.lean").read_text(encoding="utf8")
     gain = (root / "GainScore.lean").read_text(encoding="utf8")
     return ("import Hcu.Check.NormalPath\nimport Hcu.Check.KBiasFault\nimport Hcu.Check.Gain\n"
-            "import Mathlib.Analysis.Complex.ExponentialBounds\nimport Mathlib.Tactic.Linarith\n"
+            "import Hcu.Check.Direct\nimport Mathlib.Analysis.Complex.ExponentialBounds\nimport Mathlib.Tactic.Linarith\n"
             "import Hcu.Check.OutputGrid\nimport Reconstruct.Numerics.StandardModel\n"
             "import Spec.Numerics.FloatFormat\nimport Hcu.Check.CausalTail\n" + fold_source() + "\n"
             + re.sub(r"^import .*?$", "", dot, flags=re.M) + "\n" + chain + "\n" + transfer + "\n" + wide + "\n" + tree + "\n" + handoff
-            + "\n" + word + "\n" + scheduled + "\n" + log_stat + "\n" + gradient + "\n" + probability + "\n" + kv_probability + "\n" + gain)
+            + "\n" + word + "\n" + scheduled + "\n" + log_stat + "\n" + gradient + "\n" + probability + "\n" + kv_probability
+            + "\n" + gain + "\n" + direct)
 
 
 def loading(rows, record):
@@ -578,6 +580,7 @@ def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
         "import Hcu.Check.QBias",
         "import Hcu.Check.KBiasFault",
         "import Hcu.Check.Gain",
+        "import Hcu.Check.Direct",
         "import Hcu.Check.StoreJoin",
         "import Hcu.Check.LSE",
         "import Hcu.Check.Wide",
@@ -959,6 +962,16 @@ def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
                     claims.append(f"DeltaUse.Fault {arg}")
                     terms.append(f"DeltaUse.fault huse{i}.2")
                     delta_inputs[key] = (i, arg, workgroup)
+                    product_args = f"code{i} {label} {counter} program{i} paths{i}"
+                    goals.append(f"(Direct.accepts program{i} paths{i})")
+                    pattern = f"⟨{pattern},hprod{i}⟩"
+                    product = (f"Direct.certify (Accumulator.certify hacc{i}.1 hm{i}.1 "
+                               f"({dynamic})) hprod{i}")
+                    claims.append(f"Direct.Checked {product_args}")
+                    terms.append(product)
+                    if upstream and dot_root is not None:
+                        claims.append(f"DirectCost.Checked {product_args}")
+                        terms.append(f"DirectCost.certify ({product})")
                     gain_args = f"code{i} {label} paths{i} {lane}"
                     goals.append(f"(Gain.accepts {gain_args} && Gain.mutation {gain_args})")
                     pattern = f"⟨{pattern},hgain{i}⟩"
@@ -1283,6 +1296,8 @@ def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
                                  every_transposed_half=bool(wide_dot), numerical_bridge=bool(wide_dot and upstream),
                                  wrong_row_mutations=[1212, 1581],
                                  local_bf16_after_redirect=[0, 128] if wide_dot and upstream else None),
+            direct_gradient=dict(issues=8, products=128, register_stream=True,
+                                 nv_error_terms=bool(upstream and dot_root is not None)),
             backward_gain=dict(offset=0xdc, edited_offset=0xd8, dq=[21, 35, 1034, 2924],
                                kv=[24, 29, 1252, 3153], same_graph=True,
                                nv_score_bound=bool(upstream and dot_root is not None)),
