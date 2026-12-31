@@ -114,7 +114,7 @@ def evidence(kernel):
     if kernel in {"sm90_bf16_gemm_impl", "sm100_bf16_gemm_impl"}:
         return (
             "Masked",
-            "9 次掩码执行和 2 次四专家反例形状整核执行",
+            "9 次掩码执行和 2 次四专家启动，连续分组 64 种深度的控制流与 MMAC 操作数",
             "6 个普通或连续分组特化、任意浮点输入",
         )
     if kernel in {
@@ -359,7 +359,7 @@ def cases(records):
         "设备数值见[偏移探针](tests/offsets.txt)，对应[复验方法](STATUS.md#偏移与分派反例)。",
         "",
         "上游六个 BF16 Goal 属于 normal 或 mGroupedContiguous。"
-        "本仓 masked 整核执行只能直接对照两个 BF16 反例入口。"
+        "本仓 masked 整核执行只能直接对照两个 BF16 反例入口。连续分组的[控制流切片](Hcu/Check/Contiguous.lean)仍缺地址和数值证明。"
         "FP8、FP4、TF32 及其他库没有仅凭名称被排除。",
     ]
     specializations = [r["fa2"] for r in entries if "fa2" in r]

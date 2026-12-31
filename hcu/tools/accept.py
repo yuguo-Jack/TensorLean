@@ -43,6 +43,8 @@ def main():
     parser.add_argument("--wide-dot", action="store_true", help="also bind the D128 causal dot")
     parser.add_argument("--dot-root", type=Path,
                         help="add the private dense dot kernel to --attention-isa")
+    parser.add_argument("--contiguous", type=Path,
+                        help="verify the control slice of the public gfx938 W16A16 CO")
     args = parser.parse_args()
     if args.wide_dot and args.dot_root is None:
         parser.error("--wide-dot needs --dot-root")
@@ -82,6 +84,12 @@ def main():
         if report != again or report["status"] != "proved_in_model":
             raise SystemExit("failed replay: " + name)
         results[name] = report
+    if args.contiguous is not None:
+        from hcu_verify import contiguous
+
+        results["contiguous"] = contiguous.verify(args.contiguous.read_bytes())
+        if results["contiguous"] != contiguous.verify(args.contiguous.read_bytes()):
+            raise SystemExit("contiguous replay mismatch")
     if args.deepgemm:
         from deepgemm import reproduce
         from examples.protocol.check import archived as protocol
@@ -156,6 +164,8 @@ def main():
                        for name in ("check.py", "dense_check.py", "dense.hip", "dense.sh"))
         sources.extend(ROOT / "tests/dense-stream" / name
                        for name in ("hip.asm", "gfx938.hex", "run.txt"))
+    if args.contiguous is not None:
+        sources.extend([ROOT / "tests/contiguous.widths", ROOT / "tests/test_contiguous.py"])
     if args.deepgemm:
         sources.extend(ROOT / "examples/masked" / name for name in ("run.cpp", "run.sh"))
         sources.extend((ROOT / "examples/layout/layout.hip", ROOT / "examples/mmac/order.py",

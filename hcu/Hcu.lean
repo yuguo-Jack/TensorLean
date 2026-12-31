@@ -37,3 +37,4 @@ import Hcu.Check.ReductionInput
 import Hcu.Check.LSE
 import Hcu.Check.Delta
 import Hcu.Check.Wide
+import Hcu.Check.Contiguous

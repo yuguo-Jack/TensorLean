@@ -9,13 +9,13 @@
 | 组 | 上游内核 | Goal | 反例入口 | 已有 HCU 证据 | 仍需补齐 |
 |---|---|---:|---:|---|---|
 | DeepGEMM | `pack_fp32_into_ue8m0` | 2 | 2 | [布局定理、64 位索引、标量指令、对齐探针](integration/Layout.lean) | 目标库分派与机器地址等价 |
-| DeepGEMM | `sm100_bf16_gemm_impl` | 3 | 1 | [9 次掩码执行和 2 次四专家反例形状整核执行](integration/Masked.lean) | 6 个普通或连续分组特化、任意浮点输入 |
+| DeepGEMM | `sm100_bf16_gemm_impl` | 3 | 1 | [9 次掩码执行和 2 次四专家启动，连续分组 64 种深度的控制流与 MMAC 操作数](integration/Masked.lean) | 6 个普通或连续分组特化、任意浮点输入 |
 | DeepGEMM | `sm100_bmn_bnk_mn_gemm_impl` | 1 | 0 | [批次与 K 轴双射重排，原值只加一次](integration/Split.lean) | 物理布局、指令与浮点顺序 |
 | DeepGEMM | `sm100_fp8_fp4_gemm_1d1d_impl` | 3 | 1 | [普通累加，128 项一组的 UE8M0 解包与缩放](integration/Scale.lean) | 其他模式、低比特编码、指令与误差 |
 | DeepGEMM | `sm100_mqa_logits` | 0 | 1 | [有效查询行的双版本一致性及区间外保留](integration/Logits.lean) | FP8/FP4 读写、填充行和分片 |
 | DeepGEMM | `sm100_paged_mqa_logits` | 0 | 1 | [单 token 末页的有效分数与尾部保留差异](integration/Logits.lean) | 页表有效性、物理缓存与量化 |
 | DeepGEMM | `sm100_tf32_hc_prenorm_gemm_impl` | 1 | 0 | [不等长 K 分片的点积和平方和还原](integration/Split.lean) | TF32 分解、机器指令与舍入 |
-| DeepGEMM | `sm90_bf16_gemm_impl` | 3 | 1 | [9 次掩码执行和 2 次四专家反例形状整核执行](integration/Masked.lean) | 6 个普通或连续分组特化、任意浮点输入 |
+| DeepGEMM | `sm90_bf16_gemm_impl` | 3 | 1 | [9 次掩码执行和 2 次四专家启动，连续分组 64 种深度的控制流与 MMAC 操作数](integration/Masked.lean) | 6 个普通或连续分组特化、任意浮点输入 |
 | DeepGEMM | `sm90_bmn_bnk_mn_gemm_impl` | 1 | 0 | [批次与 K 轴双射重排，原值只加一次](integration/Split.lean) | 物理布局、指令与浮点顺序 |
 | DeepGEMM | `sm90_fp8_gemm_1d1d_impl` | 0 | 1 | [普通累加，逐行缩放与 K 尾组还原](integration/Scale.lean) | 其他模式、编码、溢出与舍入 |
 | DeepGEMM | `sm90_fp8_gemm_1d2d_impl` | 0 | 3 | [普通覆盖写，B 分块缩放与 K 尾组还原](integration/Scale.lean) | 其他模式、编码、溢出与舍入 |

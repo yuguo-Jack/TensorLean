@@ -1,0 +1,114 @@
+"""Verify the interior control slice of the pinned public gfx938 W16A16 CO."""
+import argparse
+from hashlib import sha256
+from io import BytesIO
+from pathlib import Path
+import struct
+import subprocess
+from urllib.request import urlopen
+
+from elftools.elf.elffile import ELFFile
+
+from . import machine
+from .capture import require
+
+REV = "36a6ce44f6f6738c853e6e56ae12300fef2f46ea"
+ENTRY = "DeepGemm_W16A16_BF16_PERCHANNEL_ASM_TN_MT256X256X64_BF16"
+URL = f"https://raw.githubusercontent.com/HYGON-AI/deepgemm-das/{REV}/deepgemm/hsa/gfx938/{ENTRY}.co"
+IMAGE = "dd8aba6f6d81802fc850e24e541b44d76dafaf9f35c44d7bed7d8b158b7875d9"
+WIDTHS = "f3fdbc9dce735ea8f18a2962c549c6881d75b18da9fe12deefc4e4430de625be"
+EDITS = [(145, 1), (474, 256), (479, 1), (482, 1 << 32), (498, 256),
+         (511, 1), (514, 1), (516, 1), (550, 1), (689, 1), (701, 1),
+         (719, 1), (752, 1 << 32), (812, 1 << 41), (900, 1 << 50),
+         (1063, 1), (1245, 1), (1426, 1), (1444, 1), (1538, 1),
+         (2374, 1 << 40), (2633, 1)]
+
+
+def split(image, asm=None):
+    require(sha256(image).hexdigest() == IMAGE, "unreviewed contiguous image")
+    elf = ELFFile(BytesIO(image))
+    text = elf.get_section_by_name(".text")
+    sym, = elf.get_section_by_name(".dynsym").get_symbol_by_name(ENTRY)
+    require(sym["st_value"] == text["sh_addr"] == 0x1e00 and text.data_size == 76136,
+            "contiguous text extent")
+    widths = bytes.fromhex((machine.ROOT / "tests/contiguous.widths").read_text())
+    require(sha256(widths).hexdigest() == WIDTHS, "changed DTK row split")
+    words = text.data()
+    rows = []
+    off = 0
+    for i in range(11400):
+        two = (widths[i//8] >> (i%8)) & 1
+        lo, *hi = struct.unpack_from("<II" if two else "<I", words, off)
+        rows.append(lo + (((hi[0]+1) << 32) if two else 0))
+        off += 4*(1+two)
+    require(off == len(words) and rows[-1] == 0xbf810000, "unconsumed text")
+    if asm is not None:
+        cursor = count = 0
+        for line in asm.splitlines():
+            if "//" not in line:
+                continue
+            address, args = line.split("//", 1)[1].split(":", 1)
+            data = [int(x, 16) for x in args.split("<", 1)[0].split()]
+            require(1 <= len(data) <= 2 and int(address, 16) == 0x1e00 + cursor,
+                    "noncontiguous disassembly")
+            lo, *hi = data
+            word = lo + (((hi[0]+1) << 32) if hi else 0)
+            require(count < len(rows) and rows[count] == word, "DTK word mismatch")
+            cursor += 4*len(data)
+            count += 1
+        require(count == len(rows) and cursor == len(words), "incomplete disassembly")
+    return rows[:2634]
+
+
+def source(rows):
+    checks = []
+    for pc, flip in EDITS:
+        checks.append(f"!accepted (code.set! {pc} (code[{pc}]! ^^^ {flip})) 3")
+    return f"""import Hcu.Check.Contiguous
+open Hcu.Contiguous
+set_option maxRecDepth 32768
+set_option maxHeartbeats 8000000
+def code : Hcu.Attention.Raw.Code := #{rows}
+def negatives := {" && ".join(checks)}
+def verify := ((List.range 64).all fun j => accepted code (j+1)) && negatives
+def Claims := (∀ n, 0 < n → n ≤ 64 → Checked code n) ∧ negatives = true
+theorem sound (ok : verify = true) : Claims := by
+  simp only [verify,Bool.and_eq_true,List.all_eq_true,List.mem_range] at ok
+  refine ⟨?_,ok.2⟩
+  intro n lo hi
+  obtain ⟨k,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (by omega : n ≠ 0)
+  exact certify (ok.1 k (by omega))
+#print axioms sound
+theorem result : Claims := sound (by native_decide)
+#print axioms result
+"""
+
+
+def verify(image, asm=None):
+    proof = source(split(image, asm))
+    proc = subprocess.run(machine.backend(), input=proof, capture_output=True, cwd=machine.ROOT,
+                          encoding="utf8", timeout=600)
+    require(proc.returncode == 0, "contiguous proof failed: " + (proc.stdout + proc.stderr)[:800])
+    clean, closed = machine.dependencies(proc.stdout)
+    return dict(image=IMAGE, widths=WIDTHS, source=sha256(proof.encode()).hexdigest(),
+                soundness_axioms=clean, closed_instance_axioms=closed,
+                tile=[256, 256, 64], waves=12, depths=64, negative_edits=len(EDITS),
+                scope="PC 474-2633, K=64..4096 step 64, interior, alpha=1, beta=0, "
+                      "projected branches, operand order, store sources, phase progress",
+                requires="DTK row split and live-ins, phase barriers with retirement; "
+                         "no address, full memory, value, dispatch or device execution claim")
+
+
+if __name__ == "__main__":
+    cli = argparse.ArgumentParser(description=__doc__)
+    group = cli.add_mutually_exclusive_group(required=True)
+    group.add_argument("--image", type=Path)
+    group.add_argument("--fetch", action="store_true", help="read the pinned public CO in memory")
+    cli.add_argument("--asm", type=Path, help="also compare all 11,400 DTK rows")
+    args = cli.parse_args()
+    if args.fetch:
+        with urlopen(URL, timeout=30) as response:
+            image = response.read(88257)
+    else:
+        image = args.image.read_bytes()
+    print(verify(image, args.asm.read_text() if args.asm else None))

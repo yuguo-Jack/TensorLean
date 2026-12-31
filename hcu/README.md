@@ -308,3 +308,15 @@ python examples/attention/exchange.py hygon_tmp/gather
 ```
 
 没有硬件时执行 `python examples/attention/exchange.py`，根据候选映射生成所有标签的期望摘要并核对[观测记录](tests/exchange.json)。
+
+### 连续分组 BF16 的独立检查
+
+在 `hcu/` 下运行 `python -m hcu_verify.contiguous --fetch`。只读入[固定版本的海光公开 CO](https://github.com/HYGON-AI/deepgemm-das/blob/36a6ce44f6f6738c853e6e56ae12300fef2f46ea/deepgemm/hsa/gfx938/DeepGemm_W16A16_BF16_PERCHANNEL_ASM_TN_MT256X256X64_BF16.co)，不会加载执行。也可以把这个文件保存为 `contiguous.co` 后离线执行。下列第一条仅在额外比对 DTK 输出时需要。
+
+```sh
+/opt/dtk/aillvm/bin/llvm-objdump -d --mcpu=gfx938 contiguous.co > contiguous.asm
+python -m hcu_verify.contiguous --image contiguous.co --asm contiguous.asm
+python tools/accept.py --deepgemm --contiguous contiguous.co
+```
+
+省略 `--asm` 时使用[行宽位图](tests/contiguous.widths)，位 1 表示第 i 行占两个 DWORD，最低位在前。CO、位图均校验 SHA-256。统一验收对这份 CO 独立重放两次，范围见[验证状态](STATUS.md#连续分组的内块控制流)。
