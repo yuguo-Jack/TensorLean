@@ -131,3 +131,54 @@ theorem result :
     check #[] = false := by decide +kernel
 #print axioms _root_.result
 """)
+
+    def test_expert_selection(self):
+        from pathlib import Path
+        import json
+
+        folder = Path(__file__).resolve().parents[1] / "examples" / "contiguous"
+        def read(name):
+            return json.loads((folder / name).read_text(encoding="utf8"))
+        self.assertEqual(contiguous.routing(read("aligned.json"))["status"],
+                         "proved_active_routing")
+        switch = read("switch128.json")
+        self.assertEqual(switch, [0]*128+[1]*128)
+        conflict = contiguous.routing(switch)
+        self.assertEqual(conflict["status"], "refuted_in_projection")
+        self.assertEqual(conflict["conflicting_rows"], list(range(128,256)))
+        self.assertEqual(conflict["first"], dict(
+            row=128, column=0, block_expert=0, row_expert=1, projected=4096, reference=8192))
+        # Deliberately move the boundary and use other experts.
+        ids = [2]*2816
+        ids[512:768] = [3]*256
+        ids[513] = -1
+        ids[577] = 2
+        self.assertEqual(contiguous.routing(ids)["conflicting_rows"], [577])
+        for unsupported in ([0]*255, [0]*512, [-1]*256, [4]*256, [True]*256,
+                            [0]*255+["0"], [0]*255+[-2], [0]*255+[1.5]):
+            with self.assertRaises(Unsupported):
+                contiguous.routing(unsupported)
+
+    def test_expert_probe_observations(self):
+        from pathlib import Path
+
+        folder = Path(__file__).resolve().parents[1] / "examples" / "contiguous"
+        cases = {}
+        for raw in (folder / "direct.txt").read_text().splitlines():
+            name, *pairs = raw.split()
+            fields = dict(p.split("=") for p in pairs)
+            self.assertNotIn(name, cases)
+            cases[name] = fields
+            self.assertEqual(fields["guard"], "0")
+            self.assertEqual(fields["wrong_head"], "0")
+            self.assertEqual(fields["pad_old"], "0")
+            self.assertEqual(fields["pad_other"], "0")
+            bad = name in {"switch128", "reverse128"}
+            self.assertEqual(int(fields["wrong_row"]), 128*4096 if bad else 0)
+            self.assertEqual(int(fields["first"]), 128*4096 if bad else -1)
+            self.assertEqual(int(fields["pad_zero"]),
+                             {"padding1":4096, "tail128":128*4096}.get(name, 0))
+        self.assertEqual(set(cases), {"uniform0", "uniform1", "aligned256",
+                                      "padding1", "tail128", "switch128", "reverse128"})
+        self.assertEqual(cases["switch128"]["r128"], "4580")
+        self.assertEqual(cases["reverse128"]["r128"], "4600")

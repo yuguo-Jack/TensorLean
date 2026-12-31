@@ -1,5 +1,6 @@
 """Verify projected launch, routing and stores of the pinned public gfx938 W16A16 CO."""
 import argparse
+import json
 import os
 import re
 from hashlib import sha256
@@ -92,7 +93,29 @@ def bridge():
     return numeric.replace(marker, grid.replace("noncomputable section", model + "\nnoncomputable section"))
 
 
-def source(rows, upstream=False):
+def routing(layout):
+    """Build row witnesses from m_indices. The generated Lean theorem also
+    checks completeness of this list against the supplied signed labels."""
+    require(type(layout) is list and len(layout) in (256, 2048, 2816),
+            "expected M=256, 2048 or 2816")
+    require(all(type(g) is int and -1 <= g < 4 for g in layout),
+            "m_indices must contain only -1 or an expert in [0,4)")
+    require(all(g >= 0 for g in layout[::256]),
+            "padding at a 256-row block head is outside the proved entry model")
+    bad = [i for i, r in enumerate(layout) if r >= 0 and layout[i//256*256] != r]
+    first = None
+    if bad:
+        i = bad[0]
+        e, r = layout[i//256*256], layout[i]
+        first = dict(row=i, column=0, block_expert=e, row_expert=r,
+                     projected=4096*(e+1), reference=4096*(r+1))
+    return dict(status="refuted_in_projection" if bad else "proved_active_routing",
+                first=first, conflicting_rows=bad, padding_rows=layout.count(-1),
+                witness="token and scales 1, weight[e]=1+e, overwrite, N=K=4096",
+                scope="exact integer routing of active rows in the external table model")
+
+
+def source(rows, upstream=False, layout=None):
     checks = []
     for pc, flip in EDITS:
         checks.append(f"!accepted (code.set! {pc} (code[{pc}]! ^^^ {flip})) 3")
@@ -104,17 +127,28 @@ def source(rows, upstream=False):
         checks.append(f"!Dispatch.guards (code.set! {pc} (code[{pc}]! ^^^ 1))")
     checks.append(f"({ENTRY_EDITS} : List Nat).all (Entry.lost code)")
     header = "import Hcu.Check.GridEntry"
-    proof = "theorem sound (ok : verify = true) : Claims"
+    proof = "theorem sound (ok : core = true) : Claims"
     close = "theorem result : Claims := sound (by native_decide)"
     if upstream:
         adapter = bridge()
         header = re.sub(r"^#print axioms .*?$", "", adapter, flags=re.M)
-        proof = "theorem proveTile (ok : verify = true) : Claims"
+        proof = "theorem proveTile (ok : core = true) : Claims"
         close = "theorem result : ComparedTile := sound (by native_decide)"
-    bind = """def ComparedTile := Claims ∧ Budget.Tolerated code
-theorem sound (yes : verify = true) : ComparedTile :=
-  let h := proveTile yes
-  ⟨h,Budget.certify h.2.2.1⟩
+    extra, test, claim, term = "", "", "", ""
+    if layout is not None:
+        require(upstream, "layout audit requires the upstream adapter")
+        bad = routing(layout)["conflicting_rows"]
+        labels = [g if g >= 0 else 0xffffffff for g in layout]
+        extra = (f"def groups : Array Nat := #{labels}\ndef conflicts : List Nat := {bad}\n"
+                 f"def blocks : Nat := {len(layout)//256}\n")
+        test = " && NV.audit groups conflicts blocks"
+        claim = " ∧ NV.Audited code groups conflicts blocks"
+        term = ",NV.audited (NV.routing h.2.2.1) yes.2"
+    bind = f"""def ComparedTile := Claims ∧ Budget.Tolerated code ∧ Budget.Disagreement code ∧ NV.Routing code{claim}
+theorem sound (yes : verify = true) : ComparedTile := by
+  {"rw [verify,Bool.and_eq_true] at yes" if layout is not None else ""}
+  let h := proveTile {"yes.1" if layout is not None else "yes"}
+  exact ⟨h,Budget.certify h.2.2.1,Budget.disagree h.2.2.1,NV.routing h.2.2.1{term}⟩
 """ if upstream else ""
     return f"""{header}
 open Hcu.Contiguous
@@ -122,10 +156,11 @@ set_option maxRecDepth 32768
 set_option maxHeartbeats 8000000
 def code : Hcu.Attention.Raw.Code := #{rows}
 def negatives := {" && ".join(checks)}
-def verify := Dispatch.guards code && Feed.check code && Interior.check code && ((List.range 64).all fun j => accepted code (j+1)) && (Entry.check code && negatives)
+{extra}def core := Dispatch.guards code && Feed.check code && Interior.check code && ((List.range 64).all fun j => accepted code (j+1)) && (Entry.check code && negatives)
+def verify := core{test}
 def Claims := Interior.Stores code ∧ (∀ n, 0 < n → n ≤ 64 → Dispatch.Grid code n) ∧ Entry.Whole code ∧ Entry.FirstLane ∧ negatives = true
 {proof} := by
-  simp only [verify,Bool.and_eq_true,List.all_eq_true,List.mem_range] at ok
+  simp only [core,Bool.and_eq_true,List.all_eq_true,List.mem_range] at ok
   have grid (n : Nat) (lo : 0 < n) (hi : n ≤ 64) : Dispatch.Grid code n := by
     obtain ⟨k,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (by omega : n ≠ 0)
     exact Dispatch.grid ok.1.1.1.1
@@ -137,8 +172,8 @@ def Claims := Interior.Stores code ∧ (∀ n, 0 < n → n ≤ 64 → Dispatch.G
 """
 
 
-def verify(image, asm=None, upstream=False):
-    proof = source(split(image, asm), upstream)
+def verify(image, asm=None, upstream=False, layout=None):
+    proof = source(split(image, asm), upstream, layout)
     cwd, env = machine.ROOT, os.environ.copy()
     if upstream:
         cwd = machine.ROOT.parent / "specs"
@@ -148,6 +183,14 @@ def verify(image, asm=None, upstream=False):
     require(proc.returncode == 0, "contiguous proof failed: " + (proc.stdout + proc.stderr)[:800])
     clean, closed = machine.dependencies(proc.stdout)
     return dict(nv_bf16_contract=upstream, image=IMAGE, widths=WIDTHS, source=sha256(proof.encode()).hexdigest(),
+                routing=routing(layout) if layout is not None else None,
+                active_switch=(dict(
+                    status="refuted_in_projection", alignment=128, first_row=128,
+                    affected_elements=128*4096, projected=4096, reference=8192,
+                    disjoint_tolerance=True, padding=False,
+                    scope="NV SM90/100 grouped Pre with two consecutive 128-row experts, "
+                          "unit token and scales, weight[e]=1+e, compared to the pinned HCU CO")
+                    if upstream else None),
                 scaled_tolerance=(dict(relative="88/1000", floor="2^-126", align_max="2^-18",
                                        requires="matching active expert, unit scales, both MMAC halves "
                                                 "satisfy Alignment.Run, finite BF16 store bound")
@@ -173,10 +216,27 @@ if __name__ == "__main__":
     cli.add_argument("--asm", type=Path, help="also compare all 11,400 DTK rows")
     cli.add_argument("--upstream", action="store_true",
                      help="also instantiate the SM90/100 exact BF16 comparisons at N=K=4096")
+    cli.add_argument("--layout", type=Path,
+                     help="JSON array of m_indices. Implies --upstream. Exit 1 for active row conflicts.")
     args = cli.parse_args()
-    if args.fetch:
-        with urlopen(URL, timeout=30) as response:
-            image = response.read(88257)
+    try:
+        if args.fetch:
+            with urlopen(URL, timeout=30) as response:
+                image = response.read(88257)
+        else:
+            image = args.image.read_bytes()
+        labels = None
+        if args.layout is not None:
+            labels = json.loads(args.layout.read_bytes())
+            if labels is None:
+                cli.error("expected a JSON array of m_indices")
+        report = verify(image, args.asm.read_text() if args.asm else None,
+                        args.upstream or labels is not None, labels)
+    except (ValueError, OSError, subprocess.SubprocessError) as exc:
+        cli.error(str(exc))
+    if labels is None:
+        print(report)
     else:
-        image = args.image.read_bytes()
-    print(verify(image, args.asm.read_text() if args.asm else None, args.upstream))
+        print(json.dumps(report, indent=2))
+        if report["routing"]["conflicting_rows"]:
+            raise SystemExit(1)

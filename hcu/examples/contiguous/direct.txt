@@ -1,0 +1,7 @@
+uniform0 rows=256 wrong_row=0 wrong_head=0 first=-1 pad_zero=0 pad_old=0 pad_other=0 guard=0 r0=4580 r1=4580 r128=4580
+uniform1 rows=256 wrong_row=0 wrong_head=0 first=-1 pad_zero=0 pad_old=0 pad_other=0 guard=0 r0=4600 r1=4600 r128=4600
+aligned256 rows=512 wrong_row=0 wrong_head=0 first=-1 pad_zero=0 pad_old=0 pad_other=0 guard=0 r0=4580 r1=4580 r128=4580
+padding1 rows=256 wrong_row=0 wrong_head=0 first=-1 pad_zero=4096 pad_old=0 pad_other=0 guard=0 r0=4580 r1=0000 r128=4580
+tail128 rows=256 wrong_row=0 wrong_head=0 first=-1 pad_zero=524288 pad_old=0 pad_other=0 guard=0 r0=4580 r1=4580 r128=0000
+switch128 rows=256 wrong_row=524288 wrong_head=0 first=524288 pad_zero=0 pad_old=0 pad_other=0 guard=0 r0=4580 r1=4580 r128=4580
+reverse128 rows=256 wrong_row=524288 wrong_head=0 first=524288 pad_zero=0 pad_old=0 pad_other=0 guard=0 r0=4600 r1=4600 r128=4600

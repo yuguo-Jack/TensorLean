@@ -115,9 +115,18 @@ def main():
     if args.contiguous is not None:
         from hcu_verify import contiguous
 
-        results["contiguous"] = contiguous.verify(args.contiguous.read_bytes(), upstream=args.upstream)
-        if results["contiguous"] != contiguous.verify(args.contiguous.read_bytes(), upstream=args.upstream):
+        cases = ROOT / "examples/contiguous"
+        labels = json.loads((cases / "switch128.json").read_bytes()) if args.upstream else None
+        results["contiguous"] = contiguous.verify(args.contiguous.read_bytes(), upstream=args.upstream,
+                                                  layout=labels)
+        if results["contiguous"] != contiguous.verify(args.contiguous.read_bytes(), upstream=args.upstream,
+                                                       layout=labels):
             raise SystemExit("contiguous replay mismatch")
+        if args.upstream:
+            report = results["contiguous"]["routing"]
+            if report["conflicting_rows"] != list(range(128, 256)):
+                raise SystemExit("expected active-row counterexample missing")
+            print("REFUTED in projection: W16A16 switch at row 128", report["first"])
     if args.attention:
         from examples.attention.exchange import archived as exchange
         from examples.protocol.dense_check import archive as dense_stream
@@ -178,6 +187,9 @@ def main():
         sources.extend(ROOT / "examples/protocol" / name
                        for name in ("rotate.hip", "rotate.sh", "quotient.hip", "quotient.sh"))
         sources.extend([ROOT / "tests/contiguous.widths", ROOT / "tests/test_contiguous.py"])
+        sources.extend(ROOT / "examples/contiguous" / name for name in
+                       ("group_probe.cpp", "dispatch_probe.py", "run.sh", "direct.txt",
+                        "switch128.json", "aligned.json"))
     if args.deepgemm:
         sources.extend(ROOT / "examples/masked" / name for name in ("run.cpp", "run.sh"))
         sources.extend((ROOT / "examples/layout/layout.hip", ROOT / "examples/mmac/order.py",

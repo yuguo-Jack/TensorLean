@@ -19,7 +19,8 @@ def scaleB := 0x500000000
 def words (p : Nat) := #[p%radix,p/radix]
 def head (ext : Bool) :=
   #[1] ++ words (if ext then table else 0) ++ words (if ext then 0 else table) ++
-  #[0,1] ++ words layout
+  -- External MODE 1000 sets wgm=1. PC 1 reads split at offset 24.
+  #[if ext then 1 else 0,1] ++ words layout
 
 def desc (ext : Bool) (m : Nat) : Array Nat :=
   (if ext then #[] else #[0]) ++ #[4096,256*m,1,4096] ++

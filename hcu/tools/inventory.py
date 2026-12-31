@@ -426,7 +426,7 @@ def cases(records):
         "设备数值见[偏移探针](tests/offsets.txt)，对应[复验方法](STATUS.md#偏移与分派反例)。",
         "",
         "上游六个 BF16 Goal 均为 N=K=4096。各链接是部分证据。[SM90 与 SM100 的实数规格对照](integration/Contiguous.lean)采用单位缩放和精确整数输入。"
-        "四专家连续分组有[入口到退出](Hcu/Check/GridEntry.lean)和[活跃行条件容差](integration/GridTolerance.lean)的额外证据。"
+        "四专家连续分组有[入口到退出](Hcu/Check/GridEntry.lean)和[活跃行条件容差](integration/GridTolerance.lean)的额外证据。同一 HCU 块内含两个有效专家时，`switchCase` 与 `disagree` 给出满足上游 Pre 且容差区间分离的 HCU 反例，未计入上游 BugDisproof。"
         "两个掩码反例使用独立的整核执行。连续分组的[控制流切片](Hcu/Check/Contiguous.lean)、[输入与点积](Hcu/Check/Feed.lean)及[内块写回](Hcu/Check/Interior.lean)仍依赖 M0 轮转、分派和数值前提。"
         "FP8、FP4、TF32 及其他库没有仅凭名称被排除。",
     ]
@@ -467,7 +467,7 @@ def cases(records):
             positive, notes = [], []
             if r.get("mode"):
                 f = r["bf16"]
-                gap = ("三种启动投影与活跃行条件容差，缺硬件界、填充和尾块"
+                gap = ("三种启动投影与活跃行条件容差。[128 行换专家的有效行反例](STATUS.md#连续分组在第-128-行切换专家)。缺硬件界和尾块"
                        if f["groups"] == 4 else "缺普通核物理分派、尾块与浮点容差")
                 notes.append(f"{r['mode']}，N=K=4096，G={f['groups']}。{f['condition']}。{gap}")
             if "fa2" in r:

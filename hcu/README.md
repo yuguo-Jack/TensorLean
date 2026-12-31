@@ -323,6 +323,43 @@ python tools/accept.py --deepgemm --contiguous contiguous.co
 
 先按上游集成步骤准备依赖。用 `python -m hcu_verify.contiguous --image contiguous.co --upstream` 把同一 CO 的整块网格证明接到四个普通和两个连续分组 BF16 入口的数学规格。也可执行 `python tools/accept.py --upstream --contiguous contiguous.co`。回执的 `nv_bf16_contract` 指明已实例化[条件比较及填充差异](STATUS.md#连续分组的工作组分派及上游对照)。它不改变 [CASES.md](CASES.md) 里尚未闭合的声明。
 
+#### 检查一份实际的专家行表
+
+先准备上游 Lean 依赖。下面两条命令均在 `hcu/` 运行，`--layout` 隐含 `--upstream`。已有 CO 时可把 `--fetch` 换成 `--image contiguous.co`。
+
+```sh
+python -m hcu_verify.contiguous --fetch --layout examples/contiguous/switch128.json
+python -m hcu_verify.contiguous --fetch --layout examples/contiguous/aligned.json
+```
+
+第一条预期退出 1，`routing.first` 给出零起始坐标、两个专家号和可区分两者的点积，`routing.conflicting_rows` 为 128 到 255。第二条预期退出 0，只说明有效行的专家路由一致。固定反例 `active_switch` 与用户传入的 `routing` 分开报告。统一验收的 PASS 表示成功复现所列结论，包括明确显示的 REFUTED。详见[反例和实测](STATUS.md#连续分组在第-128-行切换专家)。
+
+输入文件为一维 JSON 整数数组，长度 M 取 256、2048 或 2816，N=K=4096。有效专家为 0 到 3，填充为 -1。每 256 行的首行必须有效。超出当前模型的输入以退出码 2 报告，不能算通过。冲突表示存在能区分专家的输入。相同权重可能掩盖现象。
+
+要复测设备，使用装有 gfx938 DTK、匹配的 PyTorch 和 ninja 的 Linux 环境。从 `hcu/` 开始。准备阶段从固定提交获取六个文件并逐个检查 SHA-256。若运行环境不能联网，可先用 `python /path/to/dispatch_probe.py fetch` 在可联网机器的空目录取齐，按原文件名放入工作目录。
+
+```sh
+src="$PWD/examples/contiguous"
+work=$(mktemp -d "$PWD/contiguous-run.XXXXXX")
+cd "$work"
+bash "$src/run.sh" prepare
+```
+
+每次启动前均需间隔检查两次 `hy-smi`、`hy-smi --showpids`、`hy-smi --showmeminfo vram` 和 `hy-smi --healthcheck`。有未归属进程或无法确认空闲时停止。仅将已确认健康、无进程、无负载且显存空闲的一张卡的编号赋给 `IDLE_DEVICE`。两次启动分开执行，各自重新确认。
+
+```sh
+HIP_VISIBLE_DEVICES=${IDLE_DEVICE:?} bash "$src/run.sh" direct
+diff -u "$src/direct.txt" direct.txt
+```
+
+```sh
+HIP_VISIBLE_DEVICES=${IDLE_DEVICE:?} bash "$src/run.sh" dispatch
+```
+
+`direct` 直接加载 CO。`dispatch` 在隔离的绑定中执行公开 Python 函数和编译后的 C++ 分派，输出 `dispatch.json`，不包含整包初始化逻辑。两者均检查有效行与哨兵。保留新观测与原始记录的差异，尤其是第 128 行换专家的两个方向。
+
+#### 独立硬件探针
+
 M0 轮转的[独立探针](examples/protocol/rotate.hip)在 gfx938 的 DTK 环境下用 `bash examples/protocol/rotate.sh` 编译。这条命令禁用设备执行并打印 LDS 加载、等待、屏障和读取的反汇编。确认目标卡无进程、空闲、显存无占用且健康，间隔后复查，再只暴露该卡运行 `HIP_VISIBLE_DEVICES="$idle" hygon_tmp/rotate/probe`。idle 应为检查过的单个设备号。若轮转模型吻合，16 行输出均应有 mismatches=0，rotation 为 0 时 linear=0，非零时 linear=262144。探针不执行公开 CO。DTK 对保留寄存器 m0 的 clobber 会给出警告，请核对内联汇编中设置和恢复 m0 的指令。
 
 [估商探针](examples/protocol/quotient.hip) 用 `bash examples/protocol/quotient.sh` 编译。确认所选卡再次通过两次空闲检查后运行 `HIP_VISIBLE_DEVICES="$idle" hygon_tmp/quotient/probe`。每种模式覆盖全部条带高度和 144 种网格，共 1,030,896 组输入。模式 0 故意让不同 lane 使用不同输入且指令紧邻，实测出现错误。模式 1 加 `s_nop 3` 作对照。模式 2–5 复核同一 wave 使用相同输入时首 lane 的值，任何 `bad` 非零都会导致失败。`split` 非零表示其他 lane 有分歧。见[六组观测和首 lane 的证明条件](STATUS.md#估商对首个活跃-lane-的依赖)。

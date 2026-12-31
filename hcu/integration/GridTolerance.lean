@@ -177,6 +177,54 @@ theorem certify {code : Attention.Raw.Code} (ok : Entry.Whole code) : Tolerated 
 
 #print axioms certify
 
+def active := NV.problem NV.switched 64 256
+
+def Disagreement (code : Attention.Raw.Code) :=
+  NV.Switch code ∧ ∀ (i : Fin 256) (j : Fin 4096), 128 ≤ i.val →
+    ∀ y, fits y (NV.value NV.switched 0 64 i j) 4096 →
+      ¬ fits y (sm90 active i j) (sm90 (magnitude active) i j) ∧
+      ¬ fits y (sm100 active i j) (sm100 (magnitude active) i j)
+
+-- Both tolerance intervals are disjoint. This also excludes the
+-- measured BF16 word 0x4580 (4096), without a hardware error model.
+set_option maxRecDepth 16384 in
+set_option maxHeartbeats 1600000 in
+theorem disagree {code : Attention.Raw.Code} (ok : Entry.Whole code) :
+    Disagreement code := by
+  have sw := NV.switchCase ok
+  refine ⟨sw,?_⟩
+  intro i j hi y close
+  obtain ⟨_,_,_,_,cells⟩ := sw
+  obtain ⟨_,_,_,head,n90,n100⟩ := cells i j hi
+  have group : (magnitude active).blockGroup i = (1:Fin 4).val := by
+    change active.blockGroup i = _
+    have small : i.val/128*128 < 256 := by omega
+    simp only [MGroupedContiguousIn.blockGroup,Tensor.getOr,
+      show active.mk_alignment = 128 from rfl,dite_eq_left small]
+    change (if i.val/128*128/128 = 0xffffffff then (-1:ℤ)
+         else ((i.val/128*128/128:ℕ):ℤ)) = _
+    rw [show i.val/128*128/128 = 1 by omega]
+    decide
+  obtain ⟨l,r⟩ := spec (magnitude active) i j 1 group
+  have mass : (∑ k, terms (magnitude active) i j 1 k) = 8192 := by
+    have terms2 (k : Fin 4096) : terms (magnitude active) i j 1 k = 2 := by
+      change |((1:ℤ):ℝ)| * |(((1:ℤ)+1 : ℤ):ℝ)| = _
+      norm_num
+    calc
+      _ = ∑ _ : Fin 4096, (2:ℝ) := Finset.sum_congr rfl (fun k _ => terms2 k)
+      _ = 8192 := by rw [Finset.sum_const,Finset.card_univ,Fintype.card_fin]; norm_num
+  change sm90 active i j = _ at n90
+  change sm100 active i j = _ at n100
+  rw [head] at close
+  rw [l,r,mass,n90,n100,and_self]
+  intro overlap
+  have hi1 := (abs_le.mp close).2
+  have lo2 := (abs_le.mp overlap).1
+  norm_num at hi1 lo2
+  linarith
+
+#print axioms disagree
+
 #print axioms within
 end Hcu.Contiguous.Budget
 end

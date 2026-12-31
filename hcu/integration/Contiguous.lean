@@ -247,6 +247,157 @@ theorem joined {c : Attention.Raw.Code} (ok : Entry.Whole c) : ComparedGrid c :=
   exact ⟨cells m hm ext _ i j (first ▸ e.isLt : a.layout (base i) < 4) i.isLt j.isLt,
     grouped i j grid.2.1 a e first align⟩
 
+-- Negative case with no padding. These rows are all valid. Expert 0
+-- uses weight 1 and expert 1 uses 2, exactly representable as BF16.
+def switched : Input 4 where
+  token := fun _ _ => 1
+  weight := fun e _ _ => (e.val : ℤ) + 1
+  layout := fun r => r/128
+  alignment := 128
+
+set_option maxRecDepth 8192 in
+theorem switchPre :
+    S90.Pre (prior 256) (problem switched 64 256) ∧
+    S100.Pre (prior 256) ⟨problem switched 64 256,.identity⟩ := by
+  let p := problem switched 64 256
+  have valid : GemmIn.Valid (𝕜:=ℝ) (M:=256) (N:=4096) (K:=4096) (G:=4)
+      (Ks:=fun _ => 0) .mGroupedContiguous p := by
+    refine ⟨by decide,?_⟩
+    intro row
+    have small : row.val/128*128 < 256 := by omega
+    have idx : p.grouped_layout row = ((row.val/128 : ℕ):ℤ) := by
+      change (if row.val/128 = 0xffffffff then (-1:ℤ) else ((row.val/128:ℕ):ℤ)) = _
+      rw [ite_eq_right (by omega : row.val/128 ≠ 0xffffffff)]
+    have group : p.blockGroup row = ((row.val/128:ℕ):ℤ) := by
+      simp only [MGroupedContiguousIn.blockGroup,Tensor.getOr,
+        show p.mk_alignment = 128 from rfl,dite_eq_left small]
+      change (if row.val/128*128/128 = 0xffffffff then (-1:ℤ)
+         else ((row.val/128*128/128:ℕ):ℤ)) = _
+      rw [show row.val/128*128/128 = row.val/128 by omega]
+      rw [ite_eq_right (by omega : row.val/128 ≠ 0xffffffff)]
+    refine ⟨Or.inr ⟨?_,?_⟩,fun _ => group.trans idx.symm⟩
+    · rw [show p.grouped_layout[row] = ((row.val/128:ℕ):ℤ) from idx]
+      exact Int.natCast_nonneg _
+    · rw [show p.grouped_layout[row] = ((row.val/128:ℕ):ℤ) from idx]
+      exact Int.ofNat_lt.mpr (by omega : row.val/128 < 4)
+  have within : GemmIn.Within (𝕜:=ℝ) (M:=256) (N:=4096) (K:=4096) (G:=4)
+      (Ks:=fun _ => 0) sigmaRange .mGroupedContiguous p := by
+    refine ⟨fun _ _ => ?_,fun e _ _ => ?_⟩
+    · norm_num [p,problem,switched,sigmaRange]
+    · have r : (e.val : ℝ) + 1 ≤ 6 := by
+        have h : (e.val : ℝ) ≤ 3 := by exact_mod_cast (by omega : e.val ≤ 3)
+        linarith
+      simpa [p,problem,switched,sigmaRange,abs_of_nonneg (by positivity : 0 ≤ (e.val:ℝ)+1)] using r
+  exact ⟨⟨valid,within⟩,⟨valid,⟨(by intro h; cases h),within⟩⟩⟩
+
+set_option maxRecDepth 8192 in
+theorem switchDot (e : Fin 4) (i : Fin 256) (j : Fin 4096) :
+    ideal switched e 64 i j = 4096*((e.val:ℝ)+1) := by
+  have dots (m : ℕ) : ((List.range m).map (fun _ => ((e.val:Int)+1)*1)).sum =
+      (m:Int)*((e.val:Int)+1) := by
+    induction m with
+    | zero => simp
+    | succ m ih => rw [List.range_succ,List.map_append,List.sum_append,ih]; simp [add_mul]
+  change ((((List.range 4096).map (fun _ => ((e.val:Int)+1)*1)).sum:Int):ℝ) = _
+  rw [dots]
+  norm_num
+
+def Switch (c : Attention.Raw.Code) :=
+  S90.Pre (prior 256) (problem switched 64 256) ∧
+  S100.Pre (prior 256) ⟨problem switched 64 256,.identity⟩ ∧
+  ∃ g, Entry.graph c = some g ∧ ∀ (i : Fin 256) (j : Fin 4096), 128 ≤ i.val →
+    switched.layout i = 1 ∧ switched.layout (base i) = 0 ∧
+    Entry.Cell c g true 1 0 i j ∧ value switched 0 64 i j = 4096 ∧
+    nv90 switched 64 256 0 i j = 8192 ∧ nv100 switched 64 256 0 i j = 8192
+
+set_option maxRecDepth 8192 in
+theorem switchCase {c : Attention.Raw.Code} (ok : Entry.Whole c) : Switch c := by
+  obtain ⟨grid,_,g,hg,_,cells⟩ := ok
+  refine ⟨switchPre.1,switchPre.2,g,hg,?_⟩
+  intro i j hi
+  have idx : switched.layout i = 1 := by change i.val/128 = 1; omega
+  have head : switched.layout (i.val/switched.alignment*switched.alignment) = (1:Fin 4).val := by
+    change i.val/128*128/128 = 1; omega
+  have first : switched.layout (base i) = 0 := by change i.val/256*256/128 = 0; omega
+  obtain ⟨a,b⟩ := upstream switched 1 64 i j head (by decide)
+  refine ⟨idx,first,cells 1 (by simp) true 0 i j (by decide) i.isLt j.isLt,?_⟩
+  rw [projected switched 0 64 i j grid.2.1,idx,a,b,switchDot,switchDot]
+  norm_num
+
+-- Do not require agreement as an input. Characterize exactly when
+-- row-wise expert selection holds for every integer tensor. An unequal
+-- expert label can be observed using the same small separating weights.
+def Routing (code : Attention.Raw.Code) :=
+  ∃ g, Entry.graph code = some g ∧ ∀ m, m ∈ [1,8,11] →
+    ∀ (i : Fin (256*m)) (j : Fin 4096) (l : ℕ → ℕ) (e r : Fin 4),
+      l (base i) = e.val → l i = r.val →
+      Entry.Cell code g true m e.val i j ∧
+      ((∀ a : Input 4, a.layout = l → value a e 64 i j = ideal a r 64 i j) ↔ e = r) ∧
+      (let a := { switched with layout := l }
+       value a e 64 i j = 4096*((e.val:ℝ)+1) ∧ ideal a r 64 i j = 4096*((r.val:ℝ)+1))
+
+theorem routing {code : Attention.Raw.Code} (ok : Entry.Whole code) : Routing code := by
+  obtain ⟨grid,_,g,hg,_,cells⟩ := ok
+  refine ⟨g,hg,?_⟩
+  intro m hm i j l e r _ row
+  have valid : l i ≠ 0xffffffff := by rw [row]; omega
+  let a := { switched with layout := l }
+  have hit : value a e 64 i j = 4096*((e.val:ℝ)+1) := by
+    rw [projected a e 64 i j grid.2.1,ite_eq_right valid]
+    exact switchDot e 0 j
+  have ref : ideal a r 64 i j = 4096*((r.val:ℝ)+1) := switchDot r 0 j
+  refine ⟨cells m hm true e.val i j e.isLt i.isLt j.isLt,⟨?_,?_⟩,hit,ref⟩
+  · intro good
+    have eq := good a rfl
+    rw [hit,ref] at eq
+    have same : (e.val:ℝ) = r.val := by linarith
+    exact Fin.ext (by exact_mod_cast same)
+  · rintro rfl z hz
+    rw [projected z e 64 i j grid.2.1,hz,ite_eq_right valid]
+
+#print axioms routing
+
+def lookup (a : Array Nat) (i : ℕ) := a[i]?.getD 0xffffffff
+
+def audit (a : Array Nat) (bad : List Nat) (m : Nat) :=
+  decide (a.size = 256*m ∧ m ∈ [1,8,11]) &&
+  ((List.range a.size).all fun i =>
+    (lookup a i == 0xffffffff || lookup a i < 4) && lookup a (base i) < 4) &&
+  decide (((List.range a.size).filter fun i =>
+    lookup a i != 0xffffffff && lookup a i != lookup a (base i)) = bad)
+
+def Audited (c : Attention.Raw.Code) (a : Array Nat) (bad : List Nat) (m : Nat) :=
+  a.size = 256*m ∧ ∃ g, Entry.graph c = some g ∧
+    ∀ (i : Fin (256*m)) (j : Fin 4096), lookup a i ≠ 0xffffffff →
+    ∃ e r : Fin 4, lookup a (base i) = e.val ∧ lookup a i = r.val ∧
+      Entry.Cell c g true m e.val i j ∧
+      ((∀ z : Input 4, z.layout = lookup a → value z e 64 i j = ideal z r 64 i j) ↔ i.val ∉ bad) ∧
+      (let z := {switched with layout := lookup a}
+       value z e 64 i j = 4096*((e.val:ℝ)+1) ∧ ideal z r 64 i j = 4096*((r.val:ℝ)+1))
+
+theorem audited {c a bad m} (proof : Routing c) (h : audit a bad m = true) :
+    Audited c a bad m := by
+  simp only [audit,Bool.and_eq_true,decide_eq_true_eq,List.all_eq_true,List.mem_range,
+    Bool.or_eq_true,beq_iff_eq] at h
+  obtain ⟨⟨⟨size,hm⟩,valid⟩,report⟩ := h
+  obtain ⟨g,hg,rule⟩ := proof
+  refine ⟨size,g,hg,?_⟩
+  intro i j active
+  have hsize : i.val < a.size := by rw [size]; exact i.isLt
+  have entry := valid _ hsize
+  let e : Fin 4 := ⟨_,entry.2⟩
+  let r : Fin 4 := ⟨_,entry.1.resolve_left active⟩
+  obtain ⟨cell,iff,vals⟩ := rule m hm i j (lookup a) e r rfl rfl
+  refine ⟨e,r,rfl,rfl,cell,iff.trans ?_,vals⟩
+  rw [← report]
+  simp only [List.mem_filter,List.mem_range,hsize,Bool.and_eq_true,bne_iff_ne,
+    active,ne_eq,not_false_eq_true,true_and,not_not]
+  exact Fin.ext_iff.trans eq_comm
+
+#print axioms audited
+
+#print axioms switchCase
+
 #print axioms joined
 #print axioms checked
 #print axioms preconditions
