@@ -199,3 +199,44 @@ theorem result :
   all_goals decide +kernel
 #print axioms result
 """)
+
+    def test_nonlinear_delivery_without_digests(self):
+        check_lean("""import Hcu.Check.CausalFlow
+open Hcu.Attention
+open Hcu.Attention.Raw Hcu.Attention.CausalFlow
+-- Deliberately small register layout, independent of any archive.
+-- v4 = fma(v6,v8,v10), v5 = exp2(v4), v16..19 = MMAC, v12 = load.
+-- v20 = v16 - v12, v21 = v20 * v5. Four identical packed halves.
+def c : Code := #[two 0xd3934004 (0x18000000 + triplet 6 8 10),0x7e0a4104,
+    two 0xffd40010 (triplet 0 2 16),two 0xdc508000 0x0c7f0000,
+    binary 0x04000000 20 16 12,binary 0x0a000000 21 20 5,0xbf800000,
+    packWord true 24 21 21,packWord true 25 21 21,
+    two 0xffd40020 (triplet 24 26 32),0xbf810000]
+def f : Flow := ⟨7,24,0,21,0,6,8,10,4,1,4,5,4,16,12,20,5,20,5,21,2,3⟩
+def fs : List Flow := [f,{f with half := 1},{f with pack := 8, dst := 25},
+    {f with pack := 8,dst := 25,half := 1}]
+def qs : List Chain := [⟨1,false,16,[⟨2,16,0,2,16,0,0,0,0,0,0,0⟩]⟩,
+    ⟨1,true,32,[⟨9,32,24,26,32,7,8,0,0,0,0,0⟩]⟩]
+def l := Array.replicate c.size Reconverge.Fact.full
+#guard CausalFlow.accepts c qs fs l
+#guard CausalFlow.rejects c qs fs
+#guard !CausalFlow.accepts (reverseSub c f) qs fs l
+#guard !CausalFlow.accepts (reverseSub c f) qs (fs.map swapped) l
+#guard !CausalFlow.accepts (c.set! 6 0x7e2a0280) qs fs l
+#guard CausalFlow.accepts (c.set! 6 0x7e2c0280) qs fs l
+#guard !CausalFlow.accepts c qs fs.tail l
+#guard !CausalFlow.accepts c qs fs (l.set! 4 .free)
+def mm := #[two 0xffd00070 (triplet 14 4 112)]
+theorem result :
+    decodes (reverseSub c f) 4 20 2 (.sub 12 16) = true ∧
+    decodes (reverseSub c f) 4 20 2 (.sub 16 12) = false ∧
+    CausalSource.preserved mm 0 (256+111) = true ∧
+    (∀ i : Fin 4, CausalSource.preserved mm 0 (256+112+i.val) = false) ∧
+    CausalSource.preserved mm 0 (256+116) = true ∧
+    CausalSource.preserved #[two 0xe0551000 0x1c04004e] 0 334 = true ∧
+    CausalSource.preserved #[two 0xe0541000 0x1c04004e] 0 334 = false ∧
+    (∀ a b : Int, a ≠ b → (a-b)*1 ≠ (b-a)*1) := by
+  exact ⟨by decide +kernel,by decide +kernel,by decide +kernel,by decide +kernel,
+    by decide +kernel,by decide +kernel,by decide +kernel,fun _ _ h => sign h⟩
+#print axioms result
+""")

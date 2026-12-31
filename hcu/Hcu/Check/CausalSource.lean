@@ -56,7 +56,13 @@ structure Demand where
 def preserved (c : Code) (i r : Nat) :=
   let w := fst c i
   let d := w%256
-  (256 ≤ r && d < 104 && d%2 == 0 && w == 0xbe802100+65537*d) ||
+  -- Only the reviewed LDS forms bypass VGPRs. FP16 MMAC writes
+  -- four consecutive registers, just as the BF16 variant does.
+  if w/65536 == 0xe055 || w/65536 == 0xe05d then
+    256 ≤ r && (w == 0xe0551000 || w == 0xe05d1000) && c[i]?.any (radix ≤ ·)
+  else if w/256 == 0xffd000 then
+    d+4 ≤ 256 && 256 ≤ r && (r < 256+d || 256+d+4 ≤ r) && c[i]?.any (radix ≤ ·)
+  else (256 ≤ r && d < 104 && d%2 == 0 && w == 0xbe802100+65537*d) ||
     CausalTail.protectedReg c i r
 
 def keeps (c : Code) (d : Demand) (i : Nat) :=

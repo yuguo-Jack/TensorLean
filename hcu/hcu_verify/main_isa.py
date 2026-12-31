@@ -524,6 +524,7 @@ def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
         "import Hcu.Check.CausalChoice",
         "import Hcu.Check.CausalK",
         "import Hcu.Check.CausalSource",
+        "import Hcu.Check.CausalFlow",
         "import Hcu.Check.StoreJoin",
         "import Hcu.Check.LSE",
         "import Hcu.Check.Wide",
@@ -741,6 +742,11 @@ def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
         pattern = f"⟨{pattern},hm{i}⟩"
         claims.extend([f"Reconverge.FullWave code{i}", f"{label}Reject = true"])
         terms.extend([f"Reconverge.certify hm{i}.1", f"hm{i}.2"])
+        flow_args = f"code{i} program{i} paths{i}"
+        goals.append(f"(CausalFlow.accepts {flow_args} {label} && CausalFlow.rejects {flow_args})")
+        pattern = f"⟨{pattern},hflow{i}⟩"
+        claims.extend([f"CausalFlow.Certified {flow_args}", f"CausalFlow.rejects {flow_args} = true"])
+        terms.extend([f"CausalFlow.certify hflow{i}.1 hm{i}.1", f"hflow{i}.2"])
         if key in (fwd, dkv, dq):
             name = f"pairs128_{i}"
             decl, wide_packing[key] = payload.wide_decl(rows, key == fwd, name)
@@ -937,6 +943,14 @@ def with_words(root, fixture, *, upstream=False, dot_root=None, wide_dot=False):
             requires=("terminating wave trace, slice inputs (129, window 0, restored spills "
                       "and block indices), projected registers and SCC preserved between sites, "
                       "EXEC consistent with row masks; no hardware progress conclusion"),
+        ),
+        nonlinear_delivery=dict(
+            functions=len(data), probability=304, gradient=288, source_edges=2336,
+            packed_word_uses=1792, half_uses=3584, erased_exp_or_pack=1184,
+            reversed_sub=288, reversed_and_retagged=288, erased_delta=288, wrong_multiplier=288,
+            requires=("per-lane ISA frame and single instruction semantics with retired loads, "
+                      "per-kernel conversion and projected control flow. Gain, bias, score, "
+                      "dP value, correction address and numerical errors are not discharged."),
         ),
         causal_sources=dict(
             chains=180, static_matrix_pcs=928, step_references=960, shared_prefix_references=32,
